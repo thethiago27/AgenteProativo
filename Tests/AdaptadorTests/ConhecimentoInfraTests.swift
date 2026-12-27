@@ -128,6 +128,59 @@ private func codificado(
         #expect(linhas == [2])
     }
 
+    @Test func subirDoEsquema2NaoPerdeNada() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("indice.db")
+        _ = try await indiceComDados(arquivo)
+        try BancoSQLite(caminho: arquivo.path).executar("PRAGMA user_version = 2")
+
+        let indice = try IndiceSQLite(arquivo: arquivo)
+        #expect(try await indice.total() == 2)
+        #expect(try await indice.assinaturas(fonte: "f") == ["deploy": "1", "teste": "1"])
+        #expect(try await indice.porPalavras(["publicacao"], filtro: .nenhum, limite: 5).count == 1)
+        #expect(try await indice.porSentido([1, 0], modelo: "m", filtro: .nenhum, limite: 5).count == 2)
+        // Um programa do esquema 2 encontra um número maior que o seu e não abre.
+        #expect(try BancoSQLite(caminho: arquivo.path).consultar("PRAGMA user_version") { $0.inteiro(0) } == [3])
+    }
+
+    @Test func tipoDesconhecidoNaoApareceComoDocumento() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("indice.db")
+        let indice = try await indiceComDados(arquivo)
+        try BancoSQLite(caminho: arquivo.path).executar("UPDATE trechos SET tipo = 'futuro' WHERE origem = 'deploy'")
+
+        #expect(try await titulos(await indice.porSentido([1, 0], modelo: "m", filtro: .nenhum, limite: 5), indice) == ["teste"])
+        #expect(try await titulos(await indice.porPalavras(["wrangler"], filtro: .nenhum, limite: 5), indice).isEmpty)
+    }
+
+    @Test func esqueceSoAFontePedidaEAchaPorPeriodo() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try await indiceComDados(pasta.appendingPathComponent("indice.db"))
+        func dia(_ numero: Double) -> Date { Date(timeIntervalSince1970: numero * 86_400) }
+        for numero in [3.0, 1, 2, 9] {
+            var item = codificado("dia \(Int(numero))", "consulta", vetor: [1, 0], tipo: .evento, escopo: Escopo.pessoal)
+            item = TrechoCodificado(trecho: { var t = item.trecho; t.data = dia(numero); return t }(), vetor: item.vetor)
+            try await indice.substituir(Origem(id: "agenda:\(numero)", assinatura: "1"), fonte: "calendario", modelo: "m", por: [item])
+        }
+
+        let achados = try await indice.noPeriodo(DateInterval(start: dia(1), end: dia(3)), tipos: [.evento], limite: 9)
+        #expect(achados.map(\.titulo) == ["dia 1", "dia 2"])
+        #expect(try await indice.noPeriodo(DateInterval(start: dia(0), end: dia(99)), tipos: [.email], limite: 9).isEmpty)
+        // As duas buscas respeitam o período, e o fim não entra.
+        let doisDias = Filtro(tipos: [.evento], escopos: [Escopo.pessoal], periodo: DateInterval(start: dia(2), end: dia(9)))
+        #expect(try await Set(titulos(await indice.porPalavras(["consulta"], filtro: doisDias, limite: 9), indice)) == ["dia 2", "dia 3"])
+        #expect(try await Set(titulos(await indice.porSentido([1, 0], modelo: "m", filtro: doisDias, limite: 9), indice)) == ["dia 2", "dia 3"])
+
+        try await indice.esquecer(fonte: "calendario")
+        #expect(try await indice.total() == 2)
+        #expect(try await indice.assinaturas(fonte: "calendario").isEmpty)
+        #expect(try await indice.porPalavras(["consulta"], filtro: .nenhum, limite: 9).isEmpty)
+        #expect(try await indice.assinaturas(fonte: "f").count == 2)
+    }
+
     @Test func enxergaOQueOutraConexaoGravou() async throws {
         let pasta = try pastaNova()
         defer { try? FileManager.default.removeItem(at: pasta) }

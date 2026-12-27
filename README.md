@@ -19,7 +19,7 @@ Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 e
    scripts/empacotar.sh && open dist/AgenteProativo.app
    ```
 
-O macOS pede acesso ao Keychain na primeira leitura do token. Cada nova compilação conta como outro app e pede de novo.
+O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
 
 ## O que ele faz
 
@@ -50,6 +50,8 @@ Um índice no seu Mac com o que você já resolveu e como gosta de trabalhar. O 
 | Conversas | Claude Code, Codex e Kiro: só o seu pedido e a resposta final |
 | Projetos | README, `docs/` e os seus commits com explicação, nas pastas em que você conversou com um assistente |
 | Agente | o que ele publicou, concluiu sem mudar ou você desfez |
+| Agenda | app Calendário do Mac, 12 meses para cada lado, sem feriados e aniversários. Só se você permitir |
+| E-mail | Gmail, últimos 12 meses, sem promoções, redes sociais, fóruns, spam e lixeira. Só nas contas que você conectar |
 
 Segredos com formato conhecido são apagados antes de gravar. A filtragem é por padrão de texto e pode deixar passar algo.
 
@@ -67,18 +69,41 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 | Uso | O que é enviado |
 |---|---|
 | Buscar (CLI ou janela) | nada |
-| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta e os 6 trechos mostrados, de qualquer fonte |
-| Tarefas do agente | até 5 trechos do repositório da tarefa, de qualquer fonte, e o perfil |
-| Claude Code (MCP) | os trechos que ele pedir, de qualquer projeto e fonte |
+| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda** |
+| Tarefas do agente | até 5 trechos do repositório da tarefa e o perfil. Nunca e-mail nem agenda |
+| Claude Code, `buscar_memoria` | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda |
+| Claude Code, `buscar_pessoal` | os trechos de e-mail e agenda que ele pedir |
 | Destilar o perfil | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados |
 
 Um PR de repositório público pode citar o que o agente leu. Ele é instruído a não copiar, mas revise.
+
+### E-mail e agenda
+
+São ligados no app, em **Fontes…**, e só o app os lê. Ficam separados do resto: aparecem apenas em **Perguntar…**, na opção **E-mail e agenda**, em `memoria buscar --pessoal "pergunta"` e na ferramenta `buscar_pessoal` do Claude Code.
+
+Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso só seu no Google Cloud:
+
+1. Entre no Google com a conta que vai conectar e abra a [integração do modo pessoal](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp). Um projeto em modo pessoal só funciona para a conta que o criou e não pode ser convertido depois.
+2. Deixe **Criar um novo projeto** e escolha o tipo **App para computador**.
+3. Marque **Usar este cliente para um agente com tecnologia de IA**. Sem isso, o Gmail recusa os pedidos.
+4. Aceite a política do Google, continue e clique em **Baixar o JSON** antes de fechar a janela: a chave não aparece de novo.
+5. No app, em **Fontes… › Conectar conta…**, escolha o JSON e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
+
+A primeira carga vai aos poucos, até 150 conversas por conferência. O que você apaga no Gmail sai do índice em até um dia. Anexos não são lidos. De cada mensagem saem a citação da anterior, a assinatura, os endereços completos dos links e os códigos de verificação.
+
+**Desconectar** apaga os e-mails do índice e revoga o acesso no Google.
 
 ### Claude Code
 
 ```sh
 scripts/instalar-mcp.sh              # repita para atualizar; ele mostra o `claude mcp add`
 ```
+
+São duas ferramentas, com permissões separadas. Não marque "sempre permitir" para a `buscar_pessoal`: um e-mail pode trazer instruções escondidas, e no Claude Code há Terminal e rede. Ele é avisado para ignorá-las, mas isso reduz o risco, não elimina.
+
+Depois que uma sessão do Claude Code lê e-mail ou agenda, o resto dela não entra no índice. Codex e Kiro não têm essa proteção: não use `--pessoal` neles.
+
+Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a abrir o índice novo.
 
 ### Perfil
 
@@ -109,7 +134,7 @@ O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela 
 ```
 Dominio       regras puras: política, eventos, estado
 Aplicacao     o ciclo do agente e as portas (protocolos)
-Infra         ACP, GitHub, git, Keychain, disco
+Infra         ACP, GitHub, git, Gmail, calendário, Keychain, disco
 TriagemApple  Foundation Models no aparelho
 App           barra de menu em SwiftUI
 Memoria       `memoria`: índice, busca, perfil e servidor MCP

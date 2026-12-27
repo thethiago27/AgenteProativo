@@ -1,4 +1,5 @@
 import Dominio
+import Foundation
 
 /// Um lugar de onde vem conhecimento: notas, regras, sessões, repositórios.
 public protocol FonteDeConhecimento: Sendable {
@@ -11,10 +12,19 @@ public protocol FonteDeConhecimento: Sendable {
     /// Perguntado sobre uma origem que saiu da lista: o que já foi indexado dela fica?
     /// O Claude Code apaga sessões antigas, mas o que se aprendeu nelas vale.
     func guarda(_ origemSumida: String) -> Bool
+    /// Quantas origens reler de cada vez. O resto fica para a próxima passada. Nulo é sem limite.
+    var porPassada: Int? { get }
 }
 
 extension FonteDeConhecimento {
     public func guarda(_ origemSumida: String) -> Bool { false }
+    public var porPassada: Int? { nil }
+}
+
+/// A fonte inteira parou de responder: não adianta tentar as outras origens agora.
+public struct FonteIndisponivel: Error, CustomStringConvertible {
+    public let description: String
+    public init(_ motivo: String) { description = motivo }
 }
 
 /// Transforma texto em vetor. Trocar de modelo é escrever outro destes.
@@ -57,12 +67,16 @@ public protocol Indice: Sendable {
     func guardados(origem: String, fonte: String) async throws -> [Trecho]
     /// Apaga o que veio destas pastas, inclusive o que não tem mais arquivo.
     func esquecer(pastas: [String]) async throws
+    /// Apaga tudo de uma fonte, inclusive o registro do que já foi lido.
+    func esquecer(fonte: String) async throws
     /// Vetores já calculados para textos idênticos, para não recalcular o que não mudou.
     func vetoresConhecidos(_ textos: [String], modelo: String) async throws -> [String: [Float]]
     /// Só compara com vetores do mesmo modelo.
     func porSentido(_ vetor: [Float], modelo: String, filtro: Filtro, limite: Int) async throws -> [Int64]
     func porPalavras(_ termos: [String], filtro: Filtro, limite: Int) async throws -> [Int64]
     func trechos(_ ids: [Int64]) async throws -> [Int64: Trecho]
+    /// Os trechos destes tipos com data no período, do mais antigo para o mais novo.
+    func noPeriodo(_ periodo: DateInterval, tipos: Set<TipoDeTrecho>, limite: Int) async throws -> [Trecho]
     func total() async throws -> Int
     /// Para destilar: tudo destas fontes e tipos, do mais novo para o mais antigo.
     func maisNovos(fontes: [String], tipos: Set<TipoDeTrecho>) async throws -> [Trecho]

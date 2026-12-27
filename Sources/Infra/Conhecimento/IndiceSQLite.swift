@@ -10,7 +10,7 @@ import Foundation
 /// Não é um cache descartável: as sessões que o Claude Code apaga continuam só aqui. A partir do
 /// esquema 2, mudança de esquema tem de migrar os dados, nunca apagar.
 public actor IndiceSQLite: Indice {
-    private static let versaoDoEsquema: Int64 = 2
+    private static let versaoDoEsquema: Int64 = 3
 
     struct EsquemaMaisNovo: Error, CustomStringConvertible {
         let description = "O índice foi gravado por uma versão mais nova do Agente Proativo. Atualize este programa."
@@ -22,6 +22,7 @@ public actor IndiceSQLite: Indice {
         var ids: [Int64] = []
         var tipos: [TipoDeTrecho] = []
         var escopos: [String] = []
+        var datas: [Date] = []
         var modelos: [String] = []
         var valores: [Float] = []
         var dimensao = 0
@@ -49,6 +50,9 @@ public actor IndiceSQLite: Indice {
             guard versao != versaoDoEsquema else { return }
             // Um programa antigo não pode destruir o que um novo gravou.
             guard (versao ?? 0) < versaoDoEsquema else { throw EsquemaMaisNovo() }
+            // O 3 tem as mesmas tabelas, com e-mail e agenda dentro. O número muda para que um programa
+            // do esquema 2, que não conhece esses tipos e os mostraria como documentação, não abra o arquivo.
+            if versao == 2 { return try banco.executar("PRAGMA user_version = \(versaoDoEsquema)") }
             // Até o esquema 1 só havia notas e regras, que se refazem dos arquivos.
             try banco.executar("""
                 DROP TABLE IF EXISTS busca; DROP TABLE IF EXISTS trechos;
@@ -124,7 +128,7 @@ public actor IndiceSQLite: Indice {
         try banco.consultar(
             "SELECT \(Self.colunas) FROM trechos WHERE fonte = ?1 AND origem = ?2 ORDER BY id",
             [.texto(fonte), .texto(origem)], Self.trecho
-        )
+        ).compactMap { $0 }
     }
 
     public func esquecer(pastas: [String]) throws {
@@ -136,6 +140,14 @@ public actor IndiceSQLite: Indice {
                     "DELETE FROM trechos WHERE pasta = ?1 OR substr(pasta, 1, length(?1) + 1) = ?1 || '/'", [.texto(pasta)]
                 )
             }
+        }
+        matriz = nil
+    }
+
+    public func esquecer(fonte: String) throws {
+        try banco.transacao {
+            try banco.gravar("DELETE FROM trechos WHERE fonte = ?1", [.texto(fonte)])
+            try banco.gravar("DELETE FROM origens WHERE fonte = ?1", [.texto(fonte)])
         }
         matriz = nil
     }
@@ -161,7 +173,8 @@ public actor IndiceSQLite: Indice {
         matriz.valores.withUnsafeBufferPointer { todos in
             vetor.withUnsafeBufferPointer { pergunta in
                 for (linha, id) in matriz.ids.enumerated()
-                where matriz.modelos[linha] == modelo && filtro.aceita(tipo: matriz.tipos[linha], escopo: matriz.escopos[linha]) {
+                where matriz.modelos[linha] == modelo
+                    && filtro.aceita(tipo: matriz.tipos[linha], escopo: matriz.escopos[linha], data: matriz.datas[linha]) {
                     var nota: Float = 0
                     vDSP_dotpr(pergunta.baseAddress!, 1, todos.baseAddress! + linha * matriz.dimensao, 1, &nota, vDSP_Length(matriz.dimensao))
                     notas.append((id, nota))
@@ -188,6 +201,10 @@ public actor IndiceSQLite: Indice {
         }
         if let tipos = filtro.tipos { restringir("tipo", a: tipos.map(\.rawValue)) }
         if let escopos = filtro.escopos { restringir("escopo", a: Array(escopos)) }
+        if let periodo = filtro.periodo {
+            sql += " AND t.data >= ? AND t.data < ?"
+            valores += [.real(periodo.start.timeIntervalSince1970), .real(periodo.end.timeIntervalSince1970)]
+        }
         sql += " ORDER BY bm25(busca, 2.0, 1.0, 1.5), t.id LIMIT ?"
         valores.append(.inteiro(Int64(limite)))
         return try banco.consultar(sql, valores) { $0.inteiro(0) }
@@ -195,9 +212,11 @@ public actor IndiceSQLite: Indice {
 
     private static let colunas = "tipo, escopo, titulo, texto, etiquetas, data, origem, pasta"
 
-    private static func trecho(_ linha: BancoSQLite.Linha) -> Trecho {
-        Trecho(
-            tipo: TipoDeTrecho(rawValue: linha.texto(0)) ?? .doc, titulo: linha.texto(2), texto: linha.texto(3),
+    /// Nulo se o tipo é desconhecido: na dúvida, o trecho não aparece.
+    private static func trecho(_ linha: BancoSQLite.Linha) -> Trecho? {
+        guard let tipo = TipoDeTrecho(rawValue: linha.texto(0)) else { return nil }
+        return Trecho(
+            tipo: tipo, titulo: linha.texto(2), texto: linha.texto(3),
             escopo: linha.texto(1), etiquetas: linha.texto(4).split(separator: "\n").map(String.init),
             data: Date(timeIntervalSince1970: linha.real(5)), origem: linha.texto(6),
             pasta: linha.texto(7).isEmpty ? nil : linha.texto(7)
@@ -207,18 +226,29 @@ public actor IndiceSQLite: Indice {
     public func trechos(_ ids: [Int64]) throws -> [Int64: Trecho] {
         var trechos: [Int64: Trecho] = [:]
         for id in ids {
-            trechos[id] = try banco.consultar("SELECT \(Self.colunas) FROM trechos WHERE id = ?1", [.inteiro(id)], Self.trecho).first
+            trechos[id] = try banco.consultar("SELECT \(Self.colunas) FROM trechos WHERE id = ?1", [.inteiro(id)], Self.trecho).first ?? nil
         }
         return trechos
     }
 
+    private static func vagas(_ quantas: Int) -> String { Array(repeating: "?", count: quantas).joined(separator: ",") }
+
+    public func noPeriodo(_ periodo: DateInterval, tipos: Set<TipoDeTrecho>, limite: Int) throws -> [Trecho] {
+        guard !tipos.isEmpty, limite > 0 else { return [] }
+        return try banco.consultar(
+            "SELECT \(Self.colunas) FROM trechos WHERE data >= ? AND data < ? AND tipo IN (\(Self.vagas(tipos.count))) ORDER BY data, id LIMIT ?",
+            [.real(periodo.start.timeIntervalSince1970), .real(periodo.end.timeIntervalSince1970)]
+                + tipos.map { .texto($0.rawValue) } + [.inteiro(Int64(limite))],
+            Self.trecho
+        ).compactMap { $0 }
+    }
+
     public func maisNovos(fontes: [String], tipos: Set<TipoDeTrecho>) throws -> [Trecho] {
         guard !fontes.isEmpty, !tipos.isEmpty else { return [] }
-        func vagas(_ quantas: Int) -> String { Array(repeating: "?", count: quantas).joined(separator: ",") }
         return try banco.consultar(
-            "SELECT \(Self.colunas) FROM trechos WHERE fonte IN (\(vagas(fontes.count))) AND tipo IN (\(vagas(tipos.count))) ORDER BY data DESC, id",
+            "SELECT \(Self.colunas) FROM trechos WHERE fonte IN (\(Self.vagas(fontes.count))) AND tipo IN (\(Self.vagas(tipos.count))) ORDER BY data DESC, id",
             (fontes + tipos.map(\.rawValue)).map(BancoSQLite.Valor.texto), Self.trecho
-        )
+        ).compactMap { $0 }
     }
 
     public func total() throws -> Int {
@@ -231,16 +261,17 @@ public actor IndiceSQLite: Indice {
         let versao = try banco.consultar("PRAGMA data_version") { $0.inteiro(0) }.first ?? 0
         if let matriz, matriz.versaoDoArquivo == versao { return matriz }
         var nova = Matriz(versaoDoArquivo: versao)
-        try banco.consultar("SELECT id, tipo, escopo, vetor, modelo FROM trechos ORDER BY id") { linha in
+        try banco.consultar("SELECT id, tipo, escopo, vetor, modelo, data FROM trechos ORDER BY id") { linha in
             let vetor = Self.numeros(linha.dados(3))
             // Trecho sem vetor (indexado sem o modelo) só é achado por palavra.
             guard !vetor.isEmpty else { return }
             if nova.dimensao == 0 { nova.dimensao = vetor.count }
-            guard vetor.count == nova.dimensao else { return }
+            guard vetor.count == nova.dimensao, let tipo = TipoDeTrecho(rawValue: linha.texto(1)) else { return }
             nova.ids.append(linha.inteiro(0))
-            nova.tipos.append(TipoDeTrecho(rawValue: linha.texto(1)) ?? .doc)
+            nova.tipos.append(tipo)
             nova.escopos.append(linha.texto(2))
             nova.modelos.append(linha.texto(4))
+            nova.datas.append(Date(timeIntervalSince1970: linha.real(5)))
             nova.valores += vetor
         }
         matriz = nova

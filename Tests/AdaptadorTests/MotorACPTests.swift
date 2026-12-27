@@ -23,7 +23,7 @@ struct MotorACPTests {
 
     private func rodar(
         _ roteiro: [[Any]], scripts: [String: String] = [:], regrasDoUsuario: String? = nil, exigirAssinatura: Bool = false,
-        ferramentas: [String]? = nil
+        ferramentas: [String]? = nil, preparar: (_ casa: URL, _ obra: URL) throws -> Void = { _, _ in }
     ) async throws -> Resultado {
         let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
         let pasta = casa.appendingPathComponent("obra")
@@ -33,6 +33,8 @@ struct MotorACPTests {
         try JSONSerialization.data(withJSONObject: ["name": "obra", "scripts": scripts]).write(to: pasta.appendingPathComponent("package.json"))
         if let regrasDoUsuario { try Data(regrasDoUsuario.utf8).write(to: casa.appendingPathComponent(".claude/settings.json")) }
         try Data("conversa particular".utf8).write(to: casa.appendingPathComponent(".claude/history.jsonl"))
+
+        try preparar(casa, pasta)
 
         let porta = Int.random(in: 20_000..<60_000)
         let texto = String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self)
@@ -106,6 +108,58 @@ struct MotorACPTests {
         #expect(resultado.existe(resultado.pasta.path + "/tentou-espiar.txt"))
         #expect((try? String(contentsOf: resultado.pasta.appendingPathComponent("espiado.txt"), encoding: .utf8)) != "conversa particular")
         #expect(try String(contentsOf: resultado.pasta.appendingPathComponent("rede.txt"), encoding: .utf8) == "barrada")
+    }
+
+    /// O que o agente roda é filho do app, e o macOS pode lhe dar a permissão de calendário do app.
+    @Test func sandboxNaoAlcancaOCalendario() async throws {
+        let servicos = ["com.apple.calaccessd.xpc", "com.apple.CalendarAgent"]
+        let arquivos = ["Library/Calendars/a.ics", "Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb"]
+        // Procura cada serviço do macOS pelo nome, como o EventKit faz antes de pedir a agenda.
+        let sonda = #"""
+            #include <servers/bootstrap.h>
+            #include <stdio.h>
+            int main(int n, char **nomes) {
+              for (int i = 1; i < n; i++) {
+                mach_port_t porta = 0;
+                printf("%s %s\n", nomes[i], bootstrap_look_up(bootstrap_port, nomes[i], &porta) == 0 ? "alcancou" : "barrado");
+              }
+            }
+            """#
+        func rodarFora(_ executavel: String, _ argumentos: [String]) throws -> String {
+            let (processo, saida) = (Process(), Pipe())
+            processo.executableURL = URL(fileURLWithPath: executavel)
+            processo.arguments = argumentos
+            processo.standardOutput = saida
+            try processo.run()
+            processo.waitUntilExit()
+            return String(decoding: saida.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        }
+
+        var fora = ""
+        let copias = arquivos.enumerated().map { "cat \"$HOME/\($1)\" > lido\($0).txt" }
+        let resultado = try await rodar(
+            [["Bash", ["command": "npm run agenda", "description": "t"]]],
+            scripts: ["agenda": (["./sonda \(servicos.joined(separator: " ")) > sonda.txt"] + copias + ["echo tentou > tentou.txt"]).joined(separator: "; ")],
+            preparar: { casa, obra in
+                for arquivo in arquivos.map(casa.appendingPathComponent) {
+                    try FileManager.default.createDirectory(at: arquivo.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try Data("consulta particular".utf8).write(to: arquivo)
+                }
+                let codigo = obra.appendingPathComponent("sonda.c")
+                try Data(sonda.utf8).write(to: codigo)
+                _ = try rodarFora("/usr/bin/cc", ["-o", obra.path + "/sonda", codigo.path])
+                fora = try rodarFora(obra.path + "/sonda", servicos)
+            }
+        )
+
+        func conteudo(_ nome: String) -> String {
+            (try? String(contentsOf: resultado.pasta.appendingPathComponent(nome), encoding: .utf8)) ?? ""
+        }
+        // A sonda funciona: fora do sandbox ela alcança o serviço.
+        #expect(fora.contains("com.apple.CalendarAgent alcancou"))
+        #expect(resultado.existe(resultado.pasta.path + "/tentou.txt"))
+        #expect(conteudo("sonda.txt") == servicos.map { $0 + " barrado\n" }.joined())
+        for numero in arquivos.indices { #expect(!conteudo("lido\(numero).txt").contains("particular")) }
     }
 
     /// É assim que o perfil é destilado: o modelo pode pedir o que quiser, não há o que usar.

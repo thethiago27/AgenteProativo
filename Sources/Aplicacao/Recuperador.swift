@@ -1,4 +1,5 @@
 import Dominio
+import Foundation
 
 /// Acha no índice o que responde a uma pergunta.
 public struct Recuperador: Sendable {
@@ -13,11 +14,15 @@ public struct Recuperador: Sendable {
     private let indice: any Indice
     private let codificador: any Codificador
     private let padrao: Modo
+    private let agora: @Sendable () -> Date
 
-    public init(indice: any Indice, codificador: any Codificador, padrao: Modo = .hibrido) {
+    public init(
+        indice: any Indice, codificador: any Codificador, padrao: Modo = .hibrido, agora: @escaping @Sendable () -> Date = { .now }
+    ) {
         self.indice = indice
         self.codificador = codificador
         self.padrao = padrao
+        self.agora = agora
     }
 
     /// Três em cada cinco vagas são do que você registrou (notas, regras, perfil), o resto é de conversas
@@ -26,27 +31,41 @@ public struct Recuperador: Sendable {
     /// Medido em 27/12/2026 com 20 perguntas sobre as notas (resposta no top 5): lista única 9,
     /// vagas separadas 17. Rode `memoria avaliar` antes de mudar o padrão, o modelo ou as vagas.
     ///
+    /// Quando a busca inclui a agenda e a pergunta cita um dia, só vale o que é daquele período, com a agenda
+    /// na frente e em ordem: "o que tenho amanhã?" pede uma lista, não o trecho mais parecido.
+    ///
     /// Não há corte por relevância: com o e5, perguntas sem nenhuma relação chegam a cossenos maiores
     /// que os de respostas certas. Quem usa o resultado tem de saber que pode haver trecho fora do assunto.
     public func buscar(_ pergunta: String, filtro: Filtro = .nenhum, limite: Int = 5, modo: Modo? = nil) async throws -> [Achado] {
         let modo = modo ?? padrao
         guard limite > 0, pergunta.contains(where: { !$0.isWhitespace }) else { return [] }
+        var filtro = filtro
+        var agenda: [Achado] = []
+        if filtro.tipos?.contains(.evento) == true, let periodo = filtro.periodo ?? Periodo.de(pergunta, agora: agora()) {
+            filtro.periodo = periodo
+            filtro.tipos?.remove(.evento)
+            agenda = try await indice.noPeriodo(periodo, tipos: [.evento], limite: limite)
+                .map { Achado(trecho: $0, pontuacao: 1, posicaoPorSentido: nil, posicaoPorPalavra: nil) }
+        }
+        let limite = limite - agenda.count
+        guard limite > 0, filtro.tipos?.isEmpty != true else { return agenda }
         let vetor = modo == .palavras ? [] : try await codificador.codificarPergunta(pergunta)
         let termos = modo == .sentido ? [] : Termos.de(pergunta)
 
-        let tipos = filtro.tipos ?? Set(TipoDeTrecho.allCases)
+        // E-mail e agenda só entram a pedido: um filtro esquecido não pode levá-los para um PR.
+        let tipos = filtro.tipos ?? TipoDeTrecho.deTrabalho
         let registrados = try await ordenar(
-            vetor, termos, Filtro(tipos: tipos.intersection(TipoDeTrecho.registrados), escopos: filtro.escopos), limite: limite
+            vetor, termos, Filtro(tipos: tipos.intersection(TipoDeTrecho.registrados), escopos: filtro.escopos, periodo: filtro.periodo), limite: limite
         )
         let outros = try await ordenar(
-            vetor, termos, Filtro(tipos: tipos.subtracting(TipoDeTrecho.registrados), escopos: filtro.escopos), limite: limite
+            vetor, termos, Filtro(tipos: tipos.subtracting(TipoDeTrecho.registrados), escopos: filtro.escopos, periodo: filtro.periodo), limite: limite
         )
 
         // Cada lado fica com as suas vagas. O que um não preencher, o outro aproveita.
         let vagas = (limite * 3 + 4) / 5
         let primeiros = registrados.prefix(max(vagas, limite - outros.count))
         let depois = outros.prefix(limite - primeiros.count)
-        return Array(primeiros) + Array(depois)
+        return agenda + Array(primeiros) + Array(depois)
     }
 
     /// As posições informadas em cada achado são dentro do seu lado.

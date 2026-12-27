@@ -13,6 +13,7 @@ struct Pergunta: Decodable {
 let uso = """
     uso: memoria indexar
          memoria buscar "sua pergunta"
+         memoria buscar --pessoal "pergunta"  nos e-mails e na agenda, que o app indexa
          memoria avaliar [perguntas.json]
          memoria mcp                          servidor para o Claude Code (stdio)
          memoria perfil previa                mostra o que seria enviado ao Claude para montar o perfil
@@ -38,14 +39,19 @@ func indexar() async throws {
         \(balanco.trechosNovos) trechos novos, \(try await conhecimento.indice.total()) no índice. \
         \(Int(Date().timeIntervalSince(inicio)))s
         """)
+    if balanco.adiadas > 0 { print("\(balanco.adiadas) origens ficaram para a próxima vez.") }
     for falha in balanco.falhas { print("falha \(falha)") }
 }
 
-func buscar(_ pergunta: String) async throws {
-    let achados = try await abrir().recuperador.buscar(pergunta)
-    guard !achados.isEmpty else { return print("Nada encontrado. Já rodou `memoria indexar`?") }
+func buscar(_ argumentos: [String]) async throws {
+    let pessoal = argumentos.first == "--pessoal"
+    let pergunta = argumentos.dropFirst(pessoal ? 1 : 0).joined(separator: " ")
+    let achados = try await Conversa(buscador: abrir().recuperador).procurar(pergunta, onde: pessoal ? .pessoal : .trabalho)
+    guard !achados.isEmpty else {
+        return print(pessoal ? "Nada nos e-mails e na agenda. Eles são ligados no app, em Fontes…" : "Nada encontrado. Já rodou `memoria indexar`?")
+    }
     for (numero, achado) in achados.enumerated() {
-        let posicoes = "sentido \(achado.posicaoPorSentido.map(String.init) ?? "-"), palavra \(achado.posicaoPorPalavra.map(String.init) ?? "-")"
+        let posicoes = achado.posicaoPorSentido == nil && achado.posicaoPorPalavra == nil ? "pela data" : "sentido \(achado.posicaoPorSentido.map(String.init) ?? "-"), palavra \(achado.posicaoPorPalavra.map(String.init) ?? "-")"
         let comeco = achado.trecho.texto.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(220)
         print("""
             \(numero + 1). [\(achado.trecho.tipo.rawValue)] \(achado.trecho.titulo)
@@ -131,7 +137,7 @@ do {
             // Caminho vira o repositório dele; `dono/repo` já é o escopo.
             projeto.hasPrefix("/") ? await projetos.escopo(de: URL(fileURLWithPath: projeto)) : projeto.lowercased()
         }.rodar()
-    case "buscar" where argumentos.count > 1: try await buscar(argumentos.dropFirst().joined(separator: " "))
+    case "buscar" where argumentos.count > 1: try await buscar(Array(argumentos.dropFirst()))
     case "avaliar":
         let arquivo = argumentos.count > 1 ? URL(fileURLWithPath: argumentos[1]) : ConhecimentoLocal.pasta.appendingPathComponent("avaliacao.json")
         try await avaliar(arquivo)

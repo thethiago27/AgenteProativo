@@ -58,6 +58,37 @@ import Testing
         #expect(try FonteClaude(projetos: projetos).ler(arquivo).turnos.isEmpty)
     }
 
+    @Test(arguments: [
+        ["type": "tool_use", "name": "mcp__memoria__buscar_pessoal", "input": ["pergunta": "voo"]],
+        ["type": "tool_use", "name": "Bash", "input": ["command": "memoria buscar --pessoal voo"]],
+    ] as [[String: any Sendable]])
+    func claudeParaDeIndexarDepoisDeLerEmail(uso: [String: any Sendable]) throws {
+        let antes = [claude("user", "por que o teste falha no CI?"), claude("assistant", [["type": "text", "text": longa]])]
+        let depois = [
+            claude("assistant", [["type": "text", "text": "Seu voo é às 9h, código ABC."]]),
+            claude("user", "e agora ajuste o site"), claude("assistant", [["type": "text", "text": longa]]),
+        ]
+        let direto = try gravar(antes + [claude("user", "que horas é meu voo?"), claude("assistant", [uso])] + depois, em: "a.jsonl")
+        #expect(try FonteClaude(projetos: projetos).ler(direto).turnos.map(\.pedido) == ["por que o teste falha no CI?"])
+
+        // Quem leu foi um subagente, num arquivo à parte. Só a hora liga os dois.
+        let tarde = ["timestamp": "2026-12-01T11:00:00.000Z"]
+        let conversa = try gravar(
+            antes + [claude("user", "que horas é meu voo?"), claude("assistant", [["type": "tool_use", "name": "Agent"]])] + depois.map { $0.merging(tarde) { $1 } },
+            em: "b.jsonl"
+        )
+        _ = try gravar([claude("assistant", [uso], extra: ["timestamp": "2026-12-01T10:30:00.000Z", "isSidechain": true])], em: "b/subagents/agent-1.jsonl")
+        #expect(try FonteClaude(projetos: projetos).ler(conversa).turnos.map(\.pedido) == ["por que o teste falha no CI?"])
+    }
+
+    @Test func citarONomeDaFerramentaNaoCortaASessao() throws {
+        let arquivo = try gravar([
+            claude("user", "o que faz buscar_pessoal?"), claude("assistant", [["type": "tool_use", "name": "Read", "input": ["file_path": "buscar_pessoal.md"]]]),
+            claude("assistant", [["type": "text", "text": longa]]),
+        ], em: "s.jsonl")
+        #expect(try FonteClaude(projetos: projetos).ler(arquivo).turnos.count == 1)
+    }
+
     private func codex(_ tipo: String, _ corpo: [String: Any]) -> [String: Any] {
         ["type": tipo, "timestamp": "2026-12-01T10:00:00.000Z", "payload": corpo]
     }

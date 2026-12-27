@@ -199,6 +199,8 @@ public actor MotorACP: MotorDeAgente {
         // Suas conversas com assistentes e o índice feito delas: código da tarefa não lê.
         "~/.claude", "~/.claude.json", "~/.codex", "~/.kiro",
         "~/Library/Application Support/AgenteProativo/conhecimento",
+        // O que o agente roda é filho deste app e pode herdar a permissão de calendário dele.
+        "~/Library/Calendars", "~/Library/Group Containers/group.com.apple.calendar",
     ]
 
     private func janelas(_ conexao: ConexaoJSONRPC) async throws -> [JanelaDoPlano] {

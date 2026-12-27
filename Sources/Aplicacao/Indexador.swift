@@ -14,6 +14,8 @@ public struct Indexador: Sendable {
         public var removidas = 0
         /// Origens sem arquivo cujo conteúdo continua no índice.
         public var guardadas = 0
+        /// Origens que ficaram para a próxima passada.
+        public var adiadas = 0
         public var trechosNovos = 0
         public var falhas: [String] = []
 
@@ -56,6 +58,7 @@ public struct Indexador: Sendable {
             return
         }
         let gravadas = try await indice.assinaturas(fonte: fonte.nome)
+        var lidas = 0
 
         for origem in origens {
             try Task.checkCancellation()
@@ -64,6 +67,11 @@ public struct Indexador: Sendable {
                 balanco.inalteradas += 1
                 continue
             }
+            if let maximo = fonte.porPassada, lidas >= maximo {
+                balanco.adiadas += 1
+                continue
+            }
+            lidas += 1
             do {
                 let trechos = try await fonte.documentos(de: origem).flatMap { Self.trechos(de: $0, origem: origem.id) }
                 balanco.trechosNovos += try await gravar(trechos, de: assinada, fonte: fonte.nome)
@@ -71,6 +79,9 @@ public struct Indexador: Sendable {
                 aoAvancar(balanco)
             } catch is CancellationError {
                 throw CancellationError()
+            } catch let erro as FonteIndisponivel {
+                balanco.falhas.append("\(fonte.nome): \(erro)")
+                break
             } catch {
                 balanco.falhas.append("\(origem.id): \(error)")
             }

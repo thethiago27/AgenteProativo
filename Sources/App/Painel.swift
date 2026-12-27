@@ -7,6 +7,15 @@ import Observation
 import ServiceManagement
 import TriagemApple
 
+/// Uma conta do Gmail como a janela de fontes a mostra.
+struct ContaDoGmail: Identifiable, Hashable {
+    let id: String
+    var indexadas = 0
+    /// Nulo antes da primeira lista.
+    var total: Int?
+    var erro: String?
+}
+
 /// Liga o agente à interface e mantém o ciclo rodando. Vive enquanto o app estiver aberto.
 @MainActor @Observable
 final class Painel {
@@ -15,6 +24,15 @@ final class Painel {
     private(set) var erro: String?
     private(set) var conhecimento = "Memória: ainda não conferida"
     private(set) var abreNoLogin = SMAppService.mainApp.status == .enabled
+    private(set) var calendario = AgendaDoMac.acesso()
+    /// Quantos dias da agenda estão na memória. Nulo até a primeira conferência.
+    private(set) var diasDeAgenda: Int?
+    private(set) var erroDasFontes: String?
+    private(set) var contas = ContasGmail.ligadas().map { ContaDoGmail(id: $0) }
+    /// O navegador está aberto na tela do Google, ou uma conta está sendo apagada.
+    private(set) var conectando = false
+    private(set) var desconectando = false
+    private(set) var erroDoGmail: String?
 
     private var agente: Agente?
     private var aprovacoes: FilaDeAprovacoes?
@@ -22,6 +40,10 @@ final class Painel {
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
     private var indexando = false
+    /// Alguém pediu enquanto outra passada rodava.
+    private var indexarDeNovo = false
+    private var passada: Task<Passada, any Error>?
+    private var login: Task<Void, Never>?
     private var atividade: (any NSObjectProtocol)?
     private let avisos = Avisos()
 
@@ -56,6 +78,74 @@ final class Painel {
             erro = "Abrir no login: \(error.localizedDescription)"
         }
         abreNoLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    func conferirCalendario() {
+        let atual = AgendaDoMac.acesso()
+        guard atual != calendario else { return }
+        calendario = atual
+        Task { await indexar() }
+    }
+
+    func permitirCalendario() {
+        Task {
+            erroDasFontes = nil
+            do { try await AgendaDoMac.pedir() } catch { erroDasFontes = "\(error)" }
+            conferirCalendario()
+        }
+    }
+
+    func conectarGmail(_ arquivo: Result<URL, any Error>) {
+        entrarNoGmail { abrir in
+            let arquivo = try arquivo.get()
+            let liberado = arquivo.startAccessingSecurityScopedResource()
+            defer { if liberado { arquivo.stopAccessingSecurityScopedResource() } }
+            _ = try await ContasGmail.conectar(json: Data(contentsOf: arquivo), abrir: abrir)
+        }
+    }
+
+    func reconectarGmail(_ conta: ContaDoGmail) { entrarNoGmail { try await ContasGmail.reconectar(conta.id, abrir: $0) } }
+
+    func cancelarLogin() { login?.cancel() }
+
+    private func entrarNoGmail(_ entrar: @escaping @Sendable (@escaping @Sendable (URL) async -> Void) async throws -> Void) {
+        guard !conectando else { return }
+        conectando = true
+        erroDoGmail = nil
+        login = Task {
+            do {
+                try await entrar { url in _ = await MainActor.run { NSWorkspace.shared.open(url) } }
+            } catch is CancellationError {
+            } catch {
+                erroDoGmail = "\(error)"
+            }
+            conectando = false
+            NSApplication.shared.activate()
+            conferirContas(falhas: [])
+            await indexar()
+        }
+    }
+
+    func desconectarGmail(_ conta: ContaDoGmail) {
+        guard !desconectando, let excluidas = pastasExcluidas else { return }
+        desconectando = true
+        erroDoGmail = nil
+        Task {
+            // Uma passada em andamento gravaria de novo o que está sendo apagado.
+            passada?.cancel()
+            _ = await passada?.result
+            do {
+                let revogado = try await Task.detached {
+                    try await ContasGmail.desconectar(conta.id, indice: ConhecimentoLocal(pastasExcluidas: excluidas).indice)
+                }.value
+                if !revogado { erroDoGmail = "Os e-mails foram apagados deste Mac, mas o Google não confirmou a saída. Remova o acesso em myaccount.google.com/connections." }
+            } catch {
+                erroDoGmail = "Não deu para desconectar: \(error)"
+            }
+            desconectando = false
+            conferirContas(falhas: [])
+            await indexar()
+        }
     }
 
     func sair() {
@@ -116,23 +206,65 @@ final class Painel {
     }
 
     private func indexar() async {
-        guard !indexando, let excluidas = pastasExcluidas else { return }
+        // Quem desconecta chama de novo no fim.
+        guard let excluidas = pastasExcluidas, !desconectando else { return }
+        guard !indexando else { return indexarDeNovo = true }
         indexando = true
-        defer { indexando = false }
+        repeat {
+            indexarDeNovo = false
+            await indexarUmaVez(excluidas)
+        } while indexarDeNovo && !desconectando
+        indexando = false
+    }
+
+    private func indexarUmaVez(_ excluidas: [String]) async {
+        // Antes do primeiro sim, a agenda nem é listada. Depois de um não, ela é listada vazia e esquecida.
+        let agenda: [any FonteDeConhecimento] = AgendaDoMac.acesso() == .naoPerguntado ? [] : [AgendaDoMac.fonte]
         do {
             // Fora da thread da interface e com prioridade baixa: a primeira vez demora.
-            let (balanco, total) = try await Task.detached(priority: .utility) {
-                let local = try ConhecimentoLocal(pastasExcluidas: excluidas)
+            let passada = Task.detached(priority: .utility) {
+                let local = try ConhecimentoLocal(pastasExcluidas: excluidas, fontesDoApp: agenda + ContasGmail.fontes())
                 let balanco = try await local.indexador.indexar { parcial in
                     Task { @MainActor in self.avancar(parcial) }
                 }
-                return (balanco, try await local.indice.total())
-            }.value
+                let dias = try await local.indice.assinaturas(fonte: FonteDeCalendario.identificador).count
+                var indexadas: [String: Int] = [:]
+                for conta in ContasGmail.ligadas() {
+                    indexadas[conta] = try await local.indice.assinaturas(fonte: ContasGmail.nomeDaFonte(conta)).count
+                }
+                return Passada(balanco: balanco, total: try await local.indice.total(), diasDeAgenda: dias, indexadas: indexadas)
+            }
+            self.passada = passada
+            let resultado = try await passada.value
+            diasDeAgenda = resultado.diasDeAgenda
+            conferirContas(indexadas: resultado.indexadas, falhas: resultado.balanco.falhas)
             let hora = Date().formatted(date: .omitted, time: .shortened)
-            let falhas = balanco.falhas.isEmpty ? "" : ", \(balanco.falhas.count) com falha"
-            conhecimento = "Memória: \(total) trechos, conferida às \(hora)\(falhas)"
+            let faltam = resultado.balanco.adiadas == 0 ? "" : ", faltam \(resultado.balanco.adiadas) conversas"
+            let falhas = resultado.balanco.falhas.isEmpty ? "" : ", \(resultado.balanco.falhas.count) com falha"
+            conhecimento = "Memória: \(resultado.total) trechos, conferida às \(hora)\(faltam)\(falhas)"
+        } catch is CancellationError {
+            conhecimento = "Memória: parada para desconectar a conta"
         } catch {
             conhecimento = "Memória: \(error)"
+        }
+    }
+
+    private struct Passada: Sendable {
+        let balanco: Indexador.Balanco
+        let total: Int
+        let diasDeAgenda: Int
+        let indexadas: [String: Int]
+    }
+
+    /// Sem `indexadas`, mantém a contagem da última passada.
+    private func conferirContas(indexadas: [String: Int] = [:], falhas: [String]) {
+        let antes = Dictionary(uniqueKeysWithValues: contas.map { ($0.id, $0) })
+        contas = ContasGmail.ligadas().map { conta in
+            let inicio = ContasGmail.nomeDaFonte(conta) + ": "
+            return ContaDoGmail(
+                id: conta, indexadas: indexadas[conta] ?? antes[conta]?.indexadas ?? 0, total: ContasGmail.conversas(conta),
+                erro: falhas.first { $0.hasPrefix(inicio) }.map { String($0.dropFirst(inicio.count)) }
+            )
         }
     }
 

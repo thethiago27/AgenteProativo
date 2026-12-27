@@ -2,10 +2,14 @@ import Foundation
 
 /// O que um trecho é. Define como ele é citado e, mais adiante, quem pode vê-lo.
 public enum TipoDeTrecho: String, Codable, Sendable, CaseIterable {
-    case memoria, regra, conversa, solucao, doc, estilo
+    case memoria, regra, conversa, solucao, doc, estilo, email, evento
 
     /// O que você escreveu de propósito. Vale mais que uma conversa e tem vaga garantida na busca.
     public static let registrados: Set<TipoDeTrecho> = [.memoria, .regra, .estilo]
+    /// Sua vida fora do código, em boa parte escrita por terceiros. Só aparece para quem pede.
+    public static let pessoais: Set<TipoDeTrecho> = [.email, .evento]
+    /// O que uma busca enxerga quando não diz o que quer.
+    public static let deTrabalho = Set(allCases).subtracting(pessoais)
 }
 
 /// Um conhecimento inteiro, como a fonte o entrega: uma nota, um CLAUDE.md, uma pergunta com a resposta.
@@ -76,21 +80,30 @@ public struct Trecho: Hashable, Sendable {
 
 public enum Escopo {
     public static let global = "global"
+    /// Dos e-mails e da agenda. Não pode ser `global`, que acompanha as buscas de qualquer projeto.
+    public static let pessoal = "pessoal"
 }
 
 public struct Filtro: Hashable, Sendable {
+    /// Nulo é só o de trabalho para quem busca pelo `Recuperador`.
     public var tipos: Set<TipoDeTrecho>?
     public var escopos: Set<String>?
+    /// Só o que tem data neste intervalo. O fim não entra.
+    public var periodo: DateInterval?
 
-    public init(tipos: Set<TipoDeTrecho>? = nil, escopos: Set<String>? = nil) {
+    public init(tipos: Set<TipoDeTrecho>? = nil, escopos: Set<String>? = nil, periodo: DateInterval? = nil) {
         self.tipos = tipos
         self.escopos = escopos
+        self.periodo = periodo
     }
 
     public static let nenhum = Filtro()
+    /// E-mails e agenda. Quem usa isto tem de tratar o texto como escrito por terceiros.
+    public static let pessoal = Filtro(tipos: TipoDeTrecho.pessoais)
 
-    public func aceita(tipo: TipoDeTrecho, escopo: String) -> Bool {
+    public func aceita(tipo: TipoDeTrecho, escopo: String, data: Date) -> Bool {
         (tipos?.contains(tipo) ?? true) && (escopos?.contains(escopo) ?? true)
+            && (periodo.map { $0.start <= data && data < $0.end } ?? true)
     }
 }
 

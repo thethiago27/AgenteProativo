@@ -12,6 +12,10 @@ final class Pergunta {
     enum Passo { case parado, procurando, respondendo }
 
     var texto = ""
+    var onde = Conversa.Onde.trabalho {
+        // Os trechos na tela são do outro lugar: não podem ir junto com a próxima resposta.
+        didSet { if onde != oldValue { trocarDeLugar() } }
+    }
     private(set) var achados: [Achado]?
     private(set) var resposta: String?
     private(set) var erro: String?
@@ -20,14 +24,21 @@ final class Pergunta {
     private var perguntada = ""
     private var tarefa: Task<Void, Never>?
 
+    private func trocarDeLugar() {
+        tarefa?.cancel()
+        (achados, resposta, erro, passo) = (nil, nil, nil, .parado)
+        procurar()
+    }
+
     func procurar() {
         let pergunta = texto.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pergunta.isEmpty else { return }
+        let onde = onde
         perguntada = pergunta
         achados = nil
         comecar(.procurando) {
             let excluidas = try Configuracao.carregar().conhecimento?.pastasExcluidas ?? []
-            let achados = try await Conversa(buscador: BuscaSobDemanda(pastasExcluidas: excluidas)).procurar(pergunta)
+            let achados = try await Conversa(buscador: BuscaSobDemanda(pastasExcluidas: excluidas)).procurar(pergunta, onde: onde)
             return { self.achados = achados }
         }
     }
@@ -77,6 +88,13 @@ struct PerguntarView: View {
                     .onSubmit { pergunta.procurar() }
                 Button("Procurar") { pergunta.procurar() }
             }
+            Picker("Onde procurar", selection: $pergunta.onde) {
+                Text("Trabalho").tag(Conversa.Onde.trabalho)
+                Text("E-mail e agenda").tag(Conversa.Onde.pessoal)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
             if let erro = pergunta.erro {
                 Label(erro, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).textSelection(.enabled)
             }
@@ -95,7 +113,10 @@ struct PerguntarView: View {
             ProgressView("Procurando")
         } else if let achados = pergunta.achados {
             if achados.isEmpty {
-                Text("Nada encontrado na memória.").foregroundStyle(.secondary)
+                Text(pergunta.onde == .trabalho
+                    ? "Nada encontrado na memória."
+                    : "Nada na agenda nem nos e-mails. Se a pergunta cita um dia, só vale o que é dele. Confira em Fontes… o que está ligado.")
+                    .foregroundStyle(.secondary)
             } else {
                 resposta(sobre: achados.count)
                 ForEach(Array(achados.enumerated()), id: \.offset) { posicao, achado in
@@ -109,7 +130,7 @@ struct PerguntarView: View {
 
     @ViewBuilder private func resposta(sobre quantos: Int) -> some View {
         if let resposta = pergunta.resposta {
-            Text(Self.formatada(resposta))
+            Text(Self.formatada(resposta, comLinks: pergunta.onde == .trabalho))
                 .textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -126,9 +147,12 @@ struct PerguntarView: View {
         }
     }
 
-    private static func formatada(_ texto: String) -> AttributedString {
+    /// Um e-mail mal-intencionado poderia fazer a resposta trazer um link que leva dados no endereço.
+    private static func formatada(_ texto: String, comLinks: Bool) -> AttributedString {
         let opcoes = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: texto, options: opcoes)) ?? AttributedString(texto)
+        var formatada = (try? AttributedString(markdown: texto, options: opcoes)) ?? AttributedString(texto)
+        if !comLinks { formatada.link = nil }
+        return formatada
     }
 }
 

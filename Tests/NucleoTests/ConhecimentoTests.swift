@@ -106,6 +106,51 @@ private let tokensFalsos: [String] = [
         #expect(soConversas.count == 5)
     }
 
+    @Test func emailEAgendaSoAparecemParaQuemPede() async throws {
+        let indice = IndiceFalso()
+        for tipo in TipoDeTrecho.allCases {
+            await indice.substituir(
+                Origem(id: tipo.rawValue, assinatura: "1"), fonte: "f", modelo: "falso", por: [codificado(tipo.rawValue, "texto", tipo: tipo)]
+            )
+        }
+        let recuperador = Recuperador(indice: indice, codificador: CodificadorFalso())
+
+        // É assim que o agente (com escopo) e a `buscar_memoria` chamam.
+        for filtro in [Filtro.nenhum, Filtro(escopos: ["global"])] {
+            let tipos = try await recuperador.buscar("pergunta", filtro: filtro, limite: 20).map(\.trecho.tipo)
+            #expect(Set(tipos) == TipoDeTrecho.deTrabalho)
+        }
+        let pessoais = try await recuperador.buscar("pergunta", filtro: .pessoal, limite: 20).map(\.trecho.tipo)
+        #expect(Set(pessoais) == [.email, .evento])
+    }
+
+    @Test func perguntaComDiaTrazAAgendaDoPeriodoEmOrdem() async throws {
+        let hoje = Calendar.current.startOfDay(for: .now)
+        func em(_ dias: Int) -> Date { Calendar.current.date(byAdding: .day, value: dias, to: hoje)! }
+        let indice = IndiceFalso()
+        for (origem, tipo, dia) in [
+            ("agenda+1", TipoDeTrecho.evento, 1), ("agenda0", .evento, 0), ("email0", .email, 0), ("email-9", .email, -9), ("nota0", .memoria, 0),
+        ] {
+            var item = codificado(origem, "texto", tipo: tipo).trecho
+            item.data = em(dia)
+            await indice.substituir(Origem(id: origem, assinatura: "1"), fonte: "f", modelo: "falso", por: [TrechoCodificado(trecho: item, vetor: [1])])
+        }
+        let recuperador = Recuperador(indice: indice, codificador: CodificadorFalso(), agora: { hoje.addingTimeInterval(3_600) })
+        func origens(_ pergunta: String, _ filtro: Filtro) async throws -> [String] {
+            try await recuperador.buscar(pergunta, filtro: filtro, limite: 5).map(\.trecho.origem)
+        }
+
+        #expect(try await origens("o que tenho hoje?", .pessoal) == ["agenda0", "email0"])
+        #expect(try await origens("o que tenho amanhã?", .pessoal) == ["agenda+1"])
+        #expect(try await origens("e depois de amanhã?", .pessoal) == [])
+        // Quem informa o período não depende das palavras da pergunta.
+        var doisDias = Filtro.pessoal
+        doisDias.periodo = DateInterval(start: em(0), end: em(2))
+        #expect(try await origens("compromissos", doisDias) == ["agenda0", "agenda+1", "email0"])
+        // Na busca de trabalho, "hoje" é só uma palavra.
+        #expect(try await origens("o que mudou hoje?", .nenhum) == ["nota0"])
+    }
+
     @Test func oMesmoArquivoNaoOcupaMaisDeDuasPosicoes() async throws {
         let indice = IndiceFalso()
         try await indice.substituir(Origem(id: "longo", assinatura: "1"), fonte: "f", modelo: "falso", por: (1...4).map { codificado("longo", "parte \($0)") })
@@ -154,6 +199,8 @@ private let tokensFalsos: [String] = [
         await gravar("notas", "/casa/.codex/AGENTS.md", .regra, "regra do codex")
         await gravar("notas", "/casa/workplace/x/CLAUDE.md", .regra, "regra do trabalho", pasta: "/casa/workplace/x")
         await gravar("codex", "/casa/r.jsonl", .conversa, "Pedido: conversa do codex\n\nResposta: ok")
+        await gravar("gmail:a@b", "gmail:a@b/1", .email, "Pedido: e-mail particular")
+        await gravar("calendario", "agenda:2026-12-29", .evento, "consulta particular")
         return indice
     }
 
@@ -163,7 +210,7 @@ private let tokensFalsos: [String] = [
         #expect(material.origens == ["/casa/CLAUDE.md", "/casa/s.jsonl"])
         #expect(material.instrucoes.contains("[2] Pedido: deixa o botão menor"))
         // A resposta do assistente, o Codex, o trabalho e a marca de fecho ficam de fora.
-        for fora in ["segredo da resposta", "codex", "regra do trabalho", "continuação"] {
+        for fora in ["segredo da resposta", "codex", "regra do trabalho", "continuação", "particular"] {
             #expect(!material.instrucoes.contains(fora))
         }
         #expect(material.instrucoes.components(separatedBy: "</material>").count == 2)
@@ -225,6 +272,38 @@ private let tokensFalsos: [String] = [
         let balanco = try await indexador.indexar()
         #expect(balanco.falhas.count == 1)
         #expect(try await indice.total() == 1)
+    }
+
+    @Test func aCargaGrandeVaiAosPoucos() async throws {
+        let cinco = (1...5).map { ("\($0)", "1", [documento("texto \($0)")]) }
+        let fonte = FonteDeMentira(cinco, porPassada: 2)
+        let indice = IndiceFalso()
+        let indexador = Indexador(fontes: [fonte], indice: indice, codificador: CodificadorFalso())
+
+        for (total, adiadas) in [(2, 3), (4, 1), (5, 0), (5, 0)] {
+            let balanco = try await indexador.indexar()
+            #expect(balanco.adiadas == adiadas)
+            #expect(balanco.removidas == 0)
+            #expect(try await indice.total() == total)
+        }
+    }
+
+    @Test func fonteQueParaNoMeioNaoInsisteNemApaga() async throws {
+        let fonte = FonteDeMentira([("a", "1", [documento("alfa")]), ("b", "1", [documento("beta")])])
+        let outra = FonteDeMentira([("c", "1", [documento("gama")])], nome: "outra")
+        let indice = IndiceFalso()
+        let indexador = Indexador(fontes: [fonte, outra], indice: indice, codificador: CodificadorFalso())
+        _ = try await indexador.indexar()
+
+        fonte.definir([("a", "2", []), ("b", "2", [])])
+        fonte.parar()
+        outra.definir([("c", "2", [documento("delta")])])
+        let balanco = try await indexador.indexar()
+        #expect(balanco.falhas == ["mentira: limite do dia"])
+        #expect(balanco.atualizadas == 1)
+        #expect(try await indice.total() == 3)
+        // A assinatura antiga ficou, então a próxima passada tenta de novo.
+        #expect(await indice.assinaturas(fonte: "mentira").values.allSatisfy { $0.hasSuffix("|1") })
     }
 
     @Test func oQueSumiuDeUmaFonteQueGuardaContinuaNoIndice() async throws {
@@ -295,16 +374,21 @@ private final class FonteDeMentira: FonteDeConhecimento {
     typealias Arquivo = (id: String, assinatura: String, documentos: [Documento])
     struct Quebrada: Error {}
 
-    let nome = "mentira"
+    let nome: String
+    let porPassada: Int?
     private let arquivos: Mutex<[Arquivo]?>
+    private let parada = Mutex(false)
     private let guardaSumidas: Bool
-    init(_ arquivos: [Arquivo], guardaSumidas: Bool = false) {
+    init(_ arquivos: [Arquivo], nome: String = "mentira", guardaSumidas: Bool = false, porPassada: Int? = nil) {
+        self.nome = nome
         self.arquivos = Mutex(arquivos)
         self.guardaSumidas = guardaSumidas
+        self.porPassada = porPassada
     }
 
     func definir(_ novos: [Arquivo]) { arquivos.withLock { $0 = novos } }
     func quebrar() { arquivos.withLock { $0 = nil } }
+    func parar() { parada.withLock { $0 = true } }
 
     func origens() async throws -> [Origem] {
         guard let atuais = arquivos.withLock({ $0 }) else { throw Quebrada() }
@@ -312,7 +396,8 @@ private final class FonteDeMentira: FonteDeConhecimento {
     }
 
     func documentos(de origem: Origem) async throws -> [Documento] {
-        arquivos.withLock { $0?.first { $0.id == origem.id }?.documentos } ?? []
+        if parada.withLock({ $0 }) { throw FonteIndisponivel("limite do dia") }
+        return arquivos.withLock { $0?.first { $0.id == origem.id }?.documentos } ?? []
     }
 
     func guarda(_ origemSumida: String) -> Bool { guardaSumidas }
@@ -346,6 +431,17 @@ private actor IndiceFalso: Indice {
         linhas.filter { $0.fonte == fonte && $0.item.trecho.origem == origem }.map(\.item.trecho)
     }
 
+    func esquecer(fonte: String) {
+        linhas.removeAll { $0.fonte == fonte }
+        gravadas[fonte] = nil
+    }
+
+    func noPeriodo(_ periodo: DateInterval, tipos: Set<TipoDeTrecho>, limite: Int) -> [Trecho] {
+        Array(linhas.map(\.item.trecho)
+            .filter { tipos.contains($0.tipo) && periodo.start <= $0.data && $0.data < periodo.end }
+            .sorted { $0.data < $1.data }.prefix(limite))
+    }
+
     func esquecer(pastas: [String]) { linhas.removeAll { pastas.contains($0.item.trecho.pasta ?? "") } }
 
     func vetoresConhecidos(_ textos: [String], modelo: String) -> [String: [Float]] {
@@ -357,7 +453,7 @@ private actor IndiceFalso: Indice {
     }
 
     func porSentido(_ vetor: [Float], modelo: String, filtro: Filtro, limite: Int) -> [Int64] {
-        Array(linhas.filter { filtro.aceita(tipo: $0.item.trecho.tipo, escopo: $0.item.trecho.escopo) }.map(\.id).prefix(limite))
+        Array(linhas.filter { filtro.aceita(tipo: $0.item.trecho.tipo, escopo: $0.item.trecho.escopo, data: $0.item.trecho.data) }.map(\.id).prefix(limite))
     }
     func porPalavras(_ termos: [String], filtro: Filtro, limite: Int) -> [Int64] { [] }
     func trechos(_ ids: [Int64]) -> [Int64: Trecho] {

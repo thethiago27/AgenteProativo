@@ -40,13 +40,16 @@ struct Montador {
         resposta = []
     }
 
+    /// O turno em andamento não entra.
+    mutating func descartar() { (pedido, resposta, narracao) = (nil, [], "") }
+
     /// Quando o programa informa qual foi a resposta final.
     mutating func terminou(com final: String) {
         if pedido != nil, !final.isEmpty { resposta = [final] }
     }
 
     mutating func fechar() {
-        defer { (pedido, resposta, narracao) = (nil, [], "") }
+        defer { descartar() }
         guard let pedido else { return }
         let final = resposta.isEmpty ? narracao : resposta.joined(separator: "\n\n")
         if !final.isEmpty { turnos.append(Turno(pedido: pedido, resposta: final, data: data)) }

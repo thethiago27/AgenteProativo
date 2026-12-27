@@ -21,6 +21,13 @@ struct AgenteProativoApp: App {
         .defaultSize(width: 620, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+
+        Window("E-mail e calendário", id: "fontes") {
+            FontesView(painel: painel)
+        }
+        .defaultSize(width: 560, height: 480)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }
 #else

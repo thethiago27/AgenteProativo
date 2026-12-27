@@ -27,8 +27,14 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Para você perguntar sobre os seus compromissos. A agenda fica num índice só neste Mac.</string>
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP"
+# Com uma identidade fixa, o macOS reconhece a próxima compilação como o mesmo app e mantém as permissões
+# (calendário, Keychain). Sem certificado, a assinatura é avulsa e ele pergunta de novo a cada versão.
+IDENTIDADE="$(security find-identity -v -p codesigning | awk '/"Apple Development/ { print $2; exit }')"
+codesign --force --sign "${IDENTIDADE:--}" "$APP"
+[ -n "$IDENTIDADE" ] || echo "Sem certificado Apple Development: o macOS vai pedir as permissões a cada compilação."
 echo "Pronto: $APP. Mova para /Applications antes de ligar \"Abrir no login\"."

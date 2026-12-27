@@ -28,7 +28,10 @@ public struct ConhecimentoLocal: Sendable {
     }
 
     /// Barato: o modelo só é carregado quando há texto para codificar.
-    public init(pastasExcluidas: [String] = []) throws {
+    ///
+    /// `fontesDoApp` são as que dependem de uma permissão dada ao app (agenda, e-mail). Sem elas, o que já
+    /// foi indexado delas fica como está. Vão por último: a primeira carga demora e não pode atrasar o resto.
+    public init(pastasExcluidas: [String] = [], fontesDoApp: [any FonteDeConhecimento] = []) throws {
         let indice = try IndiceSQLite(arquivo: Self.pasta.appendingPathComponent("indice.db"))
         comModelo = CodificadorE5.instalado()
         let codificador: any Codificador = comModelo ? CodificadorE5() : SemModelo()
@@ -42,7 +45,7 @@ public struct ConhecimentoLocal: Sendable {
         }
         let agente = FonteDoAgente(memoria: MemoriaEmArquivo(arquivo: Configuracao.pasta.appendingPathComponent("estado.json")))
         indexador = Indexador(
-            fontes: [FonteDeNotas(projetos: projetos, perfil: Self.perfil), claude, codex, kiro, repositorios, agente],
+            fontes: [FonteDeNotas(projetos: projetos, perfil: Self.perfil), claude, codex, kiro, repositorios, agente] + fontesDoApp,
             indice: indice, codificador: codificador, pastasEsquecidas: projetos.excluidasPeloUsuario
         )
         recuperador = Recuperador(indice: indice, codificador: codificador, padrao: comModelo ? .hibrido : .palavras)

@@ -26,17 +26,19 @@ struct PainelView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer()
-                Button("Perguntar…") {
-                    abrirJanela(id: "perguntar")
-                    // Sem ícone no Dock, a janela nasceria atrás das outras.
-                    NSApplication.shared.activate()
-                }
-                .controlSize(.small)
+                Button("Fontes…") { abrir("fontes") }.controlSize(.small)
+                Button("Perguntar…") { abrir("perguntar") }.controlSize(.small)
             }
             rodape
         }
         .padding(14)
         .frame(width: 400)
+    }
+
+    private func abrir(_ janela: String) {
+        abrirJanela(id: janela)
+        // Sem ícone no Dock, a janela nasceria atrás das outras.
+        NSApplication.shared.activate()
     }
 
     private var cabecalho: some View {
