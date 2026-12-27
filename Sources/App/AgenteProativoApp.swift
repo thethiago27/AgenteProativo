@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct AgenteProativoApp: App {
     @State private var painel = Painel()
+    @State private var pergunta = Pergunta()
 
     var body: some Scene {
         MenuBarExtra {
@@ -12,6 +13,14 @@ struct AgenteProativoApp: App {
             Image(systemName: painel.icone)
         }
         .menuBarExtraStyle(.window)
+
+        // Só abre quando pedida: o app continua sendo de barra de menu.
+        Window("Perguntar à memória", id: "perguntar") {
+            PerguntarView(pergunta: pergunta)
+        }
+        .defaultSize(width: 620, height: 640)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }
 #else

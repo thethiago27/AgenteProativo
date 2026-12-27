@@ -15,6 +15,13 @@ public struct Configuracao: Codable, Sendable {
         public var path: String
     }
 
+    public struct AjustesDoConhecimento: Codable, Sendable {
+        /// Pastas que nunca são indexadas. Aceita `~`.
+        public var pastasExcluidas: [String]?
+        /// O perfil só usa notas e conversas do Claude Code. Acrescente `codex`, `kiro` ou `workplace` para liberar.
+        public var liberadosNoPerfil: [String]?
+    }
+
     public var repositorios: [Repositorio]
     public var adaptador: Adaptador
     public var modelo: String
@@ -23,6 +30,7 @@ public struct Configuracao: Codable, Sendable {
     public var limites: Limites
     public var sandbox: Bool
     public var dominiosLiberados: [String]
+    public var conhecimento: AjustesDoConhecimento?
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
@@ -47,6 +55,22 @@ public struct Configuracao: Codable, Sendable {
     public var fonte: FonteGitHub { FonteGitHub(github: github, repositorios: repositorios) }
     public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas")) }
     public var memoria: MemoriaEmArquivo { MemoriaEmArquivo(arquivo: Self.pasta.appendingPathComponent("estado.json")) }
+
+    /// Um motor só para um pedido sem ferramentas, numa pasta vazia, encerrado no fim.
+    public func comMotorAvulso<T: Sendable>(_ operacao: @Sendable (MotorACP, URL) async throws -> T) async throws -> T {
+        let motor = motor
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("avulso-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        do {
+            let resultado = try await operacao(motor, pasta)
+            await motor.encerrar()
+            return resultado
+        } catch {
+            await motor.encerrar()
+            throw error
+        }
+    }
 
     public var motor: MotorACP {
         var ambiente = Ambiente.semCredenciais(ProcessInfo.processInfo.environment)

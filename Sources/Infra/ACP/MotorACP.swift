@@ -68,7 +68,7 @@ public actor MotorACP: MotorDeAgente {
         do {
             let conexao = try await conectar()
             _ = try await conferirConta(conexao)
-            let id = try await abrirSessao(conexao, pasta: tarefa.pasta)
+            let id = try await abrirSessao(conexao, pasta: tarefa.pasta, ferramentas: tarefa.ferramentas)
             sessoes[id] = Sessao(autorizar: autorizar)
             defer { sessoes[id] = nil }
 
@@ -147,11 +147,11 @@ public actor MotorACP: MotorDeAgente {
         return rotulo
     }
 
-    private func abrirSessao(_ conexao: ConexaoJSONRPC, pasta: URL) async throws -> String {
+    private func abrirSessao(_ conexao: ConexaoJSONRPC, pasta: URL, ferramentas: [String]? = nil) async throws -> String {
         let resposta = try await conexao.pedir("session/new", [
             "cwd": .texto(pasta.path),
             "mcpServers": [],
-            "_meta": ["claudeCode": ["options": opcoes()]],
+            "_meta": ["claudeCode": ["options": opcoes(ferramentas: ferramentas)]],
         ])
         guard let id = resposta["sessionId"].comoTexto else { throw ErroDoMotor.falhou("O adaptador não abriu a sessão.") }
         // O adaptador abre em "auto", em que o Claude aprova as próprias permissões e a política
@@ -165,12 +165,12 @@ public actor MotorACP: MotorDeAgente {
         return id
     }
 
-    private func opcoes() -> JSON {
+    private func opcoes(ferramentas: [String]?) -> JSON {
         var opcoes: [String: JSON] = [
             // Ignora regras "allow", hooks e servidores MCP das suas configurações e do repositório.
             "settingSources": [],
             "strictMcpConfig": true,
-            "tools": ["Bash", "Read", "Edit", "Write", "Glob", "Grep"],
+            "tools": .lista((ferramentas ?? ["Bash", "Read", "Edit", "Write", "Glob", "Grep"]).map(JSON.texto)),
             "model": .texto(ajustes.modelo),
             "maxTurns": 80,
         ]
@@ -196,6 +196,9 @@ public actor MotorACP: MotorDeAgente {
     private static let pastasComSegredo = [
         "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
         "~/.kube", "~/Library/Keychains", "~/Library/Application Support/AgenteProativo/estado.json",
+        // Suas conversas com assistentes e o índice feito delas: código da tarefa não lê.
+        "~/.claude", "~/.claude.json", "~/.codex", "~/.kiro",
+        "~/Library/Application Support/AgenteProativo/conhecimento",
     ]
 
     private func janelas(_ conexao: ConexaoJSONRPC) async throws -> [JanelaDoPlano] {

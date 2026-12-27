@@ -20,6 +20,8 @@ public actor Agente {
     private let oficina: any Oficina
     private let aprovador: any Aprovador
     private let memoria: any Memoria
+    private let buscador: (any Buscador)?
+    private let perfil: @Sendable () -> String?
     private let politica: PoliticaDeAutonomia
     private let limites: Limites
     private let agora: @Sendable () -> Date
@@ -31,7 +33,8 @@ public actor Agente {
     public init(
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
         aprovador: any Aprovador, memoria: any Memoria, politica: PoliticaDeAutonomia = .init(),
-        limites: Limites = .init(), agora: @escaping @Sendable () -> Date = { Date() },
+        limites: Limites = .init(), buscador: (any Buscador)? = nil, perfil: @escaping @Sendable () -> String? = { nil },
+        agora: @escaping @Sendable () -> Date = { Date() },
         aoMudar: @escaping @Sendable (Estado) -> Void = { _ in }
     ) throws {
         self.fonte = fonte
@@ -40,6 +43,8 @@ public actor Agente {
         self.oficina = oficina
         self.aprovador = aprovador
         self.memoria = memoria
+        self.buscador = buscador
+        self.perfil = perfil
         self.politica = politica
         self.limites = limites
         self.agora = agora
@@ -145,7 +150,8 @@ public actor Agente {
     private func executar(_ evento: Evento) async throws {
         let bancada = try await oficina.preparar(evento)
         do {
-            let tarefa = Tarefa(instrucoes: Instrucoes.montar(para: evento), pasta: bancada.pasta)
+            let instrucoes = Instrucoes.montar(para: evento, lembrancas: await lembrar(evento), perfil: perfil())
+            let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta)
             let resumo = try await comPrazo(.seconds(limites.minutosPorTarefa * 60)) { [motor] in
                 try await motor.executar(tarefa) { acao in
                     await self.autorizar(acao, evento: evento, pasta: bancada.pasta)
@@ -157,6 +163,15 @@ public actor Agente {
             throw error
         }
         await oficina.descartar(bancada)
+    }
+
+    /// Só o que é deste repositório: o que se sabe de outro projeto não pode parar num PR daqui.
+    /// Uma falha na memória não impede a tarefa.
+    private func lembrar(_ evento: Evento) async -> [Trecho] {
+        guard let buscador else { return [] }
+        let consulta = "\(evento.titulo)\n\(evento.detalhe.prefix(800))"
+        let filtro = Filtro(escopos: [evento.repositorio.description.lowercased()])
+        return (try? await buscador.buscar(consulta, filtro: filtro, limite: 5))?.map(\.trecho) ?? []
     }
 
     private func concluir(_ evento: Evento, bancada: Bancada, resumo: String) async throws {

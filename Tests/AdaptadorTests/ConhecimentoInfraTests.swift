@@ -1,0 +1,227 @@
+#if canImport(SQLite3) && canImport(Accelerate)
+import Aplicacao
+import Dominio
+import Foundation
+import Testing
+@testable import Infra
+
+private func pastaNova() throws -> URL {
+    let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("conhecimento-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+    return pasta.resolvingSymlinksInPath()
+}
+
+private func codificado(
+    _ titulo: String, _ texto: String, vetor: [Float], tipo: TipoDeTrecho = .memoria, escopo: String = "global",
+    pasta: String? = nil
+) -> TrechoCodificado {
+    TrechoCodificado(
+        trecho: Trecho(
+            tipo: tipo, titulo: titulo, texto: texto, escopo: escopo, etiquetas: ["projeto"],
+            data: Date(timeIntervalSince1970: 1_000), origem: titulo, pasta: pasta
+        ),
+        vetor: vetor
+    )
+}
+
+@Suite struct IndiceSQLiteTests {
+    private func indiceComDados(_ arquivo: URL) async throws -> IndiceSQLite {
+        let indice = try IndiceSQLite(arquivo: arquivo)
+        try await indice.substituir(Origem(id: "deploy", assinatura: "1"), fonte: "f", modelo: "m", por: [
+            codificado("deploy", "Publicação na Cloudflare com wrangler", vetor: [1, 0], escopo: "dono/site"),
+        ])
+        try await indice.substituir(Origem(id: "teste", assinatura: "1"), fonte: "f", modelo: "m", por: [
+            codificado("teste", "O teste falhou na cidade", vetor: [0, 1], tipo: .regra),
+        ])
+        return indice
+    }
+
+    private func titulos(_ ids: [Int64], _ indice: IndiceSQLite) async throws -> [String] {
+        let trechos = try await indice.trechos(ids)
+        return ids.compactMap { trechos[$0]?.titulo }
+    }
+
+    @Test func buscaPorSentidoEPorPalavraComFiltro() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try await indiceComDados(pasta.appendingPathComponent("indice.db"))
+
+        #expect(try await titulos(await indice.porSentido([0.1, 0.9], modelo: "m", filtro: .nenhum, limite: 5), indice) == ["teste", "deploy"])
+        #expect(try await titulos(await indice.porSentido([0.1, 0.9], modelo: "m", filtro: Filtro(escopos: ["dono/site"]), limite: 5), indice) == ["deploy"])
+        // Sem acento acha com acento.
+        #expect(try await titulos(await indice.porPalavras(["publicacao"], filtro: .nenhum, limite: 5), indice) == ["deploy"])
+        #expect(try await indice.porPalavras(["publicacao"], filtro: Filtro(tipos: [.regra]), limite: 5).isEmpty)
+        // Termo curto não vira prefixo: "ci" não pode achar "cidade".
+        #expect(try await indice.porPalavras(["ci"], filtro: .nenhum, limite: 5).isEmpty)
+    }
+
+    @Test func semModeloOVetorVazioEGravadoEABuscaEPorPalavra() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try IndiceSQLite(arquivo: pasta.appendingPathComponent("indice.db"))
+        try await indice.substituir(Origem(id: "a", assinatura: "1"), fonte: "f", modelo: "sem-modelo", por: [codificado("a", "deploy", vetor: [])])
+
+        #expect(try await indice.porPalavras(["deploy"], filtro: .nenhum, limite: 5).count == 1)
+        #expect(try await indice.porSentido([], modelo: "sem-modelo", filtro: .nenhum, limite: 5).isEmpty)
+    }
+
+    @Test func caracteresEspeciaisNaoQuebramAConsulta() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try await indiceComDados(pasta.appendingPathComponent("indice.db"))
+
+        let achados = try await indice.porPalavras(["\"teste\"", "AND", "(", "NEAR/3", "*"], filtro: .nenhum, limite: 5)
+        #expect(try await titulos(achados, indice) == ["teste"])
+    }
+
+    @Test func persisteSubstituiRemoveEMantemOFTSIntegro() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("indice.db")
+        _ = try await indiceComDados(arquivo)
+
+        let reaberto = try IndiceSQLite(arquivo: arquivo)
+        #expect(try await reaberto.total() == 2)
+        #expect(try await reaberto.assinaturas(fonte: "f") == ["deploy": "1", "teste": "1"])
+        let conhecido = codificado("teste", "O teste falhou na cidade", vetor: [0, 1], tipo: .regra).trecho.paraCodificar
+        #expect(try await reaberto.vetoresConhecidos([conhecido, "nunca visto"], modelo: "m") == [conhecido: [0, 1]])
+        // Vetor de outro modelo não serve nem entra na comparação.
+        #expect(try await reaberto.vetoresConhecidos([conhecido], modelo: "outro").isEmpty)
+        #expect(try await reaberto.porSentido([0, 1], modelo: "outro", filtro: .nenhum, limite: 5).isEmpty)
+        #expect(try await reaberto.guardados(origem: "deploy", fonte: "f").map(\.titulo) == ["deploy"])
+
+        try await reaberto.substituir(Origem(id: "teste", assinatura: "2"), fonte: "f", modelo: "m", por: [codificado("teste", "novo conteúdo", vetor: [0, 1])])
+        #expect(try await reaberto.porPalavras(["cidade"], filtro: .nenhum, limite: 5).isEmpty)
+        try await reaberto.remover(origem: "deploy", fonte: "f")
+        #expect(try await reaberto.porPalavras(["wrangler"], filtro: .nenhum, limite: 5).isEmpty)
+        #expect(try await reaberto.total() == 1)
+
+        let banco = try BancoSQLite(caminho: arquivo.path)
+        try banco.executar("INSERT INTO busca (busca, rank) VALUES ('integrity-check', 1)")
+
+    }
+
+    @Test func esquecePastaExcluidaSemConfundirPastasParecidas() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try IndiceSQLite(arquivo: pasta.appendingPathComponent("indice.db"))
+        for (id, onde) in [("a", "/x/meu_job"), ("b", "/x/meu_job/sub"), ("c", "/x/meuXjob"), ("d", "/x/meu_job2")] {
+            try await indice.substituir(
+                Origem(id: id, assinatura: "1"), fonte: "f", modelo: "m", por: [codificado(id, "texto", vetor: [1], pasta: onde)]
+            )
+        }
+
+        try await indice.esquecer(pastas: ["/x/meu_job"])
+        #expect(try await indice.total() == 2)
+        #expect(try await indice.porPalavras(["texto"], filtro: .nenhum, limite: 9).count == 2)
+    }
+
+    @Test func naoDestroiUmIndiceDeVersaoMaisNova() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("indice.db")
+        _ = try await indiceComDados(arquivo)
+        try BancoSQLite(caminho: arquivo.path).executar("PRAGMA user_version = 99")
+
+        #expect(throws: IndiceSQLite.EsquemaMaisNovo.self) { try IndiceSQLite(arquivo: arquivo) }
+        let linhas = try BancoSQLite(caminho: arquivo.path).consultar("SELECT count(*) FROM trechos") { $0.inteiro(0) }
+        #expect(linhas == [2])
+    }
+
+    @Test func enxergaOQueOutraConexaoGravou() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("indice.db")
+        let leitor = try await indiceComDados(arquivo)
+        #expect(try await leitor.porSentido([1, 0], modelo: "m", filtro: .nenhum, limite: 9).count == 2)
+
+        let escritor = try IndiceSQLite(arquivo: arquivo)
+        try await escritor.substituir(Origem(id: "novo", assinatura: "1"), fonte: "f", modelo: "m", por: [codificado("novo", "x", vetor: [1, 0])])
+        #expect(try await leitor.porSentido([1, 0], modelo: "m", filtro: .nenhum, limite: 9).count == 3)
+    }
+
+    @Test func soODonoLeOArquivo() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = pasta.appendingPathComponent("conhecimento/indice.db")
+        _ = try await indiceComDados(arquivo)
+
+        for (caminho, esperado) in [(arquivo.path, 0o600), (arquivo.deletingLastPathComponent().path, 0o700)] {
+            let permissoes = try FileManager.default.attributesOfItem(atPath: caminho)[.posixPermissions] as? Int
+            #expect(permissoes == esperado)
+        }
+    }
+}
+
+@Suite struct FonteDeNotasTests {
+    private func escrever(_ texto: String, em arquivo: URL) throws {
+        try FileManager.default.createDirectory(at: arquivo.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try texto.write(to: arquivo, atomically: true, encoding: .utf8)
+    }
+
+    @Test func leNotasERegrasComOEscopoCerto() async throws {
+        let casa = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: casa) }
+        // A casa de mentira fica numa pasta temporária, que normalmente é ignorada.
+        let trabalho = casa.appendingPathComponent("codigo/meu-site")
+        let claude = casa.appendingPathComponent(".claude/projects/" + ProjetosLocais.comoNomeDePasta(trabalho.path))
+        try escrever("regras gerais", em: casa.appendingPathComponent("CLAUDE.md"))
+        try escrever("regras do site", em: trabalho.appendingPathComponent("AGENTS.md"))
+        try escrever("índice", em: claude.appendingPathComponent("memory/MEMORY.md"))
+        try escrever(
+            "---\nname: cache\ndescription: \"Como o cache funciona\"\nmetadata:\n  type: project\n---\n\nO corpo da nota.",
+            em: claude.appendingPathComponent("memory/cache.md")
+        )
+        try escrever(#"{"type":"user","cwd":"\#(trabalho.path)"}"#, em: claude.appendingPathComponent("s.jsonl"))
+        _ = try await Comando.rodar("/usr/bin/git", ["-C", trabalho.path, "init", "-q"], ambiente: ["HOME": casa.path])
+        _ = try await Comando.rodar(
+            "/usr/bin/git", ["-C", trabalho.path, "remote", "add", "origin", "git@github.com:Dono/Meu-Site.git"],
+            ambiente: ["HOME": casa.path]
+        )
+
+        let fonte = FonteDeNotas(projetos: ProjetosLocais(casa: casa, ignorarTemporarios: false))
+        var documentos: [Documento] = []
+        for origem in try await fonte.origens() { documentos += try await fonte.documentos(de: origem) }
+
+        #expect(documentos.map(\.titulo).sorted() == ["AGENTS.md (meu-site)", "CLAUDE.md (suas regras gerais)", "Como o cache funciona"])
+        let nota = try #require(documentos.first { $0.tipo == .memoria })
+        #expect(nota.texto == "O corpo da nota.")
+        #expect(nota.escopo == "dono/meu-site")
+        #expect(nota.etiquetas == ["meu-site", "project"])
+        #expect(documentos.first { $0.titulo == "AGENTS.md (meu-site)" }?.escopo == "dono/meu-site")
+        #expect(documentos.first { $0.titulo == "CLAUDE.md (suas regras gerais)" }?.escopo == Escopo.global)
+    }
+
+    @Test func pastaExcluidaEPastaDoAgenteFicamDeFora() throws {
+        let casa = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: casa) }
+        let projetos = casa.appendingPathComponent(".claude/projects")
+        for caminho in ["/Library/Caches/AgenteProativo/tarefas/x", "/workplace/segredo", "/codigo/ok"] {
+            let pasta = projetos.appendingPathComponent(ProjetosLocais.comoNomeDePasta(casa.path + caminho))
+            try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        }
+
+        let locais = ProjetosLocais(casa: casa, excluidas: ["~/workplace"], ignorarTemporarios: false)
+        #expect(locais.doClaude.map(\.nome) == ["ok"])
+    }
+
+    @Test func sessaoApagadaAindaTemCaminhoPeloHistorico() throws {
+        let casa = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: casa) }
+        let nome = ProjetosLocais.comoNomeDePasta(casa.path + "/codigo/meu-site")
+        try escrever("nota", em: casa.appendingPathComponent(".claude/projects/\(nome)/memory/a.md"))
+        try escrever(#"{"display":"oi","project":"\#(casa.path)/codigo/meu-site"}"#, em: casa.appendingPathComponent(".claude/history.jsonl"))
+
+        let locais = ProjetosLocais(casa: casa, ignorarTemporarios: false)
+        #expect(locais.doClaude.map { $0.trabalho?.path } == [casa.path + "/codigo/meu-site"])
+    }
+
+    @Test(arguments: [
+        "git@github.com:dono/meu-repo.git", "https://github.com/dono/meu-repo",
+        "ssh://git@github.com/dono/meu-repo.git/\n",
+    ])
+    func reconheceORepositorioDeQualquerEndereco(_ endereco: String) {
+        #expect(ProjetosLocais.repositorio(de: endereco)?.description == "dono/meu-repo")
+    }
+}
+#endif

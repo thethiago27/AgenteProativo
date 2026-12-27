@@ -12,10 +12,13 @@ public protocol Triador: Sendable {
 public struct Tarefa: Sendable {
     public let instrucoes: String
     public let pasta: URL
+    /// Nulo usa as ferramentas de código do motor. Vazio não dá nenhuma: só pensar e responder.
+    public let ferramentas: [String]?
 
-    public init(instrucoes: String, pasta: URL) {
+    public init(instrucoes: String, pasta: URL, ferramentas: [String]? = nil) {
         self.instrucoes = instrucoes
         self.pasta = pasta
+        self.ferramentas = ferramentas
     }
 }
 

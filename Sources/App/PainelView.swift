@@ -5,6 +5,7 @@ import SwiftUI
 
 struct PainelView: View {
     let painel: Painel
+    @Environment(\.openWindow) private var abrirJanela
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -19,6 +20,19 @@ struct PainelView: View {
             Divider()
             historico
             Divider()
+            HStack {
+                Text(painel.conhecimento)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
+                Button("Perguntar…") {
+                    abrirJanela(id: "perguntar")
+                    // Sem ícone no Dock, a janela nasceria atrás das outras.
+                    NSApplication.shared.activate()
+                }
+                .controlSize(.small)
+            }
             rodape
         }
         .padding(14)

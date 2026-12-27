@@ -22,7 +22,11 @@ struct TriadorFixo: Triador {
 
 struct MotorFalso: MotorDeAgente {
     var acao: @Sendable (@escaping @Sendable (Acao) async -> Bool) async throws -> String = { _ in "feito" }
-    func executar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool) async throws -> String { try await acao(autorizar) }
+    var recebeu: @Sendable (Tarefa) -> Void = { _ in }
+    func executar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool) async throws -> String {
+        recebeu(tarefa)
+        return try await acao(autorizar)
+    }
 }
 
 final class OficinaFalsa: Oficina {

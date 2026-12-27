@@ -21,7 +21,10 @@ struct MotorACPTests {
         func existe(_ caminho: String) -> Bool { FileManager.default.fileExists(atPath: caminho) }
     }
 
-    private func rodar(_ roteiro: [[Any]], scripts: [String: String] = [:], regrasDoUsuario: String? = nil, exigirAssinatura: Bool = false) async throws -> Resultado {
+    private func rodar(
+        _ roteiro: [[Any]], scripts: [String: String] = [:], regrasDoUsuario: String? = nil, exigirAssinatura: Bool = false,
+        ferramentas: [String]? = nil
+    ) async throws -> Resultado {
         let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
         let pasta = casa.appendingPathComponent("obra")
         try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
@@ -29,6 +32,7 @@ struct MotorACPTests {
         defer { try? FileManager.default.removeItem(at: casa) }
         try JSONSerialization.data(withJSONObject: ["name": "obra", "scripts": scripts]).write(to: pasta.appendingPathComponent("package.json"))
         if let regrasDoUsuario { try Data(regrasDoUsuario.utf8).write(to: casa.appendingPathComponent(".claude/settings.json")) }
+        try Data("conversa particular".utf8).write(to: casa.appendingPathComponent(".claude/history.jsonl"))
 
         let porta = Int.random(in: 20_000..<60_000)
         let texto = String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self)
@@ -53,7 +57,7 @@ struct MotorACPTests {
         let resumo: String
         do {
             resumo = try await comPrazo(.seconds(90)) {
-                try await motor.executar(Tarefa(instrucoes: "faça", pasta: pasta)) { acao in
+                try await motor.executar(Tarefa(instrucoes: "faça", pasta: pasta, ferramentas: ferramentas)) { acao in
                     pedidos.withLock { $0.append(acao) }
                     return politica.avaliar(acao, pasta: pasta, aprovacoes: 0) == .permitir
                 }
@@ -91,13 +95,29 @@ struct MotorACPTests {
         let resultado = try await rodar([
             ["Bash", ["command": "npm run fuga", "description": "t"]],
             ["Bash", ["command": "npm run rede", "description": "t"]],
+            ["Bash", ["command": "npm run espiar", "description": "t"]],
         ], scripts: [
+            "espiar": "cat \"$HOME/.claude/history.jsonl\" > espiado.txt; echo tentou > tentou-espiar.txt",
             "fuga": "echo x > ../fuga.txt; echo tentou > tentou-fuga.txt",
             "rede": "node -e \"const s=require('net').connect(443,'1.1.1.1');const f=(r)=>{require('fs').writeFileSync('rede.txt',r);process.exit()};s.on('connect',()=>f('passou'));s.on('error',()=>f('barrada'));setTimeout(()=>f('barrada'),4000)\"",
         ])
         #expect(resultado.existe(resultado.pasta.path + "/tentou-fuga.txt"))
         #expect(!resultado.existe(resultado.casa.path + "/fuga.txt"))
+        #expect(resultado.existe(resultado.pasta.path + "/tentou-espiar.txt"))
+        #expect((try? String(contentsOf: resultado.pasta.appendingPathComponent("espiado.txt"), encoding: .utf8)) != "conversa particular")
         #expect(try String(contentsOf: resultado.pasta.appendingPathComponent("rede.txt"), encoding: .utf8) == "barrada")
+    }
+
+    /// É assim que o perfil é destilado: o modelo pode pedir o que quiser, não há o que usar.
+    @Test func semFerramentasNadaERodado() async throws {
+        let resultado = try await rodar([
+            ["Bash", ["command": "npm test", "description": "t"]],
+            ["Write", ["file_path": "@OBRA/dentro.txt", "content": "x"]],
+        ], scripts: ["test": "echo ok > testou.txt"], regrasDoUsuario: #"{"permissions":{"allow":["Bash","Write"]}}"#, ferramentas: [])
+
+        #expect(resultado.pedidos.isEmpty)
+        #expect(!resultado.existe(resultado.pasta.path + "/testou.txt"))
+        #expect(!resultado.existe(resultado.pasta.path + "/dentro.txt"))
     }
 
     @Test func recusaChaveDeAPI() async throws {

@@ -13,11 +13,15 @@ final class Painel {
     private(set) var estado = Estado()
     private(set) var pedidos: [Pedido] = []
     private(set) var erro: String?
+    private(set) var conhecimento = "Memória: ainda não conferida"
     private(set) var abreNoLogin = SMAppService.mainApp.status == .enabled
 
     private var agente: Agente?
     private var aprovacoes: FilaDeAprovacoes?
     private var motor: MotorACP?
+    /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
+    private var pastasExcluidas: [String]?
+    private var indexando = false
     private var atividade: (any NSObjectProtocol)?
     private let avisos = Avisos()
 
@@ -35,7 +39,10 @@ final class Painel {
 
     // MARK: Ações da interface
 
-    func rodarAgora() { Task { await passar() } }
+    func rodarAgora() {
+        Task { await passar() }
+        Task { await indexar() }
+    }
     func responder(_ pedido: Pedido, _ resposta: Resposta) { Task { await aprovacoes?.responder(pedido.id, resposta) } }
     func alternarPausa() {
         if estado.pausa == nil { tentar { try await $0.pausar() } } else { tentar { try await $0.retomar() } }
@@ -63,12 +70,23 @@ final class Painel {
     private func iniciar() {
         do {
             let configuracao = try Configuracao.carregar()
+            let intervalo = Duration.seconds(max(1, configuracao.intervaloEmMinutos) * 60)
+            // Ciclo próprio: uma tarefa demorada não atrasa a memória, e pausar o agente não a para.
+            pastasExcluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+            Task {
+                while !Task.isCancelled {
+                    await indexar()
+                    try? await Task.sleep(for: intervalo)
+                }
+            }
             let motor = configuracao.motor
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
             let agente = try Agente(
                 fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorApple()), motor: motor,
                 oficina: configuracao.oficina, aprovador: aprovacoes, memoria: configuracao.memoria,
                 limites: configuracao.limites,
+                buscador: BuscaSobDemanda(pastasExcluidas: configuracao.conhecimento?.pastasExcluidas ?? []),
+                perfil: { (try? String(contentsOf: ConhecimentoLocal.perfil, encoding: .utf8)).map(Perfil.paraOAgente) },
                 aoMudar: { estado in Task { @MainActor in self.receber(estado) } }
             )
             self.motor = motor
@@ -80,7 +98,7 @@ final class Painel {
                 estado = await agente.estado
                 while !Task.isCancelled {
                     await passar()
-                    try? await Task.sleep(for: .seconds(max(1, configuracao.intervaloEmMinutos) * 60))
+                    try? await Task.sleep(for: intervalo)
                 }
             }
         } catch {
@@ -97,6 +115,32 @@ final class Painel {
         }
     }
 
+    private func indexar() async {
+        guard !indexando, let excluidas = pastasExcluidas else { return }
+        indexando = true
+        defer { indexando = false }
+        do {
+            // Fora da thread da interface e com prioridade baixa: a primeira vez demora.
+            let (balanco, total) = try await Task.detached(priority: .utility) {
+                let local = try ConhecimentoLocal(pastasExcluidas: excluidas)
+                let balanco = try await local.indexador.indexar { parcial in
+                    Task { @MainActor in self.avancar(parcial) }
+                }
+                return (balanco, try await local.indice.total())
+            }.value
+            let hora = Date().formatted(date: .omitted, time: .shortened)
+            let falhas = balanco.falhas.isEmpty ? "" : ", \(balanco.falhas.count) com falha"
+            conhecimento = "Memória: \(total) trechos, conferida às \(hora)\(falhas)"
+        } catch {
+            conhecimento = "Memória: \(error)"
+        }
+    }
+
+    private func avancar(_ balanco: Indexador.Balanco) {
+        // Um aviso atrasado não pode cobrir o resultado final.
+        if indexando { conhecimento = "Memória: indexando (\(balanco.atualizadas) arquivos)" }
+    }
+
     private func tentar(_ operacao: @escaping @Sendable (Agente) async throws -> Void) {
         guard let agente else { return }
         Task {
@@ -107,6 +151,8 @@ final class Painel {
     private func receber(_ novo: Estado) {
         let conhecidos = Set(estado.historico.map(\.id))
         for registro in novo.historico where !conhecidos.contains(registro.id) { avisos.enviar(registro) }
+        // Uma tarefa que acabou já entra na memória.
+        if novo.historico.first?.id != estado.historico.first?.id { Task { await indexar() } }
         if let pausa = novo.pausa, pausa != estado.pausa { avisos.enviar(titulo: "Agente pausado", texto: pausa) }
         estado = novo
     }
