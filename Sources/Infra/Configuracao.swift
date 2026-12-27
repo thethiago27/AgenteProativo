@@ -1,0 +1,65 @@
+import Aplicacao
+import Dominio
+import Foundation
+
+struct SemConfiguracao: Error, CustomStringConvertible {
+    let description = "Ainda não configurado. Rode scripts/instalar.sh dono/repo."
+}
+
+/// `config.json`, criado por `scripts/instalar.sh`.
+public struct Configuracao: Codable, Sendable {
+    public struct Adaptador: Codable, Sendable {
+        public var executavel: String
+        public var argumentos: [String]
+        /// Um app aberto pelo Finder não herda o PATH do Terminal.
+        public var path: String
+    }
+
+    public var repositorios: [Repositorio]
+    public var adaptador: Adaptador
+    public var modelo: String
+    public var intervaloEmMinutos: Int
+    public var usoMaximoDoPlano: Double
+    public var limites: Limites
+    public var sandbox: Bool
+    public var dominiosLiberados: [String]
+
+    public static var pasta: URL {
+        if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
+        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/AgenteProativo")
+    }
+
+    /// Clones descartáveis e cache do npm. O caminho não tem espaços, que quebram alguns scripts de build.
+    static var temporarios: URL {
+        if ProcessInfo.processInfo.environment["AGENTE_PASTA"] != nil { return pasta.appendingPathComponent("temporarios") }
+        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/AgenteProativo")
+    }
+
+    public static func carregar() throws -> Configuracao {
+        let arquivo = pasta.appendingPathComponent("config.json")
+        guard FileManager.default.fileExists(atPath: arquivo.path) else { throw SemConfiguracao() }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: arquivo))
+    }
+
+    // MARK: Montagem
+
+    public var github: ClienteGitHub { ClienteGitHub(token: CofreDeToken.github) }
+    public var fonte: FonteGitHub { FonteGitHub(github: github, repositorios: repositorios) }
+    public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas")) }
+    public var memoria: MemoriaEmArquivo { MemoriaEmArquivo(arquivo: Self.pasta.appendingPathComponent("estado.json")) }
+
+    public var motor: MotorACP {
+        var ambiente = Ambiente.semCredenciais(ProcessInfo.processInfo.environment)
+        ambiente["PATH"] = adaptador.path
+        // O sandbox bloqueia ~/.npm e ~/.npmrc. Sem cache próprio, `npm ci` falha.
+        let npm = Self.temporarios.appendingPathComponent("npm")
+        try? FileManager.default.createDirectory(at: npm, withIntermediateDirectories: true)
+        ambiente["NPM_CONFIG_CACHE"] = npm.path
+        ambiente["NPM_CONFIG_USERCONFIG"] = "/dev/null"
+        return MotorACP(.init(
+            executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente,
+            modelo: modelo, usoMaximo: usoMaximoDoPlano, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
+            pastasGravaveis: [npm], log: Self.pasta.appendingPathComponent("adaptador.log")
+        ))
+    }
+}

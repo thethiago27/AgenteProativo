@@ -1,0 +1,94 @@
+import Dominio
+import Foundation
+
+public protocol FonteDeEventos: Sendable {
+    func buscar() async throws -> [Evento]
+}
+
+public protocol Triador: Sendable {
+    func triar(_ evento: Evento) async throws -> Triagem
+}
+
+public struct Tarefa: Sendable {
+    public let instrucoes: String
+    public let pasta: URL
+
+    public init(instrucoes: String, pasta: URL) {
+        self.instrucoes = instrucoes
+        self.pasta = pasta
+    }
+}
+
+/// Quem pensa e mexe no código. Hoje é o Claude via ACP. Trocar por API é escrever outro adaptador.
+public protocol MotorDeAgente: Sendable {
+    /// Devolve o resumo escrito pelo agente. `autorizar` é consultado a cada ferramenta que pede permissão.
+    func executar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool) async throws -> String
+}
+
+public enum ErroDoMotor: Error, Equatable, CustomStringConvertible {
+    /// O plano chegou no teto. Tentar de novo depois da data.
+    case limiteDoPlano(ate: Date?)
+    /// Só uma pessoa resolve: login, configuração. Pausa o agente.
+    case precisaDeVoce(String)
+    case falhou(String)
+
+    public var description: String {
+        switch self {
+        case .limiteDoPlano: "O plano chegou no teto configurado."
+        case .precisaDeVoce(let motivo), .falhou(let motivo): motivo
+        }
+    }
+}
+
+/// Cópia descartável do repositório onde uma tarefa acontece.
+public struct Bancada: Hashable, Sendable {
+    public let raiz: URL
+    public let pasta: URL
+    public let base: String
+    public let branch: String
+
+    public init(raiz: URL, pasta: URL, base: String, branch: String) {
+        self.raiz = raiz
+        self.pasta = pasta
+        self.base = base
+        self.branch = branch
+    }
+}
+
+public protocol Oficina: Sendable {
+    func preparar(_ evento: Evento) async throws -> Bancada
+    func arquivosAlterados(em bancada: Bancada) async throws -> [String]
+    func publicar(_ bancada: Bancada, evento: Evento, resumo: String) async throws -> PullRequest
+    func descartar(_ bancada: Bancada) async
+    func desfazer(_ pullRequest: PullRequest, em repositorio: Repositorio) async throws
+}
+
+public struct Pedido: Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public let repositorio: Repositorio
+    public let tarefa: String
+    public let acao: String
+    public let motivo: String
+
+    public init(id: UUID = UUID(), repositorio: Repositorio, tarefa: String, acao: String, motivo: String) {
+        self.id = id
+        self.repositorio = repositorio
+        self.tarefa = tarefa
+        self.acao = acao
+        self.motivo = motivo
+    }
+}
+
+public enum Resposta: Sendable {
+    case aprovado, recusado, semResposta
+}
+
+public protocol Aprovador: Sendable {
+    /// Sempre volta. Sem resposta no prazo, o agente segue por outro caminho.
+    func pedir(_ pedido: Pedido) async -> Resposta
+}
+
+public protocol Memoria: Sendable {
+    func carregar() throws -> Estado
+    func salvar(_ estado: Estado) throws
+}

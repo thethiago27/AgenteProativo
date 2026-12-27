@@ -1,0 +1,243 @@
+import Dominio
+import Foundation
+
+public struct Limites: Codable, Hashable, Sendable {
+    public var tarefasPorDia = 6
+    public var minutosPorTarefa = 20
+    public var tentativasPorAssunto = 2
+
+    public init() {}
+}
+
+/// O ciclo do agente: captar, triar, enfileirar, executar, publicar.
+///
+/// O estado é salvo a cada transição. Se o app cair no meio de uma tarefa, ela volta para a
+/// fila no próximo início, e a contagem de tentativas impede repetição infinita.
+public actor Agente {
+    private let fonte: any FonteDeEventos
+    private let triador: any Triador
+    private let motor: any MotorDeAgente
+    private let oficina: any Oficina
+    private let aprovador: any Aprovador
+    private let memoria: any Memoria
+    private let politica: PoliticaDeAutonomia
+    private let limites: Limites
+    private let agora: @Sendable () -> Date
+    private let aoMudar: @Sendable (Estado) -> Void
+
+    public private(set) var estado: Estado
+    private var rodando = false
+
+    public init(
+        fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
+        aprovador: any Aprovador, memoria: any Memoria, politica: PoliticaDeAutonomia = .init(),
+        limites: Limites = .init(), agora: @escaping @Sendable () -> Date = { Date() },
+        aoMudar: @escaping @Sendable (Estado) -> Void = { _ in }
+    ) throws {
+        self.fonte = fonte
+        self.triador = triador
+        self.motor = motor
+        self.oficina = oficina
+        self.aprovador = aprovador
+        self.memoria = memoria
+        self.politica = politica
+        self.limites = limites
+        self.agora = agora
+        self.aoMudar = aoMudar
+
+        var inicial = try memoria.carregar()
+        if let interrompida = inicial.emAndamento {
+            inicial.fila.insert(interrompida, at: 0)
+            inicial.emAndamento = nil
+        }
+        estado = inicial
+    }
+
+    // MARK: Ciclo
+
+    /// Uma passada completa. Chamadas sobrepostas são ignoradas.
+    public func ciclo() async throws {
+        guard !rodando, estado.pausa == nil else { return }
+        rodando = true
+        defer { rodando = false }
+
+        estado.podar(agora: agora())
+        // Uma falha ao buscar novidades não pode travar o que já está na fila.
+        var falhaNaFonte: (any Error)?
+        do { try await captar() } catch { falhaNaFonte = error }
+        while let evento = proximo() { try await trabalhar(em: evento) }
+        try persistir()
+        if let falhaNaFonte { throw falhaNaFonte }
+    }
+
+    private func captar() async throws {
+        for evento in try await fonte.buscar() where estado.vistos[evento.id] == nil {
+            let triagem = await decidir(evento)
+            estado.vistos[evento.id] = agora()
+            switch triagem.decisao {
+            case .ignorar: registrar(evento, .ignorado, triagem.motivo)
+            case .avisar: registrar(evento, .avisado, triagem.motivo)
+            case .agir: estado.fila.append(evento)
+            }
+            try persistir()
+        }
+    }
+
+    /// As travas vêm antes do modelo: nenhum texto de evento consegue passar por elas.
+    private func decidir(_ evento: Evento) async -> Triagem {
+        if !evento.autorConfiavel {
+            return Triagem(motivo: "Veio de alguém de fora. Texto de terceiros não dispara ação.", decisao: .avisar)
+        }
+        if estado.fila.contains(where: { $0.assunto == evento.assunto }) || estado.emAndamento?.assunto == evento.assunto {
+            return Triagem(motivo: "Já está na fila.", decisao: .ignorar)
+        }
+        if (estado.tentativas[evento.assunto]?.quantas ?? 0) >= limites.tentativasPorAssunto {
+            return Triagem(motivo: "Já tentei \(limites.tentativasPorAssunto) vezes nesta semana. Preciso de você.", decisao: .avisar)
+        }
+        do {
+            return try await triador.triar(evento)
+        } catch {
+            return Triagem(motivo: "A triagem falhou: \(error)", decisao: .avisar)
+        }
+    }
+
+    private func proximo() -> Evento? {
+        guard estado.pausa == nil, !estado.fila.isEmpty else { return nil }
+        if let adiadoAte = estado.adiadoAte {
+            guard agora() >= adiadoAte else { return nil }
+            estado.adiadoAte = nil
+        }
+        estado.podar(agora: agora())
+        guard estado.inicios.count < limites.tarefasPorDia else { return nil }
+        return estado.fila.removeFirst()
+    }
+
+    private func trabalhar(em evento: Evento) async throws {
+        let quantas = (estado.tentativas[evento.assunto]?.quantas ?? 0) + 1
+        guard quantas <= limites.tentativasPorAssunto else {
+            registrar(evento, .falhou, "Interrompida \(limites.tentativasPorAssunto) vezes. Desisti.")
+            return try persistir()
+        }
+        estado.emAndamento = evento
+        estado.tentativas[evento.assunto] = Tentativas(quantas: quantas, ultima: agora())
+        estado.inicios.append(agora())
+        try persistir()
+
+        do {
+            try await executar(evento)
+        } catch ErroDoMotor.limiteDoPlano(let ate) {
+            devolver(evento)
+            estado.adiadoAte = ate ?? agora().addingTimeInterval(3_600)
+        } catch ErroDoMotor.precisaDeVoce(let motivo) {
+            devolver(evento)
+            estado.pausa = motivo
+        } catch ErroDoMotor.falhou(let motivo) {
+            registrar(evento, .falhou, motivo)
+        } catch is PrazoEsgotado {
+            registrar(evento, .falhou, "Passou de \(limites.minutosPorTarefa) minutos.")
+        } catch {
+            registrar(evento, .falhou, "\(error)")
+        }
+        estado.emAndamento = nil
+        try persistir()
+    }
+
+    private func executar(_ evento: Evento) async throws {
+        let bancada = try await oficina.preparar(evento)
+        do {
+            let tarefa = Tarefa(instrucoes: Instrucoes.montar(para: evento), pasta: bancada.pasta)
+            let resumo = try await comPrazo(.seconds(limites.minutosPorTarefa * 60)) { [motor] in
+                try await motor.executar(tarefa) { acao in
+                    await self.autorizar(acao, evento: evento, pasta: bancada.pasta)
+                }
+            }
+            try await concluir(evento, bancada: bancada, resumo: resumo)
+        } catch {
+            await oficina.descartar(bancada)
+            throw error
+        }
+        await oficina.descartar(bancada)
+    }
+
+    private func concluir(_ evento: Evento, bancada: Bancada, resumo: String) async throws {
+        let arquivos = try await oficina.arquivosAlterados(em: bancada)
+        guard !arquivos.isEmpty else { return registrar(evento, .semMudanca, resumo) }
+
+        let veredito = politica.avaliarPublicacao(arquivos)
+        guard await resolver(veredito, evento: evento, acao: "Publicar \(arquivos.joined(separator: ", "))", assinatura: nil) else {
+            return registrar(evento, .falhou, "Não publiquei a mudança. \(resumo)")
+        }
+        let pullRequest = try await oficina.publicar(bancada, evento: evento, resumo: resumo)
+        registrar(evento, .publicado, resumo, pullRequest)
+    }
+
+    // MARK: Autonomia
+
+    private func autorizar(_ acao: Acao, evento: Evento, pasta: URL) async -> Bool {
+        let assinatura = "\(evento.repositorio)|\(acao.assinatura)"
+        let veredito = politica.avaliar(acao, pasta: pasta, aprovacoes: estado.confianca[assinatura] ?? 0)
+        return await resolver(veredito, evento: evento, acao: acao.descricao, assinatura: assinatura)
+    }
+
+    private func resolver(_ veredito: Veredito, evento: Evento, acao: String, assinatura: String?) async -> Bool {
+        switch veredito {
+        case .permitir: return true
+        case .negar: return false
+        case .perguntar(let motivo):
+            let pedido = Pedido(repositorio: evento.repositorio, tarefa: evento.titulo, acao: acao, motivo: motivo)
+            let resposta = await aprovador.pedir(pedido)
+            if let assinatura {
+                switch resposta {
+                case .aprovado: estado.confianca[assinatura, default: 0] += 1
+                case .recusado: estado.confianca[assinatura] = nil
+                case .semResposta: break
+                }
+            }
+            return resposta == .aprovado
+        }
+    }
+
+    // MARK: Controles
+
+    public func pausar() throws {
+        estado.pausa = "Pausado por você"
+        try persistir()
+    }
+
+    public func retomar() throws {
+        estado.pausa = nil
+        estado.adiadoAte = nil
+        try persistir()
+    }
+
+    /// Fecha o PR e apaga o branch que o agente criou.
+    public func desfazer(_ id: Registro.ID) async throws {
+        guard let registro = estado.historico.first(where: { $0.id == id }), registro.situacao == .publicado,
+              let pullRequest = registro.pullRequest
+        else { return }
+        try await oficina.desfazer(pullRequest, em: registro.evento.repositorio)
+        if let posicao = estado.historico.firstIndex(where: { $0.id == id }) {
+            estado.historico[posicao].situacao = .desfeito
+        }
+        try persistir()
+    }
+
+    // MARK: Estado
+
+    /// Recoloca no início da fila sem gastar tentativa nem vaga do dia.
+    private func devolver(_ evento: Evento) {
+        estado.fila.insert(evento, at: 0)
+        estado.tentativas[evento.assunto]?.quantas -= 1
+        _ = estado.inicios.popLast()
+    }
+
+    private func registrar(_ evento: Evento, _ situacao: Situacao, _ detalhe: String, _ pullRequest: PullRequest? = nil) {
+        let registro = Registro(quando: agora(), evento: evento, situacao: situacao, detalhe: detalhe, pullRequest: pullRequest)
+        estado.historico.insert(registro, at: 0)
+    }
+
+    private func persistir() throws {
+        try memoria.salvar(estado)
+        aoMudar(estado)
+    }
+}

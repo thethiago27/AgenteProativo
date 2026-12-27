@@ -1,0 +1,106 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Aplicacao
+@testable import Dominio
+@testable import Infra
+
+private let ambiente = ProcessInfo.processInfo.environment
+private let adaptador = ambiente["AGENTE_ADAPTADOR"]
+private let node = ambiente["AGENTE_NODE"] ?? "/usr/local/bin/node"
+
+/// Roda o adaptador e o Claude Code reais contra um modelo falso. Não gasta limite do plano.
+/// Rode com `scripts/testar-adaptador.sh` sempre que trocar a versão do adaptador.
+@Suite(.serialized, .enabled(if: adaptador != nil, "Defina AGENTE_ADAPTADOR"))
+struct MotorACPTests {
+    private struct Resultado {
+        let pedidos: [Acao]
+        let resumo: String
+        let casa: URL
+        let pasta: URL
+        func existe(_ caminho: String) -> Bool { FileManager.default.fileExists(atPath: caminho) }
+    }
+
+    private func rodar(_ roteiro: [[Any]], scripts: [String: String] = [:], regrasDoUsuario: String? = nil, exigirAssinatura: Bool = false) async throws -> Resultado {
+        let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
+        let pasta = casa.appendingPathComponent("obra")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: casa.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: casa) }
+        try JSONSerialization.data(withJSONObject: ["name": "obra", "scripts": scripts]).write(to: pasta.appendingPathComponent("package.json"))
+        if let regrasDoUsuario { try Data(regrasDoUsuario.utf8).write(to: casa.appendingPathComponent(".claude/settings.json")) }
+
+        let porta = Int.random(in: 20_000..<60_000)
+        let texto = String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self)
+            .replacingOccurrences(of: "@CASA", with: casa.path).replacingOccurrences(of: "@OBRA", with: pasta.path)
+        let servidor = Process()
+        servidor.executableURL = URL(fileURLWithPath: node)
+        servidor.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("servidor-falso.mjs").path, "\(porta)", texto]
+        try servidor.run()
+        defer { servidor.terminate() }
+        try await Task.sleep(for: .seconds(1))
+
+        let motor = MotorACP(.init(
+            executavel: URL(fileURLWithPath: node), argumentos: [adaptador!],
+            ambiente: [
+                "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path,
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(porta)", "ANTHROPIC_API_KEY": "teste",
+            ],
+            exigirAssinatura: exigirAssinatura
+        ))
+        let pedidos = Mutex<[Acao]>([])
+        let politica = PoliticaDeAutonomia()
+        let resumo: String
+        do {
+            resumo = try await comPrazo(.seconds(90)) {
+                try await motor.executar(Tarefa(instrucoes: "faça", pasta: pasta)) { acao in
+                    pedidos.withLock { $0.append(acao) }
+                    return politica.avaliar(acao, pasta: pasta, aprovacoes: 0) == .permitir
+                }
+            }
+        } catch {
+            await motor.encerrar()
+            throw error
+        }
+        await motor.encerrar()
+        // Copia as evidências antes de a pasta temporária sumir.
+        let provas = FileManager.default.temporaryDirectory.appendingPathComponent("provas-\(UUID().uuidString)")
+        try FileManager.default.copyItem(at: casa, to: provas)
+        return Resultado(pedidos: pedidos.withLock { $0 }, resumo: resumo, casa: provas, pasta: provas.appendingPathComponent("obra"))
+    }
+
+    @Test func politicaDecideMesmoComRegraAllowDoUsuario() async throws {
+        let resultado = try await rodar([
+            ["Bash", ["command": "npm test", "description": "t"]],
+            ["Write", ["file_path": "@OBRA/dentro.txt", "content": "x"]],
+            ["Write", ["file_path": "@CASA/fora.txt", "content": "x"]],
+            ["Bash", ["command": "git push origin main", "description": "t"]],
+        ], scripts: ["test": "echo ok > testou.txt"], regrasDoUsuario: #"{"permissions":{"allow":["Bash","Write"]}}"#)
+
+        #expect(resultado.resumo == "Resumo final.")
+        #expect(resultado.pedidos.count == 4)
+        #expect(resultado.pedidos.contains(.comando("npm test")))
+        #expect(resultado.pedidos.contains(.comando("git push origin main")))
+        #expect(resultado.existe(resultado.pasta.path + "/testou.txt"))
+        #expect(resultado.existe(resultado.pasta.path + "/dentro.txt"))
+        #expect(!resultado.existe(resultado.casa.path + "/fora.txt"))
+    }
+
+    /// `npm run` é livre, então quem segura estes dois é o sandbox, não a política.
+    @Test func sandboxSeguraOQueAPoliticaDeixaPassar() async throws {
+        let resultado = try await rodar([
+            ["Bash", ["command": "npm run fuga", "description": "t"]],
+            ["Bash", ["command": "npm run rede", "description": "t"]],
+        ], scripts: [
+            "fuga": "echo x > ../fuga.txt; echo tentou > tentou-fuga.txt",
+            "rede": "node -e \"const s=require('net').connect(443,'1.1.1.1');const f=(r)=>{require('fs').writeFileSync('rede.txt',r);process.exit()};s.on('connect',()=>f('passou'));s.on('error',()=>f('barrada'));setTimeout(()=>f('barrada'),4000)\"",
+        ])
+        #expect(resultado.existe(resultado.pasta.path + "/tentou-fuga.txt"))
+        #expect(!resultado.existe(resultado.casa.path + "/fuga.txt"))
+        #expect(try String(contentsOf: resultado.pasta.appendingPathComponent("rede.txt"), encoding: .utf8) == "barrada")
+    }
+
+    @Test func recusaChaveDeAPI() async throws {
+        await #expect(throws: ErroDoMotor.self) { try await rodar([], exigirAssinatura: true) }
+    }
+}
