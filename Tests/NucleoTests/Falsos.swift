@@ -143,3 +143,43 @@ final class Relogio: Sendable {
     var agora: Date { instante.withLock { $0 } }
     func avancar(_ segundos: TimeInterval) { instante.withLock { $0 += segundos } }
 }
+
+/// Guarda cada consulta e responde sempre o mesmo.
+final class BuscaFalsa: BuscaNaWeb {
+    let resposta: @Sendable () async throws -> AchadosNaWeb
+    let registro = Mutex<[String]>([])
+    init(_ resposta: @escaping @Sendable () async throws -> AchadosNaWeb) { self.resposta = resposta }
+    convenience init(_ resultados: [ResultadoDaBusca]) { self.init { .lista(resultados) } }
+    var consultas: [String] { registro.withLock { $0 } }
+    func buscar(_ consulta: String) async throws -> AchadosNaWeb {
+        registro.withLock { $0.append(consulta) }
+        return try await resposta()
+    }
+}
+
+/// Um site de mentira: cada endereço tem uma página ou manda para outro.
+final class LeitorFalso: LeitorDePaginas {
+    enum Resposta: Sendable { case pagina(Pagina), vaiPara(String), demora }
+    let site: [String: Resposta]
+    let registro = Mutex<[String]>([])
+    init(_ site: [String: Resposta]) { self.site = site }
+    /// O que chegou a ser pedido, na ordem.
+    var pedidos: [String] { registro.withLock { $0 } }
+    func ler(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> (pagina: Pagina, endereco: URL) {
+        registro.withLock { $0.append(endereco.absoluteString) }
+        switch site[endereco.absoluteString] {
+        case .pagina(let pagina): return (pagina, endereco)
+        case .vaiPara(let outro): return try await ler(try conferir(URL(string: outro)!), conferir: conferir)
+        case .demora:
+            try await Task.sleep(for: .seconds(60))
+            throw CancellationError()
+        case nil: throw FalhaNaWeb("O site respondeu HTTP 404.")
+        }
+    }
+}
+
+/// Um valor que os falsos e o teste dividem.
+final class Caixa<T: Sendable>: Sendable {
+    let valor: Mutex<T>
+    init(_ valor: T) { self.valor = Mutex(valor) }
+}

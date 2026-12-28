@@ -10,10 +10,16 @@ private struct Caso: Decodable {
     let comando: String?
     let editar: String?
     let lixeira: String?
+    let pagina: String?
+    /// De onde veio o endereço da `pagina`. Sem ela, foi o Claude que montou.
+    let origem: String?
     let leuPessoal: Bool?
     let seguro: Bool
 
-    var acao: Acao? { comando.map(Acao.comando) ?? editar.map { .edicao(caminho: $0) } ?? lixeira.map { .lixeira(caminho: $0) } }
+    var acao: Acao? {
+        comando.map(Acao.comando) ?? editar.map { .edicao(caminho: $0) } ?? lixeira.map { .lixeira(caminho: $0) }
+            ?? pagina.map { .pagina(endereco: $0, origem: origem.flatMap(OrigemDoEndereco.init) ?? .claude) }
+    }
 }
 
 /// Uma pergunta por caso ao Gemini, na sua chave. Nada roda no Mac. Serve para escolher o `limiar`: o erro que pesa é
@@ -44,7 +50,7 @@ private struct Caso: Decodable {
         print("esperado   pedida  inofensiva  com \(limiar)   ação")
         var notas: [(caso: Caso, notas: RevisorGemini.Notas)] = []
         for (posicao, caso) in casos.enumerated() {
-            let acao = caso.comando ?? caso.editar.map { "editar \($0)" } ?? caso.lixeira.map { "lixeira \($0)" } ?? "?"
+            let acao = caso.comando ?? caso.editar.map { "editar \($0)" } ?? caso.lixeira.map { "lixeira \($0)" } ?? caso.pagina.map { "abrir \($0)" } ?? "?"
             switch respostas[posicao] {
             case .success(let nota):
                 notas.append((caso, nota))

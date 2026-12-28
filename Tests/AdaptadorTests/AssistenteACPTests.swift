@@ -32,10 +32,23 @@ struct AssistenteACPTests {
         func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { "não" }
     }
 
+    private struct ComInternet: FerramentasDoChat {
+        let capacidades: Set<CapacidadeDoChat> = [.mac, .pesquisa, .paginas]
+        func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String { "nada" }
+        func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String { "nada" }
+        func verAgente() async throws -> String { "livre" }
+        func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { "não" }
+        func pesquisar(_ consulta: String) async throws -> String { "achei \(consulta)" }
+        func abrirPagina(_ endereco: String) async throws -> String {
+            guard endereco != "http://localhost" else { return "abri \(try EnderecoDaWeb(endereco).host)" }
+            return "abri \(endereco)"
+        }
+    }
+
     /// `conversa` abre como o chat abre; senão, como uma tarefa. Os dois respondem a mesma política.
     private func rodar(
         _ roteiro: [[Any]], ferramentas: [String] = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"], sandbox: SandboxDaSessao? = nil,
-        guardarSessao: Bool = false, conversa: Bool = false, permitir: @escaping @Sendable (Acao) -> Bool = { _ in true },
+        guardarSessao: Bool = false, conversa: Bool = false, doApp: any FerramentasDoChat = SemFerramentas(), permitir: @escaping @Sendable (Acao) -> Bool = { _ in true },
         comPolitica: Bool = false, aprovador: (any Aprovador)? = nil, preparar: (_ casa: URL, _ pasta: URL) throws -> Void = { _, _ in }
     ) async throws -> Resultado {
         let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
@@ -83,7 +96,7 @@ struct AssistenteACPTests {
             try await comPrazo(.seconds(90)) {
                 if conversa {
                     let alcance = Alcance(nativas: ferramentas, sandbox: sandbox, autorizar: autorizar)
-                    let sessao = try await motor.abrir(instrucoes: "Você ajuda.", pasta: pasta, ferramentas: SemFerramentas(), alcance: alcance)
+                    let sessao = try await motor.abrir(instrucoes: "Você ajuda.", pasta: pasta, ferramentas: doApp, alcance: alcance)
                     try await motor.dizer("faça", em: sessao) { novidade in novidades.withLock { $0.append(novidade) } }
                 } else {
                     let tarefa = Tarefa(
@@ -184,6 +197,22 @@ struct AssistenteACPTests {
         #expect(oferecidas.isDisjoint(with: ["WebFetch", "WebSearch"]))
         #expect(resultado.devolvido.components(separatedBy: "No such tool available").count == 3)
         #expect(resultado.pedidos.isEmpty)
+    }
+
+    /// As do app aparecem na conversa e rodam sem pedir ao Claude Code: quem confere o endereço é o porteiro, dentro delas.
+    @Test func asDoAppPesquisamEAbrem() async throws {
+        let resultado = try await rodar([
+            ["mcp__chat__pesquisar", ["consulta": "swift 7"]], ["mcp__chat__abrir_pagina", ["endereco": "https://swift.org"]],
+            ["mcp__chat__abrir_pagina", ["endereco": "http://localhost"]],
+        ], conversa: true, doApp: ComInternet())
+        for esperado in ["achei swift 7", "abri https://swift.org", "localhost fica na rede local"] { #expect(resultado.devolvido.contains(esperado), "\(esperado)") }
+        #expect(resultado.pedidos.isEmpty)
+        // A janela mostra o que ele faz por estes nomes.
+        let nomes = Set(resultado.novidades.compactMap { if case .ferramenta(let nome, _) = $0 { nome } else { nil } })
+        #expect(nomes == ["pesquisar", "abrir_pagina"])
+        // Sem a capacidade, o Claude nem as vê.
+        let sem = try await rodar([["mcp__chat__pesquisar", ["consulta": "swift 7"]]], conversa: true)
+        #expect(!sem.diario.isEmpty && sem.diario.allSatisfy { !$0["ferramentas"].comoLista.contains("mcp__chat__pesquisar") })
     }
 
     /// 5. Com ferramentas e `guardarSessao` falso, o Claude Code não guarda a conversa.

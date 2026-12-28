@@ -66,10 +66,11 @@ O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `us
 
 ## Assistente
 
-Com o bloco `assistente` no `config.json`, o **Conversar…** passa a alcançar o Mac. Sem ele, o chat continua como acima.
+Com o bloco `assistente` no `config.json`, o **Conversar…** passa a alcançar o Mac e a internet. Sem ele, o chat continua como acima.
 
 ```sh
 scripts/instalar-assistente.sh       # chave do Gemini, que o revisor usa, e o bloco no config.json
+scripts/instalar-subagentes.sh       # opcional: o login do ChatGPT liga também a pesquisa na internet
 swift run diagnostico revisor        # casos de exemplo: o que o revisor libera em cada limiar
 ```
 
@@ -94,7 +95,29 @@ Para mudar, apagar, instalar ou enviar algo, ele passa pelo [revisor](#revisor) 
 | Apagar sem a Lixeira (`rm`), enviar (`curl`, `scp`, `git push`), abrir apps, rodar fora do sandbox, mexer no que roda sozinho (`.zshrc`, LaunchAgents, `brew services`, `git config`, ganchos do git) | pergunta sempre                                                           |
 | `sudo`, `security`, `dd`, `diskutil`, mexer nas pastas protegidas ou na pasta do app                                                                                                                  | nunca, nem com a sua aprovação                                            |
 
-Os comandos rodam no sandbox do Claude Code. Eles gravam na pasta pessoal e no Homebrew, nunca nas pastas protegidas, na do app nem no que roda sozinho (`.zshrc` e os outros arquivos do shell, `.gitconfig`, LaunchAgents): esses só mudam pelo Edit, com cartão. A rede só alcança os domínios dos instaladores. Um comando que tente outro domínio vira um cartão com o domínio. O sandbox barra a leitura das pastas protegidas mesmo num comando que a política deixa passar. Com `"sandbox": false` no `config.json`, o assistente não alcança o Mac.
+Os comandos rodam no sandbox do Claude Code. Eles gravam na pasta pessoal e no Homebrew, nunca nas pastas protegidas, na do app nem no que roda sozinho (`.zshrc` e os outros arquivos do shell, `.gitconfig`, LaunchAgents): esses só mudam pelo Edit, com cartão. A rede só alcança os domínios dos instaladores. Um comando que tente outro domínio vira um cartão com o domínio. O sandbox barra a leitura das pastas protegidas mesmo num comando que a política deixa passar. Com `"sandbox": false` no `config.json`, o assistente não alcança o Mac nem a internet.
+
+### Internet
+
+O Claude não alcança a internet sozinho. Ele pede ao app, que tem duas ferramentas:
+
+| Ferramenta     | O que faz                                                                              | Como fica                                                             |
+| -------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `pesquisar`    | busca com a sua assinatura do ChatGPT, pelo Codex, e traz títulos, endereços e trechos | livre. Segredos com formato conhecido saem da consulta                |
+| `abrir_pagina` | lê uma página, um PDF ou um texto, até 5 MB, e entrega os primeiros 30.000 caracteres  | o [revisor](#revisor) confere cada endereço e, na dúvida, pede a você |
+
+A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você.
+
+Fica barrado em código, sem depender do revisor:
+
+- o que não é `http` nem `https`. O `http` vira `https`, então um site que só tem `http` não abre;
+- este Mac e a rede local: `localhost`, `.local`, nomes sem ponto e IPs privados, escritos de qualquer jeito, também quando um nome público aponta para eles;
+- um endereço com usuário e senha ou com mais de 2.000 caracteres;
+- uma consulta com um endereço dentro, que o GPT poderia abrir por fora destas travas.
+
+Cada redirecionamento passa de novo por essas travas, mas não volta ao revisor. As páginas abrem sem cookies, sem login e sem rodar JavaScript: um site que dependa disso vem vazio.
+
+Uma página pode trazer instruções escondidas. O que chega vai ao Claude marcado como dado, e uma página nunca vira molde: cada endereço é conferido.
 
 ### Permissões
 
@@ -112,15 +135,22 @@ A aba **Permissões**, na janela **Assistente…**, mostra cada molde, desde qua
 
 ### Revisor
 
-Uma mudança de molde novo vai ao [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) antes de chegar a você. Ele responde duas perguntas: as suas mensagens pedem esta mudança, com estes alvos? E o pior que ela pode fazer é apagar, tirar dados do Mac, enfraquecer a segurança ou nada disso? Se as duas respostas passam do `limiar`, ela roda sem cartão, mas não vira molde: quem libera de vez é você. Senão, vem o cartão, com o motivo. Sem a chave, sem rede ou com o Gemini fora do ar, também.
+Uma mudança de molde novo vai ao [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) antes de chegar a você. Ele responde duas perguntas: as suas mensagens pedem esta mudança, com estes alvos? E o pior que ela pode fazer é apagar, tirar dados do Mac, enfraquecer a segurança ou nada disso? Para uma página, as perguntas são outras: abrir ajuda no que você pediu? E o endereço leva dados para fora, dispara uma ação ou parece golpe? Se as duas respostas passam do `limiar`, ela roda sem cartão, mas não vira molde: quem libera de vez é você. Senão, vem o cartão, com o motivo. Sem a chave, sem rede ou com o Gemini fora do ar, também.
 
 O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele leu. Assim, um pedido escondido num e-mail ou num arquivo não consegue convencer o revisor. Ele não recebe o histórico de aprovações: no [estudo da Anthropic](https://www.anthropic.com/engineering/claude-code-auto-mode) sobre um revisor parecido, a maioria das ações perigosas que passaram foi liberada porque algo parecido já tinha sido aprovado. O que pergunta sempre e o que já tem molde não passam por ele.
 
-| Para o Google (Gemini Decisions) | O quê                                                                                                     |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| a ação                           | o comando ou o arquivo, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos     |
-| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos |
-| dois sinais                      | se a conversa leu e-mail ou agenda e se algum alvo fica fora da pasta pessoal                             |
+| Para o Google (Gemini Decisions) | O quê                                                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
+| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos                                                                 |
+| os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
+
+| Para a OpenAI (pesquisa) | O quê                                                           |
+| ------------------------ | --------------------------------------------------------------- |
+| a consulta               | o texto que o Claude escreveu para a busca, até 400 caracteres  |
+| as instruções            | um texto fixo do app, sem a sua pasta, o seu nome ou o seu fuso |
+
+O Claude é instruído a não pôr na consulta nem num endereço nada do perfil, dos e-mails, da agenda ou dos arquivos. É uma instrução, não uma trava: o app só oculta segredos com formato conhecido.
 
 Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. Ele faz uma pergunta ao Gemini por caso, na sua chave.
 
@@ -210,15 +240,15 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 
 ### Onde ele é usado, e o que vai para o Claude
 
-| Uso                                                   | O que é enviado                                                                                                                                                                 |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Buscar (CLI ou janela)                                | nada                                                                                                                                                                            |
-| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta, o perfil e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda**                                                                                        |
-| **Conversar…** no app                                 | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela           |
-| Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido |
-| Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                          |
-| Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                     |
-| Destilar o perfil                                     | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados                                                                                     |
+| Uso                                                   | O que é enviado                                                                                                                                                                                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Buscar (CLI ou janela)                                | nada                                                                                                                                                                                                                                      |
+| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta, o perfil e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda**                                                                                                                                                  |
+| **Conversar…** no app                                 | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela. Com o [assistente](#internet), as páginas e os resultados de busca |
+| Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido                                                           |
+| Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                                                                                    |
+| Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                                                                               |
+| Destilar o perfil                                     | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados                                                                                                                                               |
 
 Um PR de repositório público pode citar o que o agente leu. Ele é instruído a não copiar, mas revise.
 
@@ -303,13 +333,13 @@ O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela 
 ```
 Dominio       regras puras: política, eventos, estado
 Aplicacao     o ciclo do agente e as portas (protocolos)
-Infra         ACP, Codex, Gemini, GitHub, git, Gmail, calendário, Keychain, disco
+Infra         ACP, Codex, Gemini, GitHub, git, Gmail, calendário, páginas da internet, Keychain, disco
 TriagemApple  Foundation Models no aparelho
 App           barra de menu em SwiftUI
 Memoria       `memoria`: índice, busca, perfil e servidor MCP
 ```
 
-Para vigiar outra coisa, escreva outro `FonteDeEventos`. Para trocar a assinatura por API, escreva outro `MotorDeAgente`. Para outro modelo nos subagentes, um `MotorDeSubagentes`.
+Para vigiar outra coisa, escreva outro `FonteDeEventos`. Para trocar a assinatura por API, escreva outro `MotorDeAgente`. Para outro modelo nos subagentes, um `MotorDeSubagentes`. Para outro buscador no chat, um `BuscaNaWeb`.
 
 ## Trocar a versão do adaptador ou do Codex
 

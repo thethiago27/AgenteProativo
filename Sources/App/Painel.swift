@@ -308,7 +308,7 @@ final class Painel {
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
-                caderno: caderno, aprendiz: AprendizApple(), mac: mac,
+                caderno: caderno, aprendiz: AprendizApple(), mac: mac, navegador: configuracao.navegador(codex: codex),
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200)
             ))

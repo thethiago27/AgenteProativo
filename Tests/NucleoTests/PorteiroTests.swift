@@ -260,8 +260,3 @@ import Testing
         #expect(aprovador.pedidos.count == 1)
     }
 }
-
-private final class Caixa<T: Sendable>: Sendable {
-    let valor: Mutex<T>
-    init(_ valor: T) { self.valor = Mutex(valor) }
-}

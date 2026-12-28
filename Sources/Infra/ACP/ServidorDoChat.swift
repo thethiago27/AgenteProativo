@@ -10,14 +10,14 @@ struct ServidorDoChat: ServidorEmbutido {
     ]
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
-        .mac: [visivel(moverParaLixeira)],
+        .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
     ]
 
     let ferramentas: any FerramentasDoChat
     var calendario = Calendar.current
 
     var oferecidas: [JSON] {
-        Self.declaracoes + [CapacidadeDoChat.mac].filter(ferramentas.capacidades.contains).flatMap { Self.porCapacidade[$0] ?? [] }
+        Self.declaracoes + CapacidadeDoChat.allCases.filter(ferramentas.capacidades.contains).flatMap { Self.porCapacidade[$0] ?? [] }
     }
 
     func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
@@ -47,6 +47,14 @@ struct ServidorDoChat: ServidorEmbutido {
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 guard !caminhos.isEmpty else { return Self.texto("Faltaram os `caminhos`.", erro: true) }
                 return Self.texto(try await ferramentas.moverParaLixeira(Array(caminhos.prefix(Self.maximoNaLixeira))))
+            case "pesquisar":
+                let consulta = campo("consulta")
+                guard !consulta.isEmpty else { return Self.texto("Faltou a `consulta`.", erro: true) }
+                return Self.texto(try await ferramentas.pesquisar(consulta))
+            case "abrir_pagina":
+                let endereco = campo("endereco")
+                guard !endereco.isEmpty else { return Self.texto("Faltou o `endereco`.", erro: true) }
+                return Self.texto(try await ferramentas.abrirPagina(endereco))
             default:
                 return Self.desconhecida(ferramenta)
             }
@@ -114,5 +122,38 @@ struct ServidorDoChat: ServidorEmbutido {
             ],
             "required": ["caminhos"],
         ],
+    ]
+
+    private static let pesquisar: JSON = [
+        "name": "pesquisar",
+        "description": """
+            Pesquisa na internet e traz títulos, endereços e trechos. Os trechos são curtos: abra as páginas em que a resposta se \
+            apoia. Nada pessoal na consulta.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "consulta": [
+                    "type": "string", "maxLength": .numero(Double(Navegador.maximoDaConsulta)),
+                    "description": "Poucas palavras, como numa busca. Sem endereços.",
+                ],
+            ],
+            "required": ["consulta"],
+        ],
+        "annotations": ["readOnlyHint": true, "openWorldHint": true],
+    ]
+
+    private static let abrirPagina: JSON = [
+        "name": "abrir_pagina",
+        "description": """
+            Lê uma página, um PDF ou um texto da internet, sem cookies nem login. O app confere o endereço antes e pode pedir a \
+            aprovação da pessoa.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": ["endereco": ["type": "string", "description": "O endereço completo, como veio da pessoa, da busca ou de outra página."]],
+            "required": ["endereco"],
+        ],
+        "annotations": ["readOnlyHint": true, "openWorldHint": true],
     ]
 }

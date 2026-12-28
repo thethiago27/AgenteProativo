@@ -109,6 +109,7 @@ struct ConversarView: View {
         case .vendoAgente: "Vendo o que o agente fez"
         case .propondo: "Montando a tarefa"
         case .noMac(let texto): texto
+        case .naWeb(let site): site.map { "Abrindo \($0)" } ?? "Pesquisando na internet"
         case .esperandoVoce: "Esperando você aprovar"
         }
     }

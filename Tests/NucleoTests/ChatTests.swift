@@ -76,11 +76,6 @@ private struct BuscadorDoChat: Buscador {
     }
 }
 
-private final class Caixa<T: Sendable>: Sendable {
-    let valor: Mutex<T>
-    init(_ valor: T) { self.valor = Mutex(valor) }
-}
-
 /// Guarda o que recebeu e devolve o que o teste mandar.
 private final class AprendizFalso: Aprendiz {
     let resposta: @Sendable ([String], Perfil) throws -> [Perfil.Fato]
@@ -102,12 +97,12 @@ private final class AprendizFalso: Aprendiz {
 
     private func atendente(
         _ motor: MotorDeConversaFalso, estado: Estado = Estado(), perfil: PerfilFalso? = nil, aprendiz: (any Aprendiz)? = nil,
-        mac: AcessoAoMac? = nil, prazo: Duration = .seconds(5)
+        mac: AcessoAoMac? = nil, navegador: Navegador? = nil, prazo: Duration = .seconds(5)
     ) -> Atendente {
         Atendente(
             motor: motor, buscador: buscador, arquivo: arquivo, repositorios: [repositorio], pasta: URL(fileURLWithPath: "/tmp"),
             estadoDoAgente: { estado }, criarTarefa: { [tarefas] evento in tarefas.valor.withLock { $0.append(evento) } },
-            caderno: perfil.map { Caderno(arquivo: $0) }, aprendiz: aprendiz, mac: mac, prazo: prazo
+            caderno: perfil.map { Caderno(arquivo: $0) }, aprendiz: aprendiz, mac: mac, navegador: navegador, prazo: prazo
         )
     }
 
@@ -482,6 +477,64 @@ private final class AprendizFalso: Aprendiz {
         let revisao = try #require(revisor.revisoes.first)
         #expect(revisao.intencao == ["sim, crie", "existe a pasta Viagem em Documentos?"])
         #expect(revisao.acoes == ["Run in the Terminal: mkdir ~/Documents/Viagem"])
+    }
+
+    @Test func pesquisaEAbreMostrandoOSiteEOCartaoVemNaConversa() async throws {
+        let site: [String: LeitorFalso.Resposta] = ["https://swift.org/blog": .pagina(Pagina(texto: "Swift 7 saiu"))]
+        let navegador = Navegador(busca: BuscaFalsa([ResultadoDaBusca(titulo: "Blog", endereco: "https://swift.org/blog", trecho: "t")]), leitor: LeitorFalso(site))
+        let aprovador = AprovadorQueAnota(.aprovado)
+        let tardias = Caixa<(any FerramentasDoChat)?>(nil)
+        let motor = MotorDeConversaFalso([{ ferramentas, falar in
+            tardias.valor.withLock { $0 = ferramentas }
+            #expect(ferramentas.capacidades == [.mac, .pesquisa, .paginas])
+            falar(.ferramenta("pesquisar"))
+            await anotar { try await ferramentas.pesquisar("novidades do Swift 7") }
+            await anotar { try await ferramentas.abrirPagina("https://swift.org/blog") }
+            falar(.ferramenta("abrir_pagina"))
+            await anotar { try await ferramentas.abrirPagina("http://localhost:3000") }
+            falar(.texto("Saiu: [Blog](https://swift.org/blog)."))
+        }])
+        let atendente = atendente(motor, mac: mac(aprovador: aprovador), navegador: navegador)
+        let vistas = Task { [mudancas = atendente.mudancas] in
+            var vistas: [Atendente.Atividade] = []
+            for await retrato in mudancas {
+                if vistas.last != retrato.atividade { vistas.append(retrato.atividade) }
+                if retrato.respondendo == nil, vistas.count > 1 { break }
+            }
+            return vistas
+        }
+        await atendente.enviar("quais as novidades do Swift 7? traga as fontes", em: id)
+
+        let lidas = respostas.valor.withLock { $0 }
+        #expect(lidas.count == 3)
+        #expect(lidas.first?.contains("Blog\nhttps://swift.org/blog\nt") == true)
+        #expect(lidas.dropFirst().first?.contains("Fonte: https://swift.org/blog\n<web>\nSwift 7 saiu\n</web>") == true)
+        #expect(lidas.last?.contains("rede local") == true)
+        #expect(aprovador.pedidos.map(\.acao) == ["Abrir https://swift.org/blog"] && aprovador.pedidos.first?.conversa == id)
+        #expect(aprovador.pedidos.first?.motivo == "Abre uma página de swift.org, num endereço que veio de uma busca")
+        #expect(motor.instrucoes.first?.contains("- `pesquisar`: busca na internet.") == true)
+        #expect(await vistas.value.last == .escrevendo)
+
+        // Depois da resposta, uma chamada atrasada não sai do Mac.
+        let ferramentas = try #require(tardias.valor.withLock { $0 })
+        await #expect(throws: CancellationError.self) { try await ferramentas.abrirPagina("https://swift.org/blog") }
+        await #expect(throws: CancellationError.self) { try await ferramentas.pesquisar("x") }
+        #expect(aprovador.pedidos.count == 1)
+    }
+
+    @Test func semOChatGPTEleSoAbrePaginasEDizComoLigarABusca() async throws {
+        let motor = MotorDeConversaFalso([{ ferramentas, _ in
+            #expect(ferramentas.capacidades == [.mac, .paginas])
+            await anotar { try await ferramentas.pesquisar("x") }
+        }])
+        await atendente(motor, mac: mac(), navegador: Navegador(busca: nil, leitor: LeitorFalso([:]))).enviar("oi", em: id)
+        #expect(respostas.valor.withLock { $0 } == [FerramentaIndisponivel().description])
+        #expect(motor.instrucoes.first?.contains("scripts/instalar-subagentes.sh") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
+
+        // Sem o porteiro do Mac, nem página.
+        let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades.isEmpty) }])
+        await atendente(semMac, navegador: Navegador(busca: nil, leitor: LeitorFalso([:]))).enviar("oi", em: UUID())
+        #expect(semMac.instrucoes.first?.contains("Não há Terminal, arquivos nem internet.") == true)
     }
 
     @Test func semOBlocoDoAssistenteOChatNaoAlcancaOMac() async throws {

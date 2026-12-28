@@ -13,4 +13,4 @@ if [ -z "$AGENTE_CODEX" ]; then
   unset AGENTE_CODEX
   echo "Sem o codex no PATH: só o adaptador do Claude será testado."
 fi
-swift test --filter 'MotorACPTests|ConversaACPTests|AssistenteACPTests|MotorCodexTests'
+swift test --filter 'MotorACPTests|ConversaACPTests|AssistenteACPTests|MotorCodexTests|BuscaCodexTests'

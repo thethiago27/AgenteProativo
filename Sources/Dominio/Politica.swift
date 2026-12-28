@@ -11,6 +11,8 @@ public enum Acao: Hashable, Sendable {
     case edicao(caminho: String)
     /// Mover para a Lixeira, de onde dá para recuperar. Só o assistente faz.
     case lixeira(caminho: String)
+    /// Abrir uma página da internet pelo app. Só o assistente faz.
+    case pagina(endereco: String, origem: OrigemDoEndereco)
     case outra(ferramenta: String)
 
     /// Texto exato usado para lembrar aprovações. Comandos parecidos contam separado.
@@ -22,6 +24,7 @@ public enum Acao: Hashable, Sendable {
         case .leitura(let caminho): "leitura:\(caminho)"
         case .edicao(let caminho): "edicao:\(caminho)"
         case .lixeira(let caminho): "lixeira:\(caminho)"
+        case .pagina(let endereco, _): "pagina:\(endereco)"
         case .outra(let ferramenta): "ferramenta:\(ferramenta)"
         }
     }
@@ -34,6 +37,7 @@ public enum Acao: Hashable, Sendable {
         case .leitura(let caminho): "Ler \(caminho)"
         case .edicao(let caminho): "Editar \(caminho)"
         case .lixeira(let caminho): "Mover \(caminho) para a Lixeira"
+        case .pagina(let endereco, _): "Abrir \(endereco)"
         case .outra(let ferramenta): "Usar \(ferramenta)"
         }
     }
@@ -68,6 +72,7 @@ public struct PoliticaDeAutonomia: Sendable {
         case .leitura(let caminho): avaliarLeitura(caminho, pasta: pasta)
         case .edicao(let caminho): avaliarEdicao(caminho, pasta: pasta)
         case .lixeira: Veredito.negar("A Lixeira não faz parte das ferramentas do agente")
+        case .pagina: Veredito.negar("A internet não faz parte das ferramentas do agente")
         case .outra(let ferramenta): Veredito.negar("\(ferramenta) não faz parte das ferramentas do agente")
         }
         // Só o que é "perguntar" pode virar automático. "Negar" nunca muda.
