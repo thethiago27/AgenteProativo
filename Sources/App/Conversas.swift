@@ -32,6 +32,8 @@ final class Conversas {
     func ligar(_ atendente: Atendente) {
         self.atendente = atendente
         espelho = Task { for await novo in atendente.mudancas { retrato = novo } }
+        // O descanso que o `desligar` cancelou, e com ele a atualização da memória, volta a contar.
+        if descanso != nil { soltarDepois() }
     }
 
     /// Para o `Painel` trocar o atendente por um com ajustes novos. O rascunho fica. Falso enquanto uma resposta está chegando.
@@ -41,6 +43,8 @@ final class Conversas {
         atendente = nil
         espelho?.cancel()
         descanso?.cancel()
+        await descanso?.value
+        await antigo?.aprendido()
         await antigo?.encerrar()
         return true
     }

@@ -4,12 +4,20 @@ import Foundation
 /// O que nenhum comando de uma tarefa pode ler, seja qual for o motor. É o sandbox de cada um que garante.
 /// O assistente também não lê: para ele, quem garante na leitura de arquivos é a `PoliticaDoAssistente`.
 enum PastasProtegidas {
-    /// Tudo o que o app guarda: conversas, índice, perfil, configuração, aprovações, rotinas, logs e o login do ChatGPT.
+    /// Tudo o que o app guarda: conversas, índice, memória, alma, configuração, aprovações, rotinas, logs e o login do ChatGPT.
     /// Fechada inteira, e não arquivo por arquivo: assim um arquivo novo já nasce protegido.
     static let doApp = "~/Library/Application Support/AgenteProativo"
 
-    static let lista = [
-        doApp,
+    /// Os arquivos de alma, memória, histórico e estado do consolidador. Já estão sob `doApp`, mas ficam listados aqui
+    /// também para deixar explícito na leitura protegida e na escrita negada.
+    static let daAlmaEMemoria = [
+        doApp + "/conhecimento/MEMORIA.md",
+        doApp + "/conhecimento/SOUL.md",
+        doApp + "/conhecimento/historico",
+        doApp + "/conhecimento/consolidador.json",
+    ]
+
+    static let lista = [doApp] + daAlmaEMemoria + [
         "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
         "~/.kube", "~/Library/Keychains",
         // Com o home gravável, o sandbox deixaria de esconder estas sozinho.

@@ -141,4 +141,35 @@ import Testing
             try await avaliar(chave: { throw TokenAusente(description: "chave do Gemini não encontrada") }, recebeu: { _ in Issue.record("enviou") })
         }
     }
+
+    /// Req 10.2: um marcador único do MEMORIA.md / SOUL.md nunca aparece no que vai ao Gemini, mesmo passando pelo Porteiro e Atendente.
+    @Test func memoriaEAlmaNaoVaoParaOGemini() async throws {
+        let marcadorMemoria = "MARCADOR_SECRETO_MEMORIA_98765"
+        let marcadorAlma = "MARCADOR_SECRETO_ALMA_54321"
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("priv-gemini-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let memArquivo = MemoriaEmMarkdown(pasta: pasta)
+        let almaArquivo = AlmaEmArquivo(pasta: pasta)
+        try memArquivo.salvar(DocumentoMarkdown("## Fatos\n- \(marcadorMemoria)\n"))
+        try almaArquivo.salvar(DocumentoMarkdown("## Jeito de falar\n- \(marcadorAlma)\n"))
+
+        let corpos = Mutex<[String]>([])
+        let revisor = RevisorGemini(chave: { "chave-de-teste" }) { pedido in
+            corpos.withLock { $0.append(String(decoding: pedido.httpBody ?? Data(), as: UTF8.self)) }
+            return (Data(Self.certa.utf8), HTTPURLResponse(url: pedido.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        struct AprovadorRecusa: Aprovador { func pedir(_ pedido: Pedido) async -> Resposta { .recusado } }
+        let politica = PoliticaDoAssistente(casa: pasta.path, protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
+        let porteiro = Porteiro(politica: politica, aprovador: AprovadorRecusa(), revisor: revisor)
+        let autorizado = await porteiro.autorizar(
+            .comando("mkdir ~/Viagem"), pasta: pasta,
+            contexto: Porteiro.Contexto(conversa: UUID(), leuPessoal: false, intencao: ["crie a pasta Viagem"])
+        )
+        #expect(autorizado)
+        let enviados = corpos.withLock { $0 }
+        #expect(!enviados.isEmpty)
+        for corpo in enviados {
+            #expect(!corpo.contains(marcadorMemoria) && !corpo.contains(marcadorAlma))
+        }
+    }
 }

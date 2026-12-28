@@ -8,6 +8,11 @@
 - Ajustes › Conexões junta o Claude, o ChatGPT, o Gemini, o GitHub, o Gmail e o Calendário. Dá para entrar no ChatGPT, colar a chave do Gemini e o token do GitHub e marcar os repositórios numa lista. O app confere cada chave antes de guardar no Keychain.
 - Uma conexão nova vale sem reabrir o app, assim que a tarefa ou a resposta em andamento acabar.
 - O assistente pesquisa na internet com a sua assinatura do ChatGPT, por uma sessão do Codex que só busca. Precisa do login do ChatGPT, em Ajustes › Conexões.
+- Dois arquivos em Markdown (`conhecimento/SOUL.md` e `conhecimento/MEMORIA.md`, permissão 0600, protegidos na leitura e na escrita) guardam a personalidade do assistente e tudo o que ele sabe de você, com edição por tópico sem reescrever o arquivo.
+- O **Consolidador** atualiza o `MEMORIA.md` em segundo plano depois que a conversa fica parada (Descanso) ou quando o app abre, usando o Claude dentro do teto do plano, com procedência obrigatória para fatos de leitura, proteção das seções de trabalho e condensação acima de 12.000 caracteres.
+- O **Lapidador** ajusta o `SOUL.md` de tempos em tempos (a cada 24h por padrão, configurável em `personalidade.intervaloDaAlmaEmHoras`), só com mensagens da conversa (sem leituras, sem `MEMORIA.md`, sem conversas suspeitas e sem tocar na seção `Fixo`), notificando com o resumo do que mudou.
+- Histórico de até 30 versões anteriores por arquivo (`conhecimento/historico/`, 0600), registro de mudanças recentes com **Desfazer** nas abas **Memória** e **Personalidade** e **Voltar a esta versão** na aba **Personalidade**.
+- Bloco opcional `personalidade` no `config.json` (`atualizarMemoria`, `mudarAlma`, `intervaloDaAlmaEmHoras`).
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
 - Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
@@ -25,9 +30,11 @@
 - Saíram `scripts/instalar.sh`, `scripts/instalar-assistente.sh` e `scripts/instalar-subagentes.sh`. O que eles gravaram continua valendo.
 - Os subagentes do GPT têm um botão próprio. Entrar no ChatGPT para pesquisar não manda código para a OpenAI.
 - Quando falta a internet ou o Mac, o assistente diz onde ligar.
+- O `perfil.json` foi substituído pelo `MEMORIA.md` (com migração automática para `perfil.importado.json`/`perfil.importado.md` e suporte a conversas antigas com anotações). Em **Ajustes**, a aba **Perfil** virou **Memória**, nasceu a aba **Personalidade** (`SOUL.md`) e a aba do índice passou a se chamar **Índice**.
+- O tom de voz saiu do texto fixo das instruções e passou a vir do `SOUL.md`, sempre depois das regras de segurança. As tarefas de repositório continuam recebendo só as seções de trabalho do `MEMORIA.md` e nunca o `SOUL.md`.
 - A conversa é a janela principal: abre com o app e pelo Dock. Com uma janela aberta, o app aparece no Dock e tem menus. No login, abre só na barra de menu.
-- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Conexões, Perfil, Memória, Iniciativa, Rotinas e Permissões.
-- A aba Memória mostra o que está indexado, por tipo, sem o texto.
+- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Conexões, Memória, Personalidade, Índice, Iniciativa, Rotinas e Permissões.
+- A aba Índice mostra o que está indexado, por tipo, sem o texto.
 - A janela Perguntar saiu: quem consulta a memória é o Claude, quando você conversa.
 - Os menus e os textos do sistema aparecem em português.
 - O assistente procura arquivos com `grep`, `find` e `mdfind`, e não mais com as buscas do Claude Code.

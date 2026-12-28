@@ -12,10 +12,16 @@ public struct ConhecimentoLocal: Sendable {
     public let comModelo: Bool
 
     public static var pasta: URL { Configuracao.pasta.appendingPathComponent("conhecimento") }
-    /// O que o assistente sabe de você. Só a parte de trabalho entra no índice e nas tarefas.
-    public static var perfil: PerfilEmArquivo { PerfilEmArquivo(pasta: pasta) }
+    /// O que o assistente sabe de você (MEMORIA.md). Só a parte de trabalho entra no índice e nas tarefas.
+    public static var memoria: MemoriaEmMarkdown { MemoriaEmMarkdown(pasta: pasta) }
+    /// A personalidade do assistente (SOUL.md). Fica fora do índice e das tarefas.
+    public static var alma: AlmaEmArquivo { AlmaEmArquivo(pasta: pasta) }
+    /// Versões anteriores e registros de mudança do MEMORIA.md e do SOUL.md.
+    public static var historico: HistoricoEmArquivo { HistoricoEmArquivo(pasta: pasta.appendingPathComponent("historico")) }
+    /// Marcas de consolidação e data da última revisão da personalidade.
+    public static var estadoDoConsolidador: URL { pasta.appendingPathComponent("consolidador.json") }
     /// O que `memoria perfil` destilou e você ainda não aceitou.
-    public static var perfilProposto: URL { perfil.proposto }
+    public static var perfilProposto: URL { memoria.proposto }
 
     /// O que do índice pode ser enviado ao Claude para destilar o perfil.
     public static func permissoesDoPerfil(_ liberados: [String], casa: String = NSHomeDirectory()) -> Destilador.Permissoes {
@@ -46,7 +52,7 @@ public struct ConhecimentoLocal: Sendable {
         }
         let agente = FonteDoAgente(memoria: MemoriaEmArquivo(arquivo: Configuracao.pasta.appendingPathComponent("estado.json")))
         indexador = Indexador(
-            fontes: [FonteDeNotas(projetos: projetos, perfil: Self.perfil), claude, codex, kiro, repositorios, agente] + fontesDoApp,
+            fontes: [FonteDeNotas(projetos: projetos, memoria: Self.memoria), claude, codex, kiro, repositorios, agente] + fontesDoApp,
             indice: indice, codificador: codificador, pastasEsquecidas: projetos.excluidasPeloUsuario
         )
         recuperador = Recuperador(indice: indice, codificador: codificador, padrao: comModelo ? .hibrido : .palavras)

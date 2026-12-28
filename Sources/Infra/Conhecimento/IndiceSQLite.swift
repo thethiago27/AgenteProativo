@@ -264,7 +264,7 @@ public actor IndiceSQLite: Indice {
         Int(try banco.consultar("SELECT count(*) FROM trechos") { $0.inteiro(0) }.first ?? 0)
     }
 
-    // MARK: Para a aba Memória
+    // MARK: Para a aba Índice
 
     /// Quantas coisas há de cada tipo.
     public func contagem() throws -> [TipoDeTrecho: Int] {

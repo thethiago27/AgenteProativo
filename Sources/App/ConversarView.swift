@@ -218,7 +218,7 @@ private struct PedidoNaConversaView: View {
     }
 }
 
-/// O que ele anotou no perfil com o que você contou. Desfazer volta o item ao que era.
+/// O que ele anotou na memória com o que você contou. Desfazer volta o tópico ao que era.
 private struct AnotacaoView: View {
     let anotacao: Perfil.Anotacao
     let desfazer: () -> Void
@@ -226,7 +226,7 @@ private struct AnotacaoView: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "person.text.rectangle").foregroundStyle(.secondary)
-            Text("Anotei: \(anotacao.item.texto) (\(anotacao.item.categoria.titulo.lowercased()))")
+            Text("Anotei: \(anotacao.texto) (\(anotacao.secao.lowercased()))")
                 .strikethrough(anotacao.desfeita)
                 .foregroundStyle(.secondary)
             if anotacao.desfeita {
@@ -237,7 +237,7 @@ private struct AnotacaoView: View {
             }
         }
         .font(.caption)
-        .help(anotacao.antes.map { "Antes: \($0.texto)" } ?? "Item novo no perfil")
+        .help(anotacao.antes.map { "Antes: \($0)" } ?? "Tópico novo na memória")
     }
 }
 

@@ -58,9 +58,11 @@ public actor Atendente {
     private let repositorios: [Repositorio]
     private let pasta: URL
     private let criarTarefa: @Sendable (Evento) async throws -> Void
-    /// O perfil inteiro vai em cada sessão nova: uma correção vale a partir da conversa seguinte.
+    /// A memória inteira vai em cada sessão nova: uma correção vale a partir da conversa seguinte.
     private let caderno: Caderno?
-    /// Sem ele, o perfil só muda pela janela.
+    /// A personalidade (SOUL.md), lida do disco ao abrir cada sessão nova.
+    private let personalidade: Personalidade?
+    /// Sem ele, a memória só muda pela janela e pelo consolidador.
     private let aprendiz: (any Aprendiz)?
     /// Sem ele, o chat não alcança arquivos nem Terminal.
     private let mac: AcessoAoMac?
@@ -70,9 +72,13 @@ public actor Atendente {
     private let agendador: Agendador?
     private let prazo: Duration
     private let agora: @Sendable () -> Date
+    /// Avisado quando o processo do Claude é solto no descanso (10 min parado ou janela fechada).
+    private let aoDescansar: (@Sendable () async -> Void)?
 
     private var retrato = Retrato()
     private var sessoes: [Chat.ID: Sessao] = [:]
+    /// As Leituras entregues ao Claude em cada conversa, só na memória, até 30.000 caracteres por conversa.
+    private var leiturasPorConversa: [Chat.ID: BufferDeLeituras] = [:]
     /// Cresce a cada resposta. Uma ferramenta atrasada de uma resposta já interrompida não mexe na seguinte.
     private var vez = 0
     /// O aprendizado roda depois da resposta, sem segurar a conversa. Um de cada vez.
@@ -86,8 +92,10 @@ public actor Atendente {
     public init(
         motor: any MotorDeConversa, consultas: Consultas, arquivo: any ArquivoDeChats, repositorios: [Repositorio], pasta: URL,
         criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
-        caderno: Caderno? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil, navegador: Navegador? = nil,
-        agendador: Agendador? = nil, prazo: Duration = .seconds(300), agora: @escaping @Sendable () -> Date = { .now }
+        caderno: Caderno? = nil, personalidade: Personalidade? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
+        navegador: Navegador? = nil, agendador: Agendador? = nil, prazo: Duration = .seconds(300),
+        leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
+        aoDescansar: (@Sendable () async -> Void)? = nil
     ) {
         self.mac = mac
         self.navegador = mac == nil ? nil : navegador
@@ -99,9 +107,12 @@ public actor Atendente {
         self.pasta = pasta
         self.criarTarefa = criarTarefa
         self.caderno = caderno
+        self.personalidade = personalidade
         self.aprendiz = aprendiz
         self.prazo = prazo
+        leiturasPorConversa = leituras
         self.agora = agora
+        self.aoDescansar = aoDescansar
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         do {
             let (chats, ilegiveis) = try arquivo.listar()
@@ -155,8 +166,8 @@ public actor Atendente {
         if aviso == nil { aprenderDepois(em: id, resposta: resposta.id) }
     }
 
-    /// Volta o perfil ao que era antes da anotação, a menos que você já tenha mexido no item.
-    public func desfazer(_ anotacao: Perfil.Item.ID, em id: Chat.ID) async {
+    /// Volta a memória ao que era antes da anotação, a menos que você já tenha mexido no tópico.
+    public func desfazer(_ anotacao: Perfil.Anotacao.ID, em id: Chat.ID) async {
         guard let caderno, let feita = posicao(id).flatMap({ retrato.chats[$0].mensagens.compactMap(\.anotacoes).joined().first { $0.id == anotacao } }),
               !feita.desfeita
         else { return }
@@ -168,8 +179,8 @@ public actor Atendente {
                     chat.mensagens[mensagem].anotacoes?[lugar].desfeita = true
                 }
             }
-            if voltou { sessoes[id]?.recados.append("A pessoa desfez a anotação \"\(feita.item.texto)\" no perfil.") }
-            retrato.erro = voltou ? nil : "Você mudou esse item depois, então ele ficou como está. Corrija em Ajustes › Perfil."
+            if voltou { sessoes[id]?.recados.append("A pessoa desfez a anotação \"\(feita.texto)\" na memória.") }
+            retrato.erro = voltou ? nil : "Você mudou esse tópico depois, então ele ficou como está. Corrija em Ajustes › Memória."
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
         }
@@ -184,6 +195,7 @@ public actor Atendente {
         } catch {
             retrato.erro = "Não consegui apagar a conversa: \(error)"
         }
+        leiturasPorConversa[id] = nil
         avisar.yield(retrato)
         await navegador?.esquecer(id)
         if let sessao = sessoes.removeValue(forKey: id) { await motor.fechar(sessao.id) }
@@ -296,15 +308,41 @@ public actor Atendente {
         return chat.id
     }
 
-    /// Solta o processo do Claude. A próxima mensagem abre outro e reconta a conversa.
+    /// Solta o processo do Claude e dispara o descanso (como a consolidação da memória). A próxima mensagem abre outro e reconta a conversa.
     public func descansar() async {
         guard retrato.respondendo == nil else { return }
         await encerrar()
+        await aoDescansar?()
     }
 
     public func encerrar() async {
         sessoes = [:]
         await motor.encerrar()
+    }
+
+    // MARK: Para o Consolidador e o Lapidador
+
+    public func conversas() -> [Chat] { retrato.chats }
+
+    public func leituras(de id: Chat.ID) -> [Leitura] { leiturasPorConversa[id]?.itens ?? [] }
+
+    /// Para o atendente que entra no lugar deste, com ajustes novos: elas só existem na memória.
+    public var leiturasGuardadas: [Chat.ID: BufferDeLeituras] { leiturasPorConversa }
+
+    /// Descarta só as Leituras que uma Passada boa consumiu. O que chegou durante ela fica.
+    public func descartarLeituras(_ usadas: [Chat.ID: [Leitura]]) {
+        for (id, lista) in usadas {
+            leiturasPorConversa[id]?.descartar(lista)
+            if leiturasPorConversa[id]?.estaVazio == true { leiturasPorConversa[id] = nil }
+        }
+    }
+
+    /// Chamado quando a pessoa apaga a memória inteira.
+    public func descartarTodasAsLeituras() { leiturasPorConversa = [:] }
+
+    private func registrarLeitura(fonte: String, texto: String, em id: Chat.ID) {
+        guard !texto.isEmpty else { return }
+        leiturasPorConversa[id, default: BufferDeLeituras()].adicionar(Leitura(fonte: fonte, texto: texto, quando: agora()))
     }
 
     // MARK: Resposta
@@ -324,10 +362,13 @@ public actor Atendente {
         if sessoes[id] == nil {
             let ferramentas = Balcao(chat: id, atendente: self, capacidades: capacidades)
             let perfil = await caderno?.texto(para: .assistente)
+            let alma = await personalidade?.texto()
             let instrucoes = if let mac {
-                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa, pesquisa: navegador?.pesquisa, rotinas: agendador != nil)
+                Instrucoes.doAssistente(
+                    repositorios: repositorios, perfil: perfil, alma: alma, casa: mac.casa, pesquisa: navegador?.pesquisa, rotinas: agendador != nil
+                )
             } else {
-                Instrucoes.doChat(repositorios: repositorios, perfil: perfil)
+                Instrucoes.doChat(repositorios: repositorios, perfil: perfil, alma: alma)
             }
             let alcance = mac.map { mac in
                 Alcance(nativas: mac.nativas, sandbox: mac.sandbox) { [weak self] acao in await self?.autorizarNoMac(acao, em: id) ?? false }
@@ -433,10 +474,10 @@ public actor Atendente {
         }
     }
 
-    /// O que a sessão nova já recebe de pessoal: o perfil, menos o trabalho, e as respostas de antes, que podem citar os e-mails.
+    /// O que a sessão nova já recebe de pessoal: a memória, menos o trabalho, e as respostas de antes, que podem citar os e-mails.
     private func vestigios(em id: Chat.ID, depoisDe anteriores: [Mensagem]) async -> Vestigios {
         var vestigios = Vestigios()
-        if let perfil = try? await caderno?.atual() { vestigios.guardar(perfil) }
+        if let memoria = try? await caderno?.atual() { vestigios.guardar(memoria) }
         if posicao(id).map({ retrato.chats[$0].leuPessoal }) == true {
             for resposta in anteriores where resposta.autor == .claude { vestigios.guardar(resposta.texto) }
         }
@@ -462,7 +503,9 @@ public actor Atendente {
         let vez = vez
         guard let navegador else { throw FerramentaIndisponivel() }
         try conferir(vez, id)
-        return try receberDaWeb(try await navegador.pesquisar(consulta, em: id), em: id, vez: vez)
+        let texto = try receberDaWeb(try await navegador.pesquisar(consulta, em: id), em: id, vez: vez)
+        registrarLeitura(fonte: "busca na internet (\(consulta))", texto: texto, em: id)
+        return texto
     }
 
     private func receberDaWeb(_ chegada: Navegador.Chegada, em id: Chat.ID, vez: Int) throws -> String {
@@ -484,7 +527,9 @@ public actor Atendente {
         } aoLiberar: { [weak self] in
             await self?.mostrar(.naWeb(endereco.host), em: id)
         }
-        return try receberDaWeb(pagina, em: id, vez: vez)
+        let entregue = try receberDaWeb(pagina, em: id, vez: vez)
+        registrarLeitura(fonte: "página \(endereco.host)", texto: entregue, em: id)
+        return entregue
     }
 
     // MARK: Rotinas
@@ -600,24 +645,24 @@ public actor Atendente {
     private func aprender(_ falas: [String], em id: Chat.ID, resposta: Mensagem.ID) async {
         guard let aprendiz, let caderno, !falas.isEmpty else { return }
         do {
-            let fatos = try await aprendiz.aprender(de: falas, pergunta: nil, perfil: try await caderno.atual())
+            let fatos = try await aprendiz.aprender(de: falas, pergunta: nil, memoria: try await caderno.atual())
             let anotacoes = try await caderno.anotar(fatos, origem: .conversa(id: id))
             guard !anotacoes.isEmpty, posicao(id) != nil else { return }
             mudar(id) { chat in
                 guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
                 chat.mensagens[lugar].anotacoes = (chat.mensagens[lugar].anotacoes ?? []) + anotacoes
             }
-            // O perfil do prompt é o do começo da sessão.
-            for anotacao in anotacoes where anotacao.item.categoria != .trabalho { sessoes[id]?.vestigios.guardar(anotacao.item.texto) }
-            sessoes[id]?.recados.append("Anotei no perfil: " + anotacoes.map { "\"\($0.item.texto)\"" }.joined(separator: ", ") + ".")
+            // A memória do prompt é a do começo da sessão.
+            for anotacao in anotacoes where !ModeloInicial.ehSecaoDeTrabalho(anotacao.secao) { sessoes[id]?.vestigios.guardar(anotacao.texto) }
+            sessoes[id]?.recados.append("Anotei na memória: " + anotacoes.map { "\"\($0.texto)\"" }.joined(separator: ", ") + ".")
             guardar(id)
         } catch {
             // Aprender é um extra: uma falha não muda a conversa.
         }
     }
 
-    /// Para os testes: espera o aprendizado em andamento.
-    func aprendido() async { await aprendendo?.value }
+    /// Espera o aprendizado em andamento: quem entra no lugar deste lê a conversa do disco, já com a anotação.
+    public func aprendido() async { await aprendendo?.value }
 
     // MARK: Ferramentas do Claude
 
@@ -648,7 +693,12 @@ public actor Atendente {
 
     private func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?, em id: Chat.ID) async throws -> String {
         let vez = vez
-        return try entregar(try await consultas.memoria(pergunta, projeto: projeto, limite: limite), em: id, vez: vez)
+        let achados = try await consultas.memoria(pergunta, projeto: projeto, limite: limite)
+        let entregue = try entregar(achados, em: id, vez: vez)
+        for achado in achados {
+            registrarLeitura(fonte: "memória (\(achado.trecho.titulo))", texto: "\(achado.trecho.titulo)\n\(achado.trecho.texto)", em: id)
+        }
+        return entregue
     }
 
     private func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?, em id: Chat.ID) async throws -> String {
@@ -661,7 +711,12 @@ public actor Atendente {
             sessoes[id]?.vestigios.guardar(achado.trecho.titulo)
             sessoes[id]?.vestigios.guardar(achado.trecho.texto)
         }
-        return try entregar(achados, em: id, vez: vez)
+        let entregue = try entregar(achados, em: id, vez: vez)
+        for achado in achados {
+            let tipo = achado.trecho.tipo == .email ? "e-mail" : "agenda"
+            registrarLeitura(fonte: "\(tipo) (\(achado.trecho.titulo))", texto: "\(achado.trecho.titulo)\n\(achado.trecho.texto)", em: id)
+        }
+        return entregue
     }
 
     /// Gravado antes de o Claude ver qualquer coisa: se não der para gravar, ele não recebe.

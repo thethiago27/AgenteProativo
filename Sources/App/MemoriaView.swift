@@ -5,7 +5,7 @@ import Infra
 import Observation
 import SwiftUI
 
-/// O que está no índice, para a aba Memória. Só lê.
+/// O que está no índice, para a aba Índice. Só lê.
 @MainActor @Observable
 final class Acervo {
     private(set) var contagem: [TipoDeTrecho: Int] = [:]

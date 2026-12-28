@@ -81,6 +81,19 @@ public struct Configuracao: Sendable {
         public var modelos: [ModeloDeSubagente]?
     }
 
+    /// Tudo opcional: sem este bloco, tanto a memória quanto a personalidade se atualizam com os padrões de fábrica.
+    public struct AjustesDaPersonalidade: Codable, Hashable, Sendable {
+        public var atualizarMemoria: Bool?
+        public var mudarAlma: Bool?
+        public var intervaloDaAlmaEmHoras: Int?
+
+        public init(atualizarMemoria: Bool? = nil, mudarAlma: Bool? = nil, intervaloDaAlmaEmHoras: Int? = nil) {
+            self.atualizarMemoria = atualizarMemoria
+            self.mudarAlma = mudarAlma
+            self.intervaloDaAlmaEmHoras = intervaloDaAlmaEmHoras
+        }
+    }
+
     public var repositorios: [Repositorio] = []
     /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
     public var adaptador: Adaptador?
@@ -95,6 +108,8 @@ public struct Configuracao: Sendable {
     public var subagentes: AjustesDosSubagentes?
     /// Nulo com o assistente desligado: o chat não alcança o Mac nem a internet.
     public var assistente: AjustesDoAssistente? = AjustesDoAssistente()
+    /// Sem este bloco, a memória e a personalidade se atualizam com os valores de fábrica (ligadas, alma a cada 24h).
+    public var personalidade: AjustesDaPersonalidade?
     /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
     var executavelDoCodex: String?
 
@@ -241,6 +256,14 @@ public struct Configuracao: Sendable {
     /// a da conversa nem a das tarefas.
     public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
 
+    /// Para o Consolidador e o Lapidador: respeita o teto do plano, sempre pelo Claude, com conexão própria.
+    public var motorDaPersonalidade: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "personalidade.log") }
+
+    public var atualizarMemoria: Bool { personalidade?.atualizarMemoria ?? true }
+    public var mudarAlma: Bool { personalidade?.mudarAlma ?? true }
+    public var intervaloDaAlmaEmHoras: Int { max(1, personalidade?.intervaloDaAlmaEmHoras ?? 24) }
+    public var arquivoDoConsolidador: ConsolidadorEmArquivo { ConsolidadorEmArquivo(arquivo: ConhecimentoLocal.estadoDoConsolidador) }
+
     private func motor(usoMaximo: Double, log: String) -> MotorACP {
         let adaptador = adaptadorEmUso
         return MotorACP(.init(
@@ -377,7 +400,8 @@ public struct Configuracao: Sendable {
 
 extension Configuracao: Decodable {
     private enum CodingKeys: String, CodingKey {
-        case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente
+        case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente,
+             personalidade
     }
 
     /// O que faltar no arquivo fica como veio de fábrica.
@@ -394,6 +418,7 @@ extension Configuracao: Decodable {
         sandbox = try ler(.sandbox, sandbox)
         dominiosLiberados = try ler(.dominiosLiberados, dominiosLiberados)
         conhecimento = try campos.decodeIfPresent(AjustesDoConhecimento.self, forKey: .conhecimento)
+        personalidade = try campos.decodeIfPresent(AjustesDaPersonalidade.self, forKey: .personalidade)
         let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
         executavelDoCodex = equipe?.codex
         subagentes = equipe?.ligado == false ? nil : equipe

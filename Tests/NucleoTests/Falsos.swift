@@ -135,18 +135,94 @@ final class MemoriaFalsa: Memoria {
     func salvar(_ novo: Estado) throws { estado.withLock { $0 = novo } }
 }
 
-final class PerfilFalso: ArquivoDoPerfil {
-    let perfil: Mutex<Perfil?>
+final class DocumentoFalso: ArquivoDeDocumento {
+    let texto: Mutex<String>
     let quebrado = Mutex(false)
-    init(_ perfil: Perfil? = nil) { self.perfil = Mutex(perfil) }
-    func carregar() throws -> Perfil { perfil.withLock { $0 } ?? Perfil() }
-    func salvar(_ novo: Perfil) throws {
-        if quebrado.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
-        // Passa pelo JSON, como no disco.
-        let copia = try JSONDecoder().decode(Perfil.self, from: JSONEncoder().encode(novo))
-        perfil.withLock { $0 = copia }
+    let leituraQuebrada = Mutex(false)
+    var caminho: URL? { nil }
+
+    init(_ texto: String = ModeloInicial.memoria) { self.texto = Mutex(texto) }
+    convenience init(_ documento: DocumentoMarkdown) { self.init(documento.texto) }
+
+    var documento: DocumentoMarkdown { DocumentoMarkdown(texto.withLock { $0 }) }
+
+    func carregar() throws -> DocumentoMarkdown {
+        if leituraQuebrada.withLock({ $0 }) { throw CocoaError(.fileReadNoPermission) }
+        return DocumentoMarkdown(texto.withLock { $0 })
     }
-    func apagar() throws { perfil.withLock { $0 = nil } }
+
+    func salvar(_ novo: DocumentoMarkdown) throws {
+        if quebrado.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        texto.withLock { $0 = novo.texto }
+    }
+
+    func salvar(_ novo: DocumentoMarkdown, seAindaFor esperado: String) throws {
+        if quebrado.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        try texto.withLock { atual in
+            guard atual == esperado else { throw ConflitoDeArquivo() }
+            atual = novo.texto
+        }
+    }
+}
+
+final class HistoricoFalso: Historico {
+    struct Estado {
+        var versoes: [ArquivoHistorico: [VersaoGuardada]] = [:]
+        var registros: [ArquivoHistorico: [RegistroDeMudanca]] = [:]
+        var quebrado = false
+    }
+
+    let estado = Mutex(Estado())
+
+    func guardarVersao(_ texto: String, de arquivo: ArquivoHistorico, quando: Date) throws {
+        try estado.withLock {
+            if $0.quebrado { throw CocoaError(.fileWriteOutOfSpace) }
+            let versao = VersaoGuardada(id: UUID().uuidString, quando: quando, texto: texto)
+            $0.versoes[arquivo, default: []].insert(versao, at: 0)
+            if $0.versoes[arquivo]!.count > 30 { $0.versoes[arquivo] = Array($0.versoes[arquivo]!.prefix(30)) }
+        }
+    }
+
+    func versoes(de arquivo: ArquivoHistorico) throws -> [VersaoGuardada] {
+        estado.withLock { $0.versoes[arquivo] ?? [] }
+    }
+
+    func apagarVersoes(de arquivo: ArquivoHistorico) throws {
+        estado.withLock {
+            $0.versoes[arquivo] = []
+            $0.registros[arquivo] = []
+        }
+    }
+
+    func registrar(_ registro: RegistroDeMudanca, em arquivo: ArquivoHistorico) throws {
+        try estado.withLock {
+            if $0.quebrado { throw CocoaError(.fileWriteOutOfSpace) }
+            $0.registros[arquivo, default: []].insert(registro, at: 0)
+        }
+    }
+
+    func registros(de arquivo: ArquivoHistorico, limite: Int) throws -> [RegistroDeMudanca] {
+        estado.withLock { Array(($0.registros[arquivo] ?? []).prefix(limite)) }
+    }
+
+    func marcarDesfeito(_ registro: RegistroDeMudanca.ID, em arquivo: ArquivoHistorico) throws {
+        estado.withLock {
+            if let i = $0.registros[arquivo]?.firstIndex(where: { $0.id == registro }) {
+                $0.registros[arquivo]?[i].desfeito = true
+            }
+        }
+    }
+}
+
+final class ConsolidadorFalso: ArquivoDoConsolidador {
+    let estado: Mutex<EstadoDoConsolidador>
+    init(_ estado: EstadoDoConsolidador = EstadoDoConsolidador()) { self.estado = Mutex(estado) }
+    var atual: EstadoDoConsolidador { estado.withLock { $0 } }
+    func carregar() throws -> EstadoDoConsolidador { estado.withLock { $0 } }
+    func salvar(_ novo: EstadoDoConsolidador) throws {
+        let copia = try JSONDecoder().decode(EstadoDoConsolidador.self, from: JSONEncoder().encode(novo))
+        estado.withLock { $0 = copia }
+    }
 }
 
 final class RotinasFalsas: ArquivoDeRotinas {

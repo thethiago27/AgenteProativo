@@ -39,7 +39,7 @@ if CommandLine.arguments.dropFirst().first == "revisor" {
         ("obrigado!", false),
     ] {
         await conferir("Aprendiz \"\(fala)\"") {
-            let fatos = try await AprendizApple().aprender(de: [fala], pergunta: nil, perfil: Perfil())
+            let fatos = try await AprendizApple().aprender(de: [fala], pergunta: nil, memoria: DocumentoMarkdown(ModeloInicial.memoria))
             let aviso = fatos.isEmpty != esperado ? "" : " (eu esperava \(esperado ? "algum fato" : "nada"))"
             return (fatos.isEmpty ? "nada" : fatos.map { "\($0.categoria.rawValue): \($0.texto)" }.joined(separator: "; ")) + aviso
         }

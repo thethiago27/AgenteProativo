@@ -34,7 +34,7 @@ final class Apresentacao {
         Task {
             do {
                 let anotacoes = try await painel.conversaInicial.responder(pergunta, com: texto)
-                anotado += anotacoes.map(\.item.texto)
+                anotado += anotacoes.map(\.texto)
                 erro = nil
                 avancar()
             } catch {
@@ -145,7 +145,7 @@ struct ApresentacaoView: View {
                     .controlSize(.small)
                 }
                 if let aceitas = apresentacao.aceitas {
-                    Text(aceitas == 1 ? "1 item entrou no perfil." : "\(aceitas) itens entraram no perfil.").font(.caption).foregroundStyle(.secondary)
+                    Text(aceitas == 1 ? "1 tópico entrou na memória." : "\(aceitas) tópicos entraram na memória.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if !apresentacao.anotado.isEmpty {
