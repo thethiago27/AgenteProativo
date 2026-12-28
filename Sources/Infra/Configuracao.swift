@@ -2,17 +2,26 @@ import Aplicacao
 import Dominio
 import Foundation
 
-struct SemConfiguracao: Error, CustomStringConvertible {
-    let description = "Ainda não configurado. Rode scripts/instalar.sh dono/repo."
+struct ConfiguracaoInvalida: Error, CustomStringConvertible {
+    let motivo: String
+    var description: String { "O config.json tem um erro, e não mudei nada nele: \(motivo)" }
 }
 
-/// `config.json`, criado por `scripts/instalar.sh`.
-public struct Configuracao: Codable, Sendable {
+/// Os ajustes de fábrica, com o que o `config.json` mudar. Quem escreve nele é a aba Conexões, ou você.
+public struct Configuracao: Sendable {
     public struct Adaptador: Codable, Sendable {
         public var executavel: String
         public var argumentos: [String]
         /// Um app aberto pelo Finder não herda o PATH do Terminal.
         public var path: String
+
+        /// O que o app instala na pasta dele.
+        static func daCasa(node: URL) -> Adaptador {
+            Adaptador(
+                executavel: node.path, argumentos: [PacoteNpm.adaptador.arquivo("dist/index.js").path],
+                path: "\(node.deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            )
+        }
     }
 
     public struct AjustesDoConhecimento: Codable, Sendable {
@@ -22,7 +31,7 @@ public struct Configuracao: Codable, Sendable {
         public var liberadosNoPerfil: [String]?
     }
 
-    /// Tudo opcional: `"assistente": {}` liga com os valores de fábrica.
+    /// Tudo opcional. Vem ligado: só `"ligado": false` o desliga.
     public struct AjustesDoAssistente: Codable, Sendable {
         public struct Revisor: Codable, Sendable {
             /// Modelo do Gemini Decisions que confere cada ação.
@@ -45,6 +54,7 @@ public struct Configuracao: Codable, Sendable {
             public var expiraEmDias: Int?
         }
 
+        public var ligado: Bool?
         public var revisor: Revisor?
         /// Os únicos domínios que os comandos do Terminal alcançam: os dos instaladores.
         public var dominiosDoTerminal: [String]?
@@ -52,9 +62,10 @@ public struct Configuracao: Codable, Sendable {
         public var rotinas: Rotinas?
     }
 
-    /// Sem este bloco no `config.json`, o agente trabalha sozinho.
+    /// Sem este bloco no `config.json`, ou com `"ligado": false`, o agente trabalha sozinho.
     public struct AjustesDosSubagentes: Codable, Sendable {
-        /// Caminho do `codex`. Sem ele, só os modelos do Claude concorrem.
+        public var ligado: Bool?
+        /// Caminho do `codex`, que também faz a pesquisa na internet. Sem ele, o app procura nos lugares de costume.
         public var codex: String?
         public var aoMesmoTempo: Int?
         public var porTarefa: Int?
@@ -66,18 +77,24 @@ public struct Configuracao: Codable, Sendable {
         public var modelos: [ModeloDeSubagente]?
     }
 
-    public var repositorios: [Repositorio]
-    public var adaptador: Adaptador
-    public var modelo: String
-    public var intervaloEmMinutos: Int
-    public var usoMaximoDoPlano: Double
-    public var limites: Limites
-    public var sandbox: Bool
-    public var dominiosLiberados: [String]
+    public var repositorios: [Repositorio] = []
+    /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
+    public var adaptador: Adaptador?
+    public var modelo = "sonnet"
+    public var intervaloEmMinutos = 10
+    public var usoMaximoDoPlano = 60.0
+    public var limites = Limites()
+    public var sandbox = true
+    public var dominiosLiberados = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "repo.packagist.org"]
     public var conhecimento: AjustesDoConhecimento?
+    /// Nulo com os subagentes desligados.
     public var subagentes: AjustesDosSubagentes?
-    /// Sem este bloco, o chat não alcança o Mac nem a internet, como antes.
-    public var assistente: AjustesDoAssistente?
+    /// Nulo com o assistente desligado: o chat não alcança o Mac nem a internet.
+    public var assistente: AjustesDoAssistente? = AjustesDoAssistente()
+    /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
+    var executavelDoCodex: String?
+
+    public init() {}
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
@@ -92,9 +109,66 @@ public struct Configuracao: Codable, Sendable {
 
     public static var arquivo: URL { pasta.appendingPathComponent("config.json") }
 
-    public static func carregar() throws -> Configuracao {
-        guard FileManager.default.fileExists(atPath: arquivo.path) else { throw SemConfiguracao() }
-        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: arquivo))
+    public static func carregar() throws -> Configuracao { try carregar(de: arquivo) }
+
+    static func carregar(de arquivo: URL) throws -> Configuracao {
+        guard FileManager.default.fileExists(atPath: arquivo.path) else { return Configuracao() }
+        do { return try JSONDecoder().decode(Self.self, from: Data(contentsOf: arquivo)) } catch { throw ConfiguracaoInvalida(motivo: motivo(error)) }
+    }
+
+    /// A configuração pronta para usar: com o Node achado e o adaptador do Claude instalado. `passo` conta o que demora.
+    @concurrent public static func preparar(passo: @escaping @Sendable (String) -> Void = { _ in }) async throws -> Configuracao {
+        var configuracao = try carregar()
+        let doArquivo = configuracao.adaptador.map { URL(fileURLWithPath: $0.executavel) }
+        // Um Node que saiu do Mac, como ao trocar a versão no nvm, não pode parar o app.
+        let node = try doArquivo.flatMap { try? Programas.node(entre: [$0]) } ?? Programas.node()
+        let daCasa = Adaptador.daCasa(node: node)
+        if doArquivo?.path != node.path { configuracao.adaptador = daCasa }
+        // Quem aponta para outro adaptador cuida dele.
+        if configuracao.adaptador?.argumentos == daCasa.argumentos {
+            try await PacoteNpm.adaptador.garantir(node: node) { passo("Instalando o conector do Claude. É só na primeira vez e leva alguns minutos.") }
+        }
+        return configuracao
+    }
+
+    // MARK: Guardar
+
+    public static func guardar(repositorios: [Repositorio]) throws { try guardar(repositorios: repositorios, em: arquivo) }
+    public static func guardar(assistente ligado: Bool) throws { try guardar(assistente: ligado, em: arquivo) }
+    public static func guardar(subagentes ligados: Bool) throws { try guardar(subagentes: ligados, em: arquivo) }
+
+    static func guardar(repositorios: [Repositorio], em arquivo: URL) throws {
+        try mudar(arquivo) { $0["repositorios"] = .lista(repositorios.map { .texto($0.description) }) }
+    }
+    static func guardar(assistente ligado: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("assistente", ligado, em: &$0) } }
+    static func guardar(subagentes ligados: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", ligados, em: &$0) } }
+
+    /// Só o botão muda. Os outros ajustes do bloco ficam para quando você ligar de novo.
+    private static func ligar(_ bloco: String, _ ligado: Bool, em campos: inout [String: JSON]) {
+        var ajustes: [String: JSON] = if case .objeto(let atuais) = campos[bloco] { atuais } else { [:] }
+        ajustes["ligado"] = .logico(ligado)
+        campos[bloco] = .objeto(ajustes)
+    }
+
+    /// Mexe só no campo pedido: o que o app não conhece continua no arquivo. Um arquivo com erro não é tocado.
+    private static func mudar(_ arquivo: URL, _ mudanca: (inout [String: JSON]) -> Void) throws {
+        _ = try carregar(de: arquivo)
+        var campos: [String: JSON] = [:]
+        if let dados = try? Data(contentsOf: arquivo), case .objeto(let atuais) = try JSONDecoder().decode(JSON.self, from: dados) { campos = atuais }
+        mudanca(&campos)
+        let codificador = JSONEncoder()
+        codificador.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try ArquivoSoSeu.gravar(codificador.encode(JSON.objeto(campos)) + Data("\n".utf8), em: arquivo)
+    }
+
+    private static func motivo(_ erro: any Error) -> String {
+        guard let erro = erro as? DecodingError else { return erro.localizedDescription }
+        let contexto: DecodingError.Context? = switch erro {
+        case .dataCorrupted(let contexto), .keyNotFound(_, let contexto), .typeMismatch(_, let contexto), .valueNotFound(_, let contexto): contexto
+        @unknown default: nil
+        }
+        let campo = contexto?.codingPath.map(\.stringValue).joined(separator: ".") ?? ""
+        return (campo.isEmpty ? "" : "\(campo): ") + (contexto?.debugDescription ?? "\(erro)")
     }
 
     // MARK: Montagem
@@ -136,7 +210,12 @@ public struct Configuracao: Codable, Sendable {
         return pasta
     }
 
-    private var ambiente: [String: String] {
+    /// Sem o `preparar`, como nas ferramentas de linha de comando, vale o primeiro Node que servir.
+    private var adaptadorEmUso: Adaptador {
+        adaptador ?? .daCasa(node: (try? Programas.node()) ?? URL(fileURLWithPath: "/usr/local/bin/node"))
+    }
+
+    private func ambiente(_ adaptador: Adaptador) -> [String: String] {
         var ambiente = Ambiente.semCredenciais(ProcessInfo.processInfo.environment)
         ambiente["PATH"] = adaptador.path
         ambiente["NPM_CONFIG_CACHE"] = Self.npm.path
@@ -154,23 +233,37 @@ public struct Configuracao: Codable, Sendable {
     public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
 
     private func motor(usoMaximo: Double, log: String) -> MotorACP {
-        MotorACP(.init(
-            executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente,
+        let adaptador = adaptadorEmUso
+        return MotorACP(.init(
+            executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente(adaptador),
             modelo: modelo, usoMaximo: usoMaximo, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
             pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent(log)
         ))
     }
 
-    /// Nulo quando o `config.json` não aponta para o `codex`.
-    public var codex: MotorCodex? {
-        guard let executavel = subagentes?.codex else { return nil }
-        var ambiente = ambiente
+    /// O `codex` do `config.json` ou o que houver no Mac. Nulo sem nenhum dos dois.
+    public var codex: MotorCodex? { executavelDoCodex.map { motorCodex(URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)) } }
+
+    /// Para as ferramentas e o app, que rodam num Mac de verdade. Os testes usam só o que está no arquivo.
+    public mutating func acharCodex() {
+        if let atual = executavelDoCodex, FileManager.default.isExecutableFile(atPath: (atual as NSString).expandingTildeInPath) { return }
+        executavelDoCodex = Programas.codex()?.path
+    }
+
+    /// Instala o Codex na pasta do app, para quem não o tem.
+    @concurrent public static func instalarCodex() async throws {
+        guard Programas.codex() == nil else { return }
+        try await PacoteNpm.codex.garantir(node: Programas.node()) {}
+    }
+
+    private func motorCodex(_ executavel: URL) -> MotorCodex {
+        var ambiente = ambiente(adaptadorEmUso)
         // Comandos do Codex podem gravar no TMPDIR. O seu guarda arquivos de outros apps.
         let temporaria = Self.temporarios.appendingPathComponent("codex")
         try? FileManager.default.createDirectory(at: temporaria, withIntermediateDirectories: true)
         ambiente["TMPDIR"] = temporaria.path
         return MotorCodex(.init(
-            executavel: URL(fileURLWithPath: (executavel as NSString).expandingTildeInPath), ambiente: ambiente,
+            executavel: executavel, ambiente: ambiente,
             casa: CasaDoCodex(pasta: Self.pasta.appendingPathComponent("codex"), pastasGravaveis: [Self.npm]),
             usoMaximo: usoMaximoDoPlano, log: Self.pasta.appendingPathComponent("codex.log")
         ))
@@ -187,7 +280,7 @@ public struct Configuracao: Codable, Sendable {
     /// é o `grep` e o `find` do Terminal.
     static let ferramentasDoMac = ["Read", "Bash", "Edit", "Write"]
 
-    /// Nulo sem o bloco `assistente`, ou com o sandbox desligado: sem ele, um comando alcançaria o Mac inteiro.
+    /// Nulo com o assistente ou o sandbox desligado: sem ele, um comando alcançaria o Mac inteiro.
     /// `aprovador` é quem leva os cartões até você.
     public func acessoAoMac(aprovador: any Aprovador) -> AcessoAoMac? {
         guard let assistente, sandbox else { return nil }
@@ -270,5 +363,32 @@ public struct Configuracao: Codable, Sendable {
             roteador: Roteador(catalogo: catalogo, reserva: modelo, decisor: decisor, motores: motores, confiancaMinima: confiancaMinima),
             limites: LimitesDaEquipe(aoMesmoTempo: subagentes.aoMesmoTempo ?? 3, porTarefa: subagentes.porTarefa ?? 6)
         )
+    }
+}
+
+extension Configuracao: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente
+    }
+
+    /// O que faltar no arquivo fica como veio de fábrica.
+    public init(from decoder: any Decoder) throws {
+        self.init()
+        let campos = try decoder.container(keyedBy: CodingKeys.self)
+        func ler<T: Decodable>(_ chave: CodingKeys, _ fabrica: T) throws -> T { try campos.decodeIfPresent(T.self, forKey: chave) ?? fabrica }
+        repositorios = try ler(.repositorios, repositorios)
+        adaptador = try campos.decodeIfPresent(Adaptador.self, forKey: .adaptador)
+        modelo = try ler(.modelo, modelo)
+        intervaloEmMinutos = try ler(.intervaloEmMinutos, intervaloEmMinutos)
+        usoMaximoDoPlano = try ler(.usoMaximoDoPlano, usoMaximoDoPlano)
+        limites = try ler(.limites, limites)
+        sandbox = try ler(.sandbox, sandbox)
+        dominiosLiberados = try ler(.dominiosLiberados, dominiosLiberados)
+        conhecimento = try campos.decodeIfPresent(AjustesDoConhecimento.self, forKey: .conhecimento)
+        let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
+        executavelDoCodex = equipe?.codex
+        subagentes = equipe?.ligado == false ? nil : equipe
+        let chat = try ler(.assistente, AjustesDoAssistente())
+        assistente = chat.ligado == false ? nil : chat
     }
 }

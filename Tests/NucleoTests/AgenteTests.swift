@@ -71,6 +71,31 @@ import Testing
         #expect(oficina.contagem.withLock { $0.descartados } == 1)
     }
 
+    /// É como as conexões mudam com o app aberto: a tarefa em andamento acaba, e o resto fica para o agente seguinte.
+    @Test func desligadoTerminaATarefaEDeixaAFila() async throws {
+        let (comecou, avisar) = AsyncStream<Void>.makeStream()
+        let (podeAcabar, liberar) = AsyncStream<Void>.makeStream()
+        let motor = MotorFalso(acao: { _ in
+            avisar.yield()
+            _ = await podeAcabar.first { true }
+            return "feito"
+        })
+        let velho = try agente([evento("ci-1"), evento("ci-2")], motor: motor)
+        let ciclo = Task { try await velho.ciclo() }
+        _ = await comecou.first { true }
+        #expect(await !velho.desligar())
+        liberar.yield()
+        try await ciclo.value
+        #expect(await velho.desligar())
+        #expect(await velho.estado.historico.map(\.situacao) == [.publicado])
+        try await velho.ciclo()
+        #expect(oficina.contagem.withLock { $0.publicados } == 1)
+
+        let novo = try agente([])
+        try await novo.ciclo()
+        #expect(oficina.contagem.withLock { $0.publicados } == 2)
+    }
+
     @Test func textoDeForaNuncaDisparaAcao() async throws {
         let agente = try agente([evento("issue-1", tipo: .issue, confiavel: false)])
         try await agente.ciclo()

@@ -5,7 +5,7 @@ import Testing
 @testable import Infra
 
 @Suite struct ConfiguracaoTests {
-    /// Como `scripts/instalar.sh` grava.
+    /// Como a versão com scripts de instalação gravava.
     private func configuracao(_ extra: String = "") throws -> Configuracao {
         try JSONDecoder().decode(Configuracao.self, from: Data("""
             {"repositorios":["dono/repo"],"modelo":"sonnet","intervaloEmMinutos":10,"usoMaximoDoPlano":60,
@@ -13,6 +13,77 @@ import Testing
             "adaptador":{"executavel":"/usr/bin/true","argumentos":[],"path":"/usr/bin"}\(extra)}
             """.utf8))
     }
+
+    private static let semAssistente = #","assistente":{"ligado":false}"#
+
+    // MARK: De fábrica
+
+    @Test func semArquivoValemOsAjustesDeFabrica() throws {
+        try naPasta { arquivo in
+            let configuracao = try Configuracao.carregar(de: arquivo)
+            #expect(configuracao.repositorios.isEmpty && configuracao.modelo == "sonnet" && configuracao.sandbox)
+            #expect(configuracao.usoMaximoDoPlano == 60 && configuracao.limites == Limites())
+            #expect(configuracao.assistente != nil && configuracao.subagentes == nil)
+            #expect(configuracao.navegador(codex: nil) != nil)
+        }
+    }
+
+    @Test func umArquivoAntigoLigaOAssistenteEMantemOResto() throws {
+        let configuracao = try configuracao()
+        #expect(configuracao.assistente != nil)
+        #expect(configuracao.repositorios.map(\.description) == ["dono/repo"])
+        #expect(configuracao.adaptador?.executavel == "/usr/bin/true")
+    }
+
+    @Test func oAssistenteEOsSubagentesTemUmBotaoCada() throws {
+        #expect(try configuracao(Self.semAssistente).assistente == nil)
+        // Desligar os subagentes não tira o Codex da pesquisa.
+        let desligados = try configuracao(#","subagentes":{"ligado":false,"codex":"/usr/bin/true"}"#)
+        #expect(desligados.subagentes == nil && desligados.codex != nil)
+        #expect(try configuracao(#","subagentes":{}"#).subagentes != nil)
+    }
+
+    // MARK: Guardar
+
+    @Test func guardarMantemOQueOAppNaoConhece() throws {
+        try naPasta { arquivo in
+            try Data(#"{"modelo":"opus","meu":{"campo":[1,2.5]},"assistente":{"dominiosDoTerminal":["a.com"]}}"#.utf8).write(to: arquivo)
+            try Configuracao.guardar(repositorios: [Repositorio("dono/um")!, Repositorio("dono/dois")!], em: arquivo)
+            try Configuracao.guardar(assistente: false, em: arquivo)
+            try Configuracao.guardar(subagentes: true, em: arquivo)
+
+            let lido = try JSONDecoder().decode(JSON.self, from: Data(contentsOf: arquivo))
+            #expect(lido["meu"]["campo"] == [1, .numero(2.5)] && lido["modelo"] == "opus")
+            #expect(lido["assistente"] == ["ligado": false, "dominiosDoTerminal": ["a.com"]])
+            var configuracao = try Configuracao.carregar(de: arquivo)
+            #expect(configuracao.repositorios.map(\.description) == ["dono/um", "dono/dois"])
+            #expect(configuracao.assistente == nil && configuracao.subagentes != nil)
+
+            try Configuracao.guardar(assistente: true, em: arquivo)
+            configuracao = try Configuracao.carregar(de: arquivo)
+            #expect(configuracao.assistente?.dominiosDoTerminal == ["a.com"])
+            #expect(try FileManager.default.attributesOfItem(atPath: arquivo.path)[.posixPermissions] as? Int == 0o600)
+        }
+    }
+
+    @Test(arguments: ["{ isto não é json", "[]", #"{"repositorios":"dono/repo"}"#])
+    func umArquivoComErroFicaComoEsta(_ texto: String) throws {
+        try naPasta { arquivo in
+            try Data(texto.utf8).write(to: arquivo)
+            #expect(throws: (any Error).self) { try Configuracao.carregar(de: arquivo) }
+            #expect(throws: (any Error).self) { try Configuracao.guardar(assistente: false, em: arquivo) }
+            #expect(try String(contentsOf: arquivo, encoding: .utf8) == texto)
+        }
+    }
+
+    private func naPasta(_ corpo: (_ arquivo: URL) throws -> Void) throws {
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        try corpo(pasta.appendingPathComponent("config.json"))
+    }
+
+    // MARK: Subagentes
 
     @Test func semOBlocoNaoHaEquipe() throws {
         let configuracao = try configuracao()
@@ -30,14 +101,14 @@ import Testing
     }
 
     @Test func aInternetPrecisaDoAssistenteEABuscaDoCodex() throws {
-        #expect(try configuracao().navegador(codex: nil) == nil)
+        #expect(try configuracao(Self.semAssistente).navegador(codex: nil) == nil)
         let ligado = try configuracao(#","assistente":{},"subagentes":{"codex":"/usr/bin/true"}"#)
         #expect(ligado.navegador(codex: nil)?.pesquisa == false)
         #expect(ligado.navegador(codex: ligado.codex)?.pesquisa == true)
     }
 
     @Test func asRotinasPrecisamDoAssistenteESeguemOsAjustes() throws {
-        #expect(try configuracao().agendador { _, _ in true } == nil)
+        #expect(try configuracao(Self.semAssistente).agendador { _, _ in true } == nil)
         let ligado = try configuracao(#","assistente":{"rotinas":{"intervaloMinimoEmMinutos":60,"execucoesPorDia":6}}"#)
         #expect(ligado.agendador { _, _ in true } != nil)
         #expect(ligado.limitesDasRotinas == LimitesDasRotinas(intervaloMinimo: 60, expiraEmDias: 30, execucoesPorDia: 6))
@@ -45,7 +116,7 @@ import Testing
     }
 
     @Test func aIniciativaPrecisaDoAssistenteESegueOsAjustes() throws {
-        #expect(try configuracao().ajustesDaIniciativa() == nil)
+        #expect(try configuracao(Self.semAssistente).ajustesDaIniciativa() == nil)
         #expect(try configuracao(#","assistente":{}"#).ajustesDaIniciativa() == AjustesDaIniciativa(intervaloEmMinutos: 30, de: "08:00", ate: "20:00", chamadasPorDia: 3))
         let ligado = try configuracao(#","assistente":{"iniciativa":{"intervaloEmMinutos":60,"de":"09:30","chamadasPorDia":1}}"#)
         #expect(try ligado.ajustesDaIniciativa() == AjustesDaIniciativa(intervaloEmMinutos: 60, de: "09:30", ate: "20:00", chamadasPorDia: 1))

@@ -67,7 +67,7 @@ public struct RevisorGemini: Revisor {
         do {
             return try await cliente.decidir(corpo)
         } catch is TokenAusente {
-            throw ErroGemini(description: "falta a chave do Gemini, que scripts/instalar-assistente.sh grava")
+            throw ErroGemini(description: "falta a chave do Gemini. Cole em Ajustes › Conexões")
         }
     }
 

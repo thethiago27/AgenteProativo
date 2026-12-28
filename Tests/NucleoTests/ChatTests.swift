@@ -710,7 +710,7 @@ private final class AprendizFalso: Aprendiz {
         }])
         await atendente(motor, mac: mac(), navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: id)
         #expect(respostas.valor.withLock { $0 } == [FerramentaIndisponivel().description])
-        #expect(motor.instrucoes.first?.contains("scripts/instalar-subagentes.sh") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
+        #expect(motor.instrucoes.first?.contains("Ajustes › Conexões") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
 
         // Sem o porteiro do Mac, nem página.
         let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.tarefas]) }])
