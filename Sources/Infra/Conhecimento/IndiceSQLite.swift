@@ -264,6 +264,36 @@ public actor IndiceSQLite: Indice {
         Int(try banco.consultar("SELECT count(*) FROM trechos") { $0.inteiro(0) }.first ?? 0)
     }
 
+    // MARK: Para a aba Memória
+
+    /// Quantas coisas há de cada tipo.
+    public func contagem() throws -> [TipoDeTrecho: Int] {
+        // Um tipo que esta versão não conhece fica de fora.
+        let pares = try banco.consultar("SELECT tipo, count(*) FROM (SELECT DISTINCT tipo, fonte, origem FROM trechos) GROUP BY tipo") {
+            (TipoDeTrecho(rawValue: $0.texto(0)), Int($0.inteiro(1)))
+        }
+        return Dictionary(pares.compactMap { tipo, quantos in tipo.map { ($0, quantos) } }, uniquingKeysWith: +)
+    }
+
+    /// Do mais novo para o mais antigo. A agenda tem o futuro: começa em `hoje`, segue adiante e só então volta ao que passou.
+    public func itens(_ tipo: TipoDeTrecho, limite: Int, hoje: Date) throws -> [ItemIndexado] {
+        guard limite > 0 else { return [] }
+        let ordem = tipo == .evento ? "quando < ?2, abs(quando - ?2)" : "quando DESC"
+        // Com um `max` só, o SQLite tira as outras colunas da linha dele: o título é o do trecho mais novo.
+        return try banco.consultar(
+            """
+            SELECT fonte, origem, titulo, escopo, max(data) AS quando FROM trechos WHERE tipo = ?1
+            GROUP BY fonte, origem ORDER BY \(ordem), fonte, origem LIMIT ?3
+            """,
+            [.texto(tipo.rawValue), .real(hoje.timeIntervalSince1970), .inteiro(Int64(limite))]
+        ) {
+            ItemIndexado(
+                fonte: $0.texto(0), origem: $0.texto(1), titulo: $0.texto(2), escopo: $0.texto(3),
+                data: Date(timeIntervalSince1970: $0.real(4))
+            )
+        }
+    }
+
     /// Recarrega quando este ou outro processo gravou.
     private func carregada() throws -> Matriz {
         // `data_version` só muda com gravação de outra conexão. As nossas zeram `matriz`.

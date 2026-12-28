@@ -169,7 +169,7 @@ public actor Atendente {
                 }
             }
             if voltou { sessoes[id]?.recados.append("A pessoa desfez a anotação \"\(feita.item.texto)\" no perfil.") }
-            retrato.erro = voltou ? nil : "Você mudou esse item depois, então ele ficou como está. Corrija em Assistente…."
+            retrato.erro = voltou ? nil : "Você mudou esse item depois, então ele ficou como está. Corrija em Ajustes › Perfil."
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
         }

@@ -1,6 +1,6 @@
 # Agente Proativo
 
-App de barra de menu para macOS que cuida dos seus repositórios sem você pedir. Ele observa o GitHub, decide o que merece ação, usa o Claude da sua assinatura para corrigir e abre um PR em rascunho.
+App para macOS que cuida dos seus repositórios sem você pedir. Ele observa o GitHub, decide o que merece ação, usa o Claude da sua assinatura para corrigir e abre um PR em rascunho. Também é um [assistente](#assistente) com quem você conversa.
 
 ## Colocar para rodar
 
@@ -23,6 +23,14 @@ O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado
 
 Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional. Para falar com ele, veja [Conversar](#conversar).
 
+## As telas
+
+- **Agente Proativo** é a janela principal, onde você [conversa](#conversar). Ela abre junto com o app e quando você clica nele no Dock.
+- **Ajustes** (⌘,) junta o [perfil](#perfil), as [fontes](#e-mail-e-agenda), o que está na [memória](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
+- O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
+
+Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
+
 ## O que ele faz
 
 | Evento                                      | Reação                                                       |
@@ -32,7 +40,7 @@ Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagent
 | Dependência com falha grave ou crítica      | Atualiza para a menor versão corrigida                       |
 | Issue de quem tem acesso ao repositório     | O modelo da Apple decide entre agir e avisar                 |
 | Issue de qualquer outra pessoa              | Só avisa. Nunca vira ação                                    |
-| Tarefa que você confirmou em **Conversar…** | Entra na fila sem triagem e segue o mesmo caminho das outras |
+| Tarefa que você confirmou numa conversa     | Entra na fila sem triagem e segue o mesmo caminho das outras |
 
 ## Quem decide o quê
 
@@ -45,7 +53,7 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Em **Conversar…**, no menu do app, você fala com o Claude em várias mensagens. Ele conhece o seu [perfil](#perfil), consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
+Na janela principal, você fala com o Claude em várias mensagens. Ele conhece o seu [perfil](#perfil), consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
 
 Sem o bloco [`assistente`](#assistente) no `config.json`, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
 
@@ -66,7 +74,7 @@ O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `us
 
 ## Assistente
 
-Com o bloco `assistente` no `config.json`, o **Conversar…** passa a alcançar o Mac e a internet. Sem ele, o chat continua como acima.
+Com o bloco `assistente` no `config.json`, a conversa passa a alcançar o Mac e a internet, a criar [rotinas](#rotinas) e, se você quiser, a [tomar a iniciativa](#iniciativa). Sem ele, o chat continua como acima. O que ele sabe de você está no [perfil](#perfil).
 
 ```sh
 scripts/instalar-assistente.sh       # chave do Gemini, que o revisor usa, e o bloco no config.json
@@ -156,11 +164,11 @@ Para não gastar a sua cota:
 
 As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, a que passou da hora roda quando voltarem, uma vez só, e o lembrete diz para quando era. Se as notificações do app estiverem desligadas nos Ajustes do Sistema, a lista mostra esse motivo.
 
-A aba **Rotinas**, na janela **Assistente…**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
+A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
 
 ### Iniciativa
 
-O assistente também pode te chamar sem você pedir. Vem desligado: ligue em **Assistente…** › **Iniciativa**.
+O assistente também pode te chamar sem você pedir. Vem desligado: ligue em **Ajustes** › **Iniciativa**.
 
 A cada 30 minutos, das 8h às 20h, o app monta em código um panorama do que mudou:
 
@@ -194,7 +202,7 @@ Só mexer em arquivos (`mv`, `cp`, `mkdir`, `tar`…) e instalar ou remover paco
 
 Os dois últimos vão ao revisor toda vez.
 
-A aba **Permissões**, na janela **Assistente…**, mostra cada molde, desde quando vale e quantas vezes passou sem perguntar. **Esquecer** e **Esquecer tudo** fazem ele voltar a perguntar. O histórico fica em `aprovacoes.json`, na pasta do app, que o assistente não lê nem altera.
+A aba **Permissões**, em **Ajustes**, mostra cada molde, desde quando vale e quantas vezes passou sem perguntar. **Esquecer** e **Esquecer tudo** fazem ele voltar a perguntar. O histórico fica em `aprovacoes.json`, na pasta do app, que o assistente não lê nem altera.
 
 ### Revisor
 
@@ -303,13 +311,16 @@ swift run memoria avaliar            # mede a busca com as perguntas de avaliaca
 
 A busca combina palavras com significado, pelo [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) (licença MIT) convertido para Core ML. Sem o modelo, funciona só por palavras. Ela sempre devolve o que achou de mais parecido, mesmo quando nada responde.
 
+### O que está guardado
+
+A aba **Memória**, em **Ajustes**, mostra quantas coisas há de cada tipo e a lista delas, da mais nova para a mais antiga, com a data, o projeto e o arquivo de origem. Os e-mails e a agenda aparecem só com o título e a data. Ela não mostra o texto nem tem busca: quem consulta o conteúdo é o modelo, quando você conversa. **Conferir agora** relê o que mudou.
+
 ### Onde ele é usado, e o que vai para o Claude
 
 | Uso                                                   | O que é enviado                                                                                                                                                                                                                           |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Buscar (CLI ou janela)                                | nada                                                                                                                                                                                                                                      |
-| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta, o perfil e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda**                                                                                                                                                  |
-| **Conversar…** no app                                 | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela. Com o [assistente](#internet), as páginas e os resultados de busca |
+| `memoria buscar`, no Terminal                         | nada                                                                                                                                                                                                                                      |
+| Conversas no app                                      | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela. Com o [assistente](#internet), as páginas e os resultados de busca |
 | Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido                                                           |
 | Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                                                                                    |
 | Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                                                                               |
@@ -319,7 +330,7 @@ Um PR de repositório público pode citar o que o agente leu. Ele é instruído 
 
 ### E-mail e agenda
 
-São ligados no app, em **Fontes…**, e só o app os lê. Ficam separados do resto: aparecem apenas em **Conversar…**, em **Perguntar…**, na opção **E-mail e agenda**, em `memoria buscar --pessoal "pergunta"` e na ferramenta `buscar_pessoal` do Claude Code.
+São ligados no app, em **Ajustes** › **Fontes**, e só o app os lê. Ficam separados do resto: chegam apenas às conversas, às rotinas e à iniciativa, ao `memoria buscar --pessoal "pergunta"` e à ferramenta `buscar_pessoal` do Claude Code.
 
 Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso só seu no Google Cloud:
 
@@ -327,7 +338,7 @@ Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso s�
 2. Deixe **Criar um novo projeto** e escolha o tipo **App para computador**.
 3. Marque **Usar este cliente para um agente com tecnologia de IA**. Sem isso, o Gmail recusa os pedidos.
 4. Aceite a política do Google, continue e clique em **Baixar o JSON** antes de fechar a janela: a chave não aparece de novo.
-5. No app, em **Fontes… › Conectar conta…**, escolha o JSON e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
+5. No app, em **Ajustes** › **Fontes** › **Conectar conta…**, escolha o JSON e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
 
 A primeira carga vai aos poucos, até 150 conversas por conferência. O que você apaga no Gmail sai do índice em até um dia. Anexos não são lidos. De cada mensagem saem a citação da anterior, a assinatura, os endereços completos dos links e os códigos de verificação.
 
@@ -349,7 +360,7 @@ Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a ab
 
 O que o assistente sabe de você, item por item: gostos, rotina, pessoas importantes, objetivos, o que te irrita e como você trabalha. Fica em `conhecimento/perfil.json`, que só você lê.
 
-Em **Assistente… › Perfil**, no menu do app, você vê cada item e de onde ele veio, corrige, acrescenta, apaga um ou apaga tudo. Texto vazio apaga o item, e um segredo com formato conhecido é ocultado ao gravar. O que você corrige vale a partir da próxima conversa ou tarefa.
+Em **Ajustes** › **Perfil**, você vê cada item e de onde ele veio, corrige, acrescenta, apaga um ou apaga tudo. Texto vazio apaga o item, e um segredo com formato conhecido é ocultado ao gravar. O que você corrige vale a partir da próxima conversa ou tarefa.
 
 **Apresentação.** Com o perfil vazio, a aba começa com cinco perguntas curtas. Depois, sugere o que o Mac já sabe, e só entra o que você marcar:
 
@@ -360,11 +371,11 @@ Em **Assistente… › Perfil**, no menu do app, você vê cada item e de onde e
 
 Confira os textos da agenda antes de marcar: convites são escritos por outras pessoas. Para começar de novo, use **Refazer apresentação**.
 
-**Aprender nas conversas.** Depois de cada resposta em **Conversar…**, ele anota o que você contou sobre você e mostra "Anotei: … · Desfazer". Quem decide é o modelo da Apple, no próprio Mac, e ele só recebe as suas mensagens: nada do que o Claude escreveu ou leu, para um e-mail ou uma página não conseguirem plantar fatos sobre você. Pedidos e perguntas não viram item. Sem a Apple Intelligence, o perfil só muda pela janela. Para conferir com frases de exemplo, sem gastar nada: `swift run diagnostico aprendiz`.
+**Aprender nas conversas.** Depois de cada resposta numa conversa, ele anota o que você contou sobre você e mostra "Anotei: … · Desfazer". Quem decide é o modelo da Apple, no próprio Mac, e ele só recebe as suas mensagens: nada do que o Claude escreveu ou leu, para um e-mail ou uma página não conseguirem plantar fatos sobre você. Pedidos e perguntas não viram item. Sem a Apple Intelligence, o perfil só muda pela janela. Para conferir com frases de exemplo, sem gastar nada: `swift run diagnostico aprendiz`.
 
 | Vai para                        | O quê                                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Conversar…** e **Perguntar…** | o perfil inteiro                                                                                           |
+| Conversas, rotinas e iniciativa | o perfil inteiro                                                                                           |
 | Tarefas do agente e índice      | só a parte de trabalho, porque o PR pode ser público. Assim `buscar_memoria` nunca traz pessoas nem rotina |
 
 A parte de trabalho pode sair das suas notas e conversas com o Claude Code:
@@ -400,7 +411,7 @@ Dominio       regras puras: política, eventos, estado
 Aplicacao     o ciclo do agente e as portas (protocolos)
 Infra         ACP, Codex, Gemini, GitHub, git, Gmail, calendário, páginas da internet, Keychain, disco
 TriagemApple  Foundation Models no aparelho
-App           barra de menu em SwiftUI
+App           janelas e barra de menu em SwiftUI
 Memoria       `memoria`: índice, busca, perfil e servidor MCP
 ```
 

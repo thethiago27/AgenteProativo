@@ -1,5 +1,5 @@
 #!/bin/bash
-# Liga o assistente no Conversar…: a chave do Gemini, que o revisor usa, e o bloco `assistente` no config.json.
+# Liga o assistente nas conversas: a chave do Gemini, que o revisor usa, e o bloco `assistente` no config.json.
 # Pode ser repetido: o que você já ajustou no bloco fica como está.
 # uso: scripts/instalar-assistente.sh
 set -euo pipefail

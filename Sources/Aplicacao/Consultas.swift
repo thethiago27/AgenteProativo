@@ -18,7 +18,7 @@ public struct Consultas: Sendable {
     }
 
     static let nadaNaMemoria = "Nada encontrado na memória."
-    static let nadaPessoal = "Nada encontrado nos e-mails nem na agenda. Eles são ligados no app, em Fontes…"
+    static let nadaPessoal = "Nada encontrado nos e-mails nem na agenda. Eles são ligados no app, em Ajustes › Fontes"
 
     func memoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> [Achado] {
         var filtro = Filtro(tipos: TipoDeTrecho.deTrabalho)

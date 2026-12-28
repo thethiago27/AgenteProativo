@@ -12,6 +12,25 @@ public enum TipoDeTrecho: String, Codable, Sendable, CaseIterable {
     public static let deTrabalho = Set(allCases).subtracting(pessoais)
 }
 
+/// Uma coisa indexada, como você a vê: um arquivo, uma conversa, um dia da agenda. Sem o texto, que só o modelo consulta.
+public struct ItemIndexado: Hashable, Identifiable, Sendable {
+    public let fonte: String
+    public let origem: String
+    public let titulo: String
+    public let escopo: String
+    public let data: Date
+
+    public init(fonte: String, origem: String, titulo: String, escopo: String, data: Date) {
+        self.fonte = fonte
+        self.origem = origem
+        self.titulo = titulo
+        self.escopo = escopo
+        self.data = data
+    }
+
+    public var id: [String] { [fonte, origem] }
+}
+
 /// Um conhecimento inteiro, como a fonte o entrega: uma nota, um CLAUDE.md, uma pergunta com a resposta.
 public struct Documento: Hashable, Sendable {
     public var tipo: TipoDeTrecho

@@ -15,7 +15,6 @@ struct FontesView: View {
             Section("Gmail") { gmail }
         }
         .formStyle(.grouped)
-        .frame(minWidth: 500, minHeight: 380)
         .fileImporter(isPresented: $escolhendo, allowedContentTypes: [.json]) { painel.conectarGmail($0) }
         .confirmationDialog("Desconectar \(saindo?.id ?? "")?", isPresented: Binding { saindo != nil } set: { if !$0 { saindo = nil } }, presenting: saindo) { conta in
             Button("Desconectar e apagar", role: .destructive) { painel.desconectarGmail(conta) }

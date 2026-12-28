@@ -55,6 +55,43 @@ private func codificado(
         #expect(try await indice.porPalavras(["ci"], filtro: .nenhum, limite: 5).isEmpty)
     }
 
+    /// A aba Memória mostra o que há, uma linha por arquivo, conversa ou dia, e nunca o texto.
+    @Test func listaOQueHaSemOTexto() async throws {
+        let pasta = try pastaNova()
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let indice = try IndiceSQLite(arquivo: pasta.appendingPathComponent("indice.db"))
+        #expect(try await indice.contagem().isEmpty)
+
+        let hoje = Date(timeIntervalSince1970: 1_000_000)
+        func guardar(_ origem: String, fonte: String, _ tipo: TipoDeTrecho, _ trechos: [(titulo: String, dias: Double)]) async throws {
+            try await indice.substituir(Origem(id: origem, assinatura: "1"), fonte: fonte, modelo: "m", por: trechos.map {
+                TrechoCodificado(trecho: Trecho(
+                    tipo: tipo, titulo: $0.titulo, texto: "segredo do texto", escopo: "dono/site", etiquetas: [],
+                    data: hoje.addingTimeInterval($0.dias * 86_400), origem: origem, pasta: nil
+                ), vetor: [])
+            })
+        }
+        try await guardar("/c/1.jsonl", fonte: "claude", .conversa, [("primeira pergunta", -5), ("última pergunta", -1), ("do meio", -3)])
+        try await guardar("/c/2.jsonl", fonte: "claude", .conversa, [("outra conversa", -2)])
+        // O mesmo caminho em duas fontes são duas coisas.
+        try await guardar("/c/2.jsonl", fonte: "codex", .conversa, [("no codex", -9)])
+        for (dia, titulo) in [(-40.0, "mês passado"), (-1, "ontem"), (0, "hoje"), (1, "amanhã"), (300, "ano que vem")] {
+            try await guardar("agenda:\(titulo)", fonte: "calendario", .evento, [(titulo, dia)])
+        }
+
+        #expect(try await indice.contagem() == [.conversa: 3, .evento: 5])
+        let conversas = try await indice.itens(.conversa, limite: 10, hoje: hoje)
+        // O título e a data são os do trecho mais novo.
+        #expect(conversas.map(\.titulo) == ["última pergunta", "outra conversa", "no codex"])
+        #expect(conversas.first.map { [$0.fonte, $0.origem, $0.escopo] } == ["claude", "/c/1.jsonl", "dono/site"])
+        #expect(conversas.first?.data == hoje.addingTimeInterval(-86_400))
+        #expect(Set(conversas.map(\.id)).count == 3)
+        #expect(try await indice.itens(.conversa, limite: 2, hoje: hoje).count == 2)
+        #expect(try await indice.itens(.email, limite: 10, hoje: hoje).isEmpty)
+        // A agenda começa por hoje, e não pelo ano que vem.
+        #expect(try await indice.itens(.evento, limite: 10, hoje: hoje).map(\.titulo) == ["hoje", "amanhã", "ano que vem", "ontem", "mês passado"])
+    }
+
     @Test func semModeloOVetorVazioEGravadoEABuscaEPorPalavra() async throws {
         let pasta = try pastaNova()
         defer { try? FileManager.default.removeItem(at: pasta) }
