@@ -24,7 +24,7 @@ struct IniciativaView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 } else if painel.erroDaIniciativa == nil {
-                    Text("A iniciativa não está disponível: falta o bloco `assistente` no config.json.").foregroundStyle(.secondary)
+                    Text("Ela precisa do assistente, que está desligado em Conexões.").foregroundStyle(.secondary)
                 }
                 if memoria.ligada { situacao }
             }

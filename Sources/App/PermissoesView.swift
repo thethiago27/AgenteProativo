@@ -21,7 +21,7 @@ struct PermissoesView: View {
             }
             Section("Liberadas") {
                 if painel.porteiro == nil {
-                    Text("O assistente não alcança o Mac: falta o bloco `assistente` no config.json.").foregroundStyle(.secondary)
+                    Text("O assistente não alcança o Mac: está desligado em Conexões.").foregroundStyle(.secondary)
                 } else if painel.liberadas.isEmpty {
                     Text("Nada ainda. Ele pergunta antes de cada mudança.").foregroundStyle(.secondary)
                 }

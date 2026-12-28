@@ -4,7 +4,10 @@
 
 ### Novo
 
-- O assistente pesquisa na internet com a sua assinatura do ChatGPT, por uma sessão do Codex que só busca. Precisa do login feito em `scripts/instalar-subagentes.sh`.
+- O app funciona sem scripts de instalação: ao abrir, acha o Node e instala o conector do Claude. O `config.json` é opcional.
+- Ajustes › Conexões junta o Claude, o ChatGPT, o Gemini, o GitHub, o Gmail e o Calendário. Dá para entrar no ChatGPT, colar a chave do Gemini e o token do GitHub e marcar os repositórios numa lista. O app confere cada chave antes de guardar no Keychain.
+- Uma conexão nova vale sem reabrir o app, assim que a tarefa ou a resposta em andamento acabar.
+- O assistente pesquisa na internet com a sua assinatura do ChatGPT, por uma sessão do Codex que só busca. Precisa do login do ChatGPT, em Ajustes › Conexões.
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
 - Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
@@ -18,8 +21,12 @@
 
 ### Mudou
 
+- **O assistente vem ligado**, também para quem já usava o app sem o bloco `assistente` no `config.json`. Ele lê arquivos do Mac sem perguntar, menos as pastas protegidas. Para desligar, use o botão em Ajustes › Conexões.
+- Saíram `scripts/instalar.sh`, `scripts/instalar-assistente.sh` e `scripts/instalar-subagentes.sh`. O que eles gravaram continua valendo.
+- Os subagentes do GPT têm um botão próprio. Entrar no ChatGPT para pesquisar não manda código para a OpenAI.
+- Quando falta a internet ou o Mac, o assistente diz onde ligar.
 - A conversa é a janela principal: abre com o app e pelo Dock. Com uma janela aberta, o app aparece no Dock e tem menus. No login, abre só na barra de menu.
-- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Perfil, Fontes, Memória, Iniciativa, Rotinas e Permissões.
+- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Conexões, Perfil, Memória, Iniciativa, Rotinas e Permissões.
 - A aba Memória mostra o que está indexado, por tipo, sem o texto.
 - A janela Perguntar saiu: quem consulta a memória é o Claude, quando você conversa.
 - Os menus e os textos do sistema aparecem em português.

@@ -136,7 +136,7 @@ struct AssistenteACPTests {
         copiar.waitUntilExit()
     }
 
-    /// Põe o adaptador onde `scripts/instalar.sh` põe: dentro da pasta do app, que é protegida.
+    /// Põe o adaptador onde o app o instala: dentro da pasta do app, que é protegida.
     private static func instalar(_ adaptador: String, em casa: URL) throws -> String {
         let corte = try #require(adaptador.range(of: "/node_modules/"))
         let pasta = casa.appendingPathComponent(pastaDoApp)

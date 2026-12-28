@@ -22,7 +22,7 @@ struct RotinasView: View {
             }
             Section("Rotinas") {
                 if !painel.temRotinas {
-                    Text("As rotinas estão desligadas: falta o bloco `assistente` no config.json.").foregroundStyle(.secondary)
+                    Text("Elas precisam do assistente, que está desligado em Conexões.").foregroundStyle(.secondary)
                 } else if painel.rotinas.isEmpty {
                     Text("Nenhuma ainda.").foregroundStyle(.secondary)
                 }

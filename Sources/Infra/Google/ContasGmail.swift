@@ -5,6 +5,9 @@ import Foundation
 
 /// As contas do Gmail ligadas neste Mac. Quais são e como entrar nelas fica no Keychain.
 public enum ContasGmail {
+    /// Onde se cria o acesso, já com as APIs do Gmail escolhidas.
+    public static let criarCliente = URL(string: "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp")!
+
     /// Não lê segredo nenhum, então o macOS não pergunta nada.
     public static func ligadas() -> [String] { CofreDeToken.contasGoogle() }
 

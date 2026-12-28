@@ -18,7 +18,7 @@ let argumentoDasPermissoes = "--conferir-permissoes"
     dizer("Notificações", avisos)
     let agenda: String? = switch AgendaDoMac.acesso() {
     case .liberado: nil
-    case .naoPerguntado: "ainda não perguntei. Conecte em Ajustes › Fontes"
+    case .naoPerguntado: "ainda não perguntei. Permita em Ajustes › Conexões"
     case .negado: "negada. Libere em Ajustes do Sistema › Privacidade e Segurança › Calendários"
     }
     dizer("Agenda", agenda)

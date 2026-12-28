@@ -67,6 +67,10 @@ public struct Configuracao: Sendable {
         public var ligado: Bool?
         /// Caminho do `codex`, que também faz a pesquisa na internet. Sem ele, o app procura nos lugares de costume.
         public var codex: String?
+        /// O código que um subagente do GPT lê vai para a OpenAI, então entrar no ChatGPT para pesquisar não basta: é preciso ligar
+        /// aqui. Sem isto, vale o jeito antigo, em que apontar o `codex` já os incluía.
+        public var gpt: Bool?
+        public var comGPT: Bool { gpt ?? (codex != nil) }
         public var aoMesmoTempo: Int?
         public var porTarefa: Int?
         /// Modelo do Gemini que escolhe quem faz cada subtarefa.
@@ -137,16 +141,19 @@ public struct Configuracao: Sendable {
     public static func guardar(assistente ligado: Bool) throws { try guardar(assistente: ligado, em: arquivo) }
     public static func guardar(subagentes ligados: Bool) throws { try guardar(subagentes: ligados, em: arquivo) }
 
+    public static func guardar(gptNosSubagentes sim: Bool) throws { try guardar(gptNosSubagentes: sim, em: arquivo) }
+
     static func guardar(repositorios: [Repositorio], em arquivo: URL) throws {
         try mudar(arquivo) { $0["repositorios"] = .lista(repositorios.map { .texto($0.description) }) }
     }
-    static func guardar(assistente ligado: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("assistente", ligado, em: &$0) } }
-    static func guardar(subagentes ligados: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", ligados, em: &$0) } }
+    static func guardar(assistente ligado: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("assistente", "ligado", ligado, em: &$0) } }
+    static func guardar(subagentes ligados: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", "ligado", ligados, em: &$0) } }
+    static func guardar(gptNosSubagentes sim: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", "gpt", sim, em: &$0) } }
 
     /// Só o botão muda. Os outros ajustes do bloco ficam para quando você ligar de novo.
-    private static func ligar(_ bloco: String, _ ligado: Bool, em campos: inout [String: JSON]) {
+    private static func ligar(_ bloco: String, _ botao: String, _ ligado: Bool, em campos: inout [String: JSON]) {
         var ajustes: [String: JSON] = if case .objeto(let atuais) = campos[bloco] { atuais } else { [:] }
-        ajustes["ligado"] = .logico(ligado)
+        ajustes[botao] = .logico(ligado)
         campos[bloco] = .objeto(ajustes)
     }
 
@@ -358,7 +365,7 @@ public struct Configuracao: Sendable {
     public func equipe(claude: MotorACP, codex: MotorCodex?) -> Subagentes? {
         guard let subagentes else { return nil }
         var motores: [Provedor: any MotorDeSubagentes] = [.claude: claude]
-        motores[.gpt] = codex
+        if subagentes.comGPT { motores[.gpt] = codex }
         return Subagentes(
             roteador: Roteador(catalogo: catalogo, reserva: modelo, decisor: decisor, motores: motores, confiancaMinima: confiancaMinima),
             limites: LimitesDaEquipe(aoMesmoTempo: subagentes.aoMesmoTempo ?? 3, porTarefa: subagentes.porTarefa ?? 6)

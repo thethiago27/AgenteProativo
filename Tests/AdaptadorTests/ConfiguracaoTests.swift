@@ -124,6 +124,19 @@ import Testing
         #expect(throws: AjustesDaIniciativa.Invalido.self) { try errado.ajustesDaIniciativa() }
     }
 
+    /// O código vai para a OpenAI: ter o Codex e o login da pesquisa não pode bastar.
+    @Test func oGPTSoEntraNaEquipeQuandoVocePede() async throws {
+        let gpt = try #require(ModeloDeSubagente.catalogo.first { $0.provedor == .gpt })
+        func entra(_ bloco: String) throws -> Bool {
+            var configuracao = try configuracao(#","subagentes":\#(bloco)"#)
+            configuracao.executavelDoCodex = "/usr/bin/true"
+            return try #require(configuracao.equipe(claude: configuracao.motor, codex: configuracao.codex)).roteador.motor(de: gpt) != nil
+        }
+        #expect(try !entra("{}") && !entra(#"{"aoMesmoTempo":3,"porTarefa":6}"#))
+        #expect(try entra(#"{"gpt":true}"#) && entra(#"{"codex":"/usr/bin/true"}"#))
+        #expect(try !entra(#"{"codex":"/usr/bin/true","gpt":false}"#))
+    }
+
     @Test func aListaDeModelosPodeSerTrocada() throws {
         let configuracao = try configuracao(#","subagentes":{"modelos":[{"id":"x","nome":"X","provedor":"gpt","faixa":1,"descricao":"d"}]}"#)
         #expect(configuracao.catalogo.map(\.id) == ["x"])

@@ -48,7 +48,7 @@ func buscar(_ argumentos: [String]) async throws {
     let pergunta = argumentos.dropFirst(pessoal ? 1 : 0).joined(separator: " ")
     let achados = try await Conversa(buscador: abrir().recuperador).procurar(pergunta, onde: pessoal ? .pessoal : .trabalho)
     guard !achados.isEmpty else {
-        return print(pessoal ? "Nada nos e-mails e na agenda. Eles são ligados no app, em Ajustes › Fontes" : "Nada encontrado. Já rodou `memoria indexar`?")
+        return print(pessoal ? "Nada nos e-mails e na agenda. Eles são ligados no app, em Ajustes › Conexões" : "Nada encontrado. Já rodou `memoria indexar`?")
     }
     for (numero, achado) in achados.enumerated() {
         let posicoes = achado.posicaoPorSentido == nil && achado.posicaoPorPalavra == nil ? "pela data" : "sentido \(achado.posicaoPorSentido.map(String.init) ?? "-"), palavra \(achado.posicaoPorPalavra.map(String.init) ?? "-")"
