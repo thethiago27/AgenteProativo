@@ -14,12 +14,14 @@ Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 e
 
    ```sh
    scripts/instalar.sh dono/repo dono/outro-repo
-   scripts/diagnostico.sh             # confere triagem, login, uso do plano e GitHub, sem gastar limite
    scripts/testar-adaptador.sh        # confere permissões e sandbox no seu Mac
    scripts/empacotar.sh && open dist/AgenteProativo.app
+   scripts/diagnostico.sh             # confere Apple Intelligence, logins, uso do plano, GitHub e as permissões do macOS
    ```
 
 O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
+
+O diagnóstico não gasta limite do plano nem dinheiro. Com `--gemini`, faz também uma ou duas perguntas curtas ao Gemini, na sua chave.
 
 Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional. Para falar com ele, veja [Conversar](#conversar).
 
@@ -94,7 +96,9 @@ Todos os ajustes são opcionais:
 
 ### O Mac
 
-Ele olha sem pedir: lê arquivos, lista pastas, procura e roda comandos que só leem, como `ls`, `cat`, `find`, `mdfind` e `git log`. Fica de fora, em código, o que guarda credenciais ou conversas: `~/.ssh`, `~/.aws`, o Keychain, os históricos do Terminal, os navegadores, o Mail e o Mensagens, as conversas com assistentes e os arquivos do app. Um arquivo com cara de segredo, como `.env` ou `.pem`, também.
+Ele olha sem pedir: lê arquivos, lista pastas e roda comandos que só leem, como `ls`, `cat`, `grep`, `find`, `mdfind` e `git log`. Fica de fora, em código, o que guarda credenciais ou conversas: `~/.ssh`, `~/.aws`, o Keychain, os históricos do Terminal, os navegadores, o Mail e o Mensagens, as conversas com assistentes e a pasta inteira do app, com o `config.json` e os logs.
+
+Um arquivo com cara de segredo, como `.env` ou `.pem`, ele não abre pelo nome. Mas uma busca no conteúdo de uma pasta, como `grep -r`, ainda pode trazer linhas de um deles. Barrar isso no sandbox quebraria os programas que leem esses arquivos para funcionar. Se um projeto tem segredos assim, não peça buscas nele.
 
 Para mudar, apagar, instalar ou enviar algo, ele passa pelo [revisor](#revisor) e, se o revisor não liberar, pede a você: aparece um cartão na conversa, com o motivo, **Permitir** e **Recusar**. Se a janela não estiver na frente, chega uma notificação. Sem resposta em 5 minutos, é não. Para apagar, ele usa a Lixeira, de onde dá para recuperar, com um cartão só para todos os arquivos.
 
@@ -231,6 +235,37 @@ Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergu
 
 A conversa nunca fica guardada no Claude Code, só no app.
 
+### Como desligar cada parte
+
+Depois de mudar o `config.json`, reabra o app.
+
+| Para desligar                | Faça                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| O assistente inteiro         | tire o bloco `assistente` do `config.json`. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
+| Só a pesquisa na internet    | tire `codex` do bloco `subagentes`. Os subagentes do GPT desligam junto, e ele ainda abre páginas                             |
+| O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o bloco `assistente`                                                           |
+| A iniciativa                 | **Ajustes** › **Iniciativa**                                                                                                 |
+| Uma rotina                   | **Pausar** ou **Apagar**, em **Ajustes** › **Rotinas**                                                                       |
+| O que ele faz sem perguntar  | **Esquecer tudo**, em **Ajustes** › **Permissões**. O que o revisor achar seguro ainda passa: sem a chave do Gemini, nem isso |
+| O que ele sabe de você       | apague um item ou tudo, em **Ajustes** › **Perfil**                                                                          |
+| O Gmail                      | **Desconectar**, em **Ajustes** › **Fontes**                                                                                 |
+| A agenda, as pastas e avisos | Ajustes do Sistema do macOS, em Privacidade e Segurança ou em Notificações                                                   |
+
+## O que vai para fora
+
+Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os detalhes.
+
+| Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Anthropic (Claude)           | o que você escreve, o perfil e tudo o que o Claude ler para responder: memória, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código e a parte de trabalho do perfil | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas e na iniciativa     |
+| Google (Gemini Decisions)    | a ação e as suas mensagens, para o [revisor](#revisor), o texto que chega da internet e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes)                                | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
+| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem                                                                                                  | com o login do ChatGPT                                                               |
+| O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login                                                                                                                                    | quando ele abre uma página                                                           |
+| GitHub                       | os branches e os PRs das tarefas                                                                                                                                                       | quando uma tarefa termina com mudanças                                               |
+| Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
+
+O índice, a triagem, o aprendizado do perfil e os lembretes rodam no próprio Mac.
+
 ## Subagentes
 
 O agente principal pode entregar partes de uma tarefa a outros modelos, do Claude e do GPT. Para cada parte, o [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) aponta o modelo mais leve que resolve.
@@ -259,7 +294,7 @@ São até 6 por tarefa, dentro do mesmo prazo dela. Um subagente não cria outro
 
 O motivo de cada escolha aparece ao passar o mouse sobre o subagente no painel.
 
-### O que vai para fora
+### O que vai para os subagentes
 
 | Para               | O que é enviado                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------- |
@@ -402,7 +437,7 @@ Os assistentes apagam conversas antigas, e o índice as mantém. Por isso, apaga
 
 ## Limites do plano
 
-O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Os alertas e as pesquisas agendados também esperam. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
+O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Os alertas e as pesquisas agendados também esperam. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente e, com o assistente, uma por mudança nova, por página, por texto da internet e por rotina criada.
 
 ## Estrutura
 

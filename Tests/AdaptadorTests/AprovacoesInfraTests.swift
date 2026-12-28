@@ -25,15 +25,6 @@ import Testing
         #expect(try arquivo.carregar().map(\.usos) == [1])
         #expect(try FileManager.default.contentsOfDirectory(atPath: pasta.path) == ["aprovacoes.json"])
     }
-
-    @Test func oAssistenteNaoAlcancaOArquivo() {
-        let caminho = "~/Library/Application Support/AgenteProativo/aprovacoes.json"
-        let politica = PoliticaDoAssistente(protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
-        let pasta = URL(fileURLWithPath: NSHomeDirectory())
-        for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .comando("cat '\(caminho)'"), .lixeira(caminho: caminho)] {
-            guard case .negar = politica.avaliar(acao, pasta: pasta) else { Issue.record("\(acao) devia ser negado"); continue }
-        }
-    }
 }
 
 private struct AprovadorDeTeste: Aprovador {

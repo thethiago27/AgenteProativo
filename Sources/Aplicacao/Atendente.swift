@@ -576,7 +576,6 @@ public actor Atendente {
         case "Read": "Lendo \(depois("Read "))"
         case "Write": "Gravando \(depois("Write "))"
         case "Edit": "Editando \(depois("Edit "))"
-        case "Glob", "Grep": "Procurando: \(curto(titulo))"
         case "Bash": titulo == "Terminal" ? "No Terminal" : "No Terminal: \(curto(titulo))"
         default: nil
         }

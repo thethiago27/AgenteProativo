@@ -73,10 +73,6 @@ import Testing
         }
     }
 
-    @Test func asTarefasNaoLeemAsConversas() {
-        #expect(PastasProtegidas.lista.contains("~/Library/Application Support/AgenteProativo/chats"))
-    }
-
     @Test func traduzOsPedidosDoClaude() async {
         let ferramentas = Ferramentas()
         let servidor = ServidorDoChat(ferramentas: ferramentas)

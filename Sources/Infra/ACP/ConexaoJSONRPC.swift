@@ -135,9 +135,9 @@ actor ConexaoJSONRPC {
         }
     }
 
-    private static func abrirLog(_ arquivo: URL) -> FileHandle? {
-        try? FileManager.default.createDirectory(at: arquivo.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard FileManager.default.createFile(atPath: arquivo.path, contents: nil) else { return nil }
+    /// Só você lê: um erro do adaptador pode citar a conversa. Vazio a cada vez que o processo abre.
+    static func abrirLog(_ arquivo: URL) -> FileHandle? {
+        try? ArquivoSoSeu.gravar(Data(), em: arquivo)
         return try? FileHandle(forWritingTo: arquivo)
     }
 }

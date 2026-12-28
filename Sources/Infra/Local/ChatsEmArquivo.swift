@@ -22,8 +22,7 @@ public struct ChatsEmArquivo: ArquivoDeChats {
     }
 
     public func salvar(_ chat: Chat) throws {
-        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(chat).write(to: arquivo(chat.id), options: .atomic)
+        try ArquivoSoSeu.gravar(JSONEncoder().encode(chat), em: arquivo(chat.id))
     }
 
     public func apagar(_ id: Chat.ID) throws {

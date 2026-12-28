@@ -4,6 +4,8 @@
 >
 > Neste plano, "você" é o usuário do app. Respostas, comentários, nomes no código e textos da interface ficam em português, como no resto do projeto.
 
+> **Situação em 28/12/2026:** as 15 tasks estão feitas. Depois do plano, as telas mudaram: **Conversar…** virou a janela principal, **Assistente…** e **Fontes…** viraram **Ajustes**, e o **Perguntar…** saiu. O plano fica com os nomes da época. O que vale hoje está no `README.md`.
+
 ## Problema
 
 Hoje o Agente Proativo cuida de repositórios. O chat (**Conversar…**) consulta a memória, os e-mails e a agenda, mas não tem internet, Terminal nem arquivos. O perfil é só um "perfil de trabalho", gerado pela CLI `memoria perfil`.

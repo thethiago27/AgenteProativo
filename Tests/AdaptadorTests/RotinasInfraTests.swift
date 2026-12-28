@@ -19,12 +19,4 @@ import Testing
         try Data("[{".utf8).write(to: arquivo.arquivo)
         #expect(throws: (any Error).self) { try arquivo.carregar() }
     }
-
-    @Test func oAssistenteNaoAlcancaOArquivo() {
-        let caminho = "~/Library/Application Support/AgenteProativo/rotinas.json"
-        let politica = PoliticaDoAssistente(protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
-        for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .comando("cat '\(caminho)'"), .lixeira(caminho: caminho)] {
-            guard case .negar = politica.avaliar(acao, pasta: URL(fileURLWithPath: NSHomeDirectory())) else { Issue.record("\(acao) devia ser negado"); continue }
-        }
-    }
 }

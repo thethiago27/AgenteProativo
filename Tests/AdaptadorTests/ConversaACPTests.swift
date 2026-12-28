@@ -28,6 +28,14 @@ struct ConversaACPTests {
         func inspecionar(_ texto: String) async throws -> Bool { true }
     }
 
+    /// O que só o assistente tem.
+    private struct DoAssistente {
+        let caderno: Caderno
+        let mac: AcessoAoMac
+        let navegador: Navegador
+        let agendador: Agendador
+    }
+
     private final class Cena {
         let casa: URL
         let motor: MotorACP
@@ -35,7 +43,7 @@ struct ConversaACPTests {
         let consultas: Consultas
         private let servidor = Process()
 
-        init(_ roteiro: [Any]) async throws {
+        init(_ roteiro: [Any], assistente: (URL) throws -> DoAssistente?) async throws {
             casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
             let pasta = casa.appendingPathComponent("chat")
             try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
@@ -59,10 +67,12 @@ struct ConversaACPTests {
             self.consultas = consultas
             let tarefas = Tarefas()
             self.caixa = tarefas
+            let assistente = try assistente(casa)
             atendente = Atendente(
                 motor: motor, consultas: consultas, arquivo: ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")),
                 repositorios: [Repositorio("dono/site")!], pasta: pasta,
-                criarTarefa: { evento in tarefas.lista.withLock { $0.append(evento) } }, prazo: .seconds(60)
+                criarTarefa: { evento in tarefas.lista.withLock { $0.append(evento) } },
+                caderno: assistente?.caderno, mac: assistente?.mac, navegador: assistente?.navegador, agendador: assistente?.agendador, prazo: .seconds(60)
             )
         }
 
@@ -91,8 +101,10 @@ struct ConversaACPTests {
         }
     }
 
-    private func comCena(_ roteiro: [Any], _ corpo: (Cena) async throws -> Void) async throws {
-        let cena = try await Cena(roteiro)
+    private func comCena(
+        _ roteiro: [Any], assistente: (URL) throws -> DoAssistente? = { _ in nil }, _ corpo: (Cena) async throws -> Void
+    ) async throws {
+        let cena = try await Cena(roteiro, assistente: assistente)
         do { try await corpo(cena) } catch { await cena.encerrar(); throw error }
         await cena.encerrar()
     }
@@ -207,6 +219,88 @@ struct ConversaACPTests {
             }
             #expect(cena.diario.first?["mensagens"].comoTexto?.contains("Reunião com a Acme") == true)
             #expect(cena.diario.count > 2 && cena.diario[2]["devolvidos"].comoTexto?.contains("No such tool available") == true)
+        }
+    }
+
+    private final class Previsao: BuscaNaWeb, LeitorDePaginas {
+        let consultas = Mutex<[String]>([])
+        func buscar(_ consulta: String) async throws -> AchadosNaWeb {
+            consultas.withLock { $0.append(consulta) }
+            return .lista([ResultadoDaBusca(titulo: "Tempo em Gramado", endereco: "https://tempo.example/gramado", trecho: "Sexta fria")])
+        }
+        func ler(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> (pagina: Pagina, endereco: URL) {
+            (Pagina(titulo: "Gramado", texto: "Sexta: 6 graus e chuva."), endereco)
+        }
+    }
+
+    /// Acha tudo seguro, e guarda o que recebeu.
+    private final class RevisorTranquilo: Revisor {
+        let vistas = Mutex<[Revisao]>([])
+        func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado {
+            vistas.withLock { $0.append(revisao) }
+            return .seguro
+        }
+        func inspecionar(_ texto: String) async throws -> Bool { false }
+    }
+
+    private final class Recusa: Aprovador {
+        let cartoes = Mutex<[Pedido]>([])
+        func pedir(_ pedido: Pedido) async -> Resposta {
+            cartoes.withLock { $0.append(pedido) }
+            return .recusado
+        }
+    }
+
+    private struct SemLixeira: Lixeira {
+        func mover(_ arquivo: URL) throws {}
+    }
+
+    /// O assistente inteiro numa conversa só: o perfil, a internet, o Mac e uma rotina, com as travas de verdade.
+    @Test func umaConversaUsaOPerfilAInternetOMacEUmaRotina() async throws {
+        let (web, revisor, voce) = (Previsao(), RevisorTranquilo(), Recusa())
+        try await comCena([
+            ["mcp__chat__pesquisar", ["consulta": "previsão do tempo Gramado sexta"]],
+            ["mcp__chat__abrir_pagina", ["endereco": "https://tempo.example/gramado"]],
+            ["Bash", ["command": #"mkdir "$HOME/Viagem""#, "description": "t"]],
+            ["mcp__chat__criar_rotina", ["titulo": "Fazer a mala", "texto": "Leve casaco", "cron": "0 20 * * 4", "repete": false]],
+            "Vai fazer 6 graus. Criei a pasta e o lembrete.",
+        ], assistente: { casa in
+            let app = casa.appendingPathComponent("app")
+            let perfil = PerfilEmArquivo(pasta: app)
+            try perfil.salvar(Perfil(itens: [Perfil.Item(categoria: .gostos, texto: "Sente muito frio", origem: .conversaInicial, criado: .now)]))
+            let politica = PoliticaDoAssistente(casa: casa.path, protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
+            return DoAssistente(
+                caderno: Caderno(arquivo: perfil),
+                mac: AcessoAoMac(
+                    porteiro: Porteiro(politica: politica, aprovador: voce, revisor: revisor), nativas: Configuracao.ferramentasDoMac,
+                    sandbox: SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true),
+                    casa: casa.path, lixeira: SemLixeira()
+                ),
+                navegador: Navegador(busca: web, leitor: web, revisor: revisor),
+                agendador: Agendador(arquivo: RotinasEmArquivo(arquivo: app.appendingPathComponent("rotinas.json")), notificar: { _, _ in true })
+            )
+        }) { cena in
+            let id = UUID()
+            let pedido = "vou a Gramado na sexta: vê o tempo, cria a pasta Viagem e me lembra de fazer a mala quinta às 20h"
+            await cena.atendente.enviar(pedido, em: id)
+
+            let chat = try cena.chat(id)
+            #expect(chat.mensagens.compactMap(\.aviso) == [])
+            #expect(chat.mensagens.last?.texto == "Vai fazer 6 graus. Criei a pasta e o lembrete.")
+            // O perfil chega ao Claude, e não à busca.
+            #expect(cena.diario.first?["sistema"].comoTexto?.contains("Sente muito frio") == true)
+            #expect(web.consultas.withLock { $0 } == ["previsão do tempo Gramado sexta"])
+            #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("6 graus e chuva") == true)
+            var ehPasta: ObjCBool = false
+            #expect(FileManager.default.fileExists(atPath: cena.casa.path + "/Viagem", isDirectory: &ehPasta) && ehPasta.boolValue)
+            let rotinas = try RotinasEmArquivo(arquivo: cena.casa.appendingPathComponent("app/rotinas.json")).carregar()
+            #expect(rotinas.map(\.titulo) == ["Fazer a mala"])
+            #expect(chat.mensagens.last?.rotinas?.count == 1)
+            // A página, a pasta e a rotina passaram pelo revisor, que só recebeu as suas palavras. Nada chegou a perguntar.
+            #expect(voce.cartoes.withLock { $0.isEmpty })
+            let vistas = revisor.vistas.withLock { $0 }
+            #expect(vistas.count == 3)
+            #expect(vistas.allSatisfy { $0.intencao == [pedido] }, "\(vistas.map(\.intencao))")
         }
     }
 

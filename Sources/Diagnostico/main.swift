@@ -4,8 +4,9 @@ import Foundation
 import Infra
 import TriagemApple
 
-// Confere cada peça sem enviar prompt. Não gasta limite do plano.
+// Confere cada peça sem enviar prompt. Não gasta limite do plano nem dinheiro: o que é cobrado só roda com `--gemini`.
 var falhou = false
+let comGemini = CommandLine.arguments.contains("--gemini")
 
 @MainActor func conferir(_ nome: String, _ passo: () async throws -> String) async {
     do {
@@ -52,8 +53,14 @@ if CommandLine.arguments.dropFirst().first == "aprendiz" {
 #endif
 
 #if canImport(FoundationModels)
+let semApple = AprendizApple.indisponivel
+if let semApple {
+    print("      Apple Intelligence: \(semApple). Uma issue vira aviso, e o perfil não aprende nas conversas")
+} else {
+    print("ok    Apple Intelligence: disponível")
+}
 // Casos com resposta conhecida. Falha aqui não impede o uso: sem o modelo, issue vira aviso.
-for (titulo, texto, esperada) in [
+for (titulo, texto, esperada) in semApple != nil ? [] : [
     ("#1 Erro ao somar lista vazia", "somar([]) lança TypeError em src/somar.ts. Deveria devolver 0. Já existe teste para lista com itens.", Decisao.agir),
     ("#2 Repensar o produto", "Acho que precisamos mudar o posicionamento e refazer o app inteiro. O que vocês acham?", Decisao.avisar),
     ("#3 Às vezes trava", "O app trava de vez em quando. Não sei quando acontece.", Decisao.avisar),
@@ -95,13 +102,9 @@ do {
         } else {
             print("      Codex: sem `codex` no config.json. Só os modelos do Claude concorrem.")
         }
-        // Uma pergunta de verdade, com um texto fixo. Custa uma fração de centavo na sua chave.
-        await conferir("Gemini") {
-            let subtarefa = Subtarefa(papel: .editar, resumo: "Trocar o valor de uma constante de configuração.", instrucoes: "")
-            let parecer = try await configuracao.decisor.opinar(subtarefa, entre: configuracao.catalogo)
-            return "respondeu \(parecer.modelo), confiança \(Int(parecer.confianca * 100))%"
-        }
     }
+    await conferirAssistente(configuracao)
+    await conferirGemini(configuracao)
     for repositorio in configuracao.repositorios {
         await conferir("GitHub \(repositorio)") {
             let principal = try await configuracao.github.branchPrincipal(de: repositorio)
