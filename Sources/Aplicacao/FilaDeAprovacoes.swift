@@ -13,8 +13,9 @@ public actor FilaDeAprovacoes: Aprovador {
     }
 
     public func pedir(_ pedido: Pedido) async -> Resposta {
-        let relogio = Task { [prazo] in
-            try await Task.sleep(for: prazo)
+        let tempo = pedido.prazo ?? prazo
+        let relogio = Task { [tempo] in
+            try await Task.sleep(for: tempo)
             self.responder(pedido.id, .semResposta)
         }
         defer { relogio.cancel() }

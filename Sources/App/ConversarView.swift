@@ -39,14 +39,8 @@ struct ConversarView: View {
                 if let chat = conversas.chat, let chamada = painel.chamada(de: chat.id) {
                     faixaDaChamada(chamada)
                 }
-                if conversas.chat?.leuPessoal == true {
-                    faixa("Esta conversa leu e-mail ou agenda: o Claude não propõe mais tarefas nela, e os links ficam desligados.", icone: "lock")
-                }
                 if conversas.chat?.leuSuspeito == true {
-                    faixa(
-                        "Um texto da internet parecia dar ordens ao Claude. Nesta conversa, toda mudança e toda página perguntam a você, e os links ficam desligados.",
-                        icone: "exclamationmark.shield"
-                    )
+                    faixa("Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.", icone: "exclamationmark.shield")
                 }
                 mensagens
                 Divider()
@@ -120,7 +114,11 @@ struct ConversarView: View {
                         MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
                     }
                     ForEach(painel.pedidos.filter { $0.conversa == chat.id }) { pedido in
-                        PedidoNaConversaView(pedido: pedido) { painel.responder(pedido, $0) }
+                        PedidoNaConversaView(
+                            pedido: pedido,
+                            responder: { painel.responder(pedido, $0) },
+                            mostrarChrome: { painel.mostrarChrome(em: chat.id) }
+                        )
                     }
                     if conversas.respondendoAqui {
                         HStack {
@@ -205,7 +203,7 @@ private struct MensagemView: View {
                 .padding(.leading, 60)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto, comLinks: !chat.semLinks) }
+                if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto) }
                 ForEach(mensagem.propostas) { proposta in
                     PropostaView(painel: painel, conversas: conversas, proposta: proposta)
                 }
@@ -228,25 +226,46 @@ private struct MensagemView: View {
     }
 }
 
-/// O que ele quer fazer no Mac e precisa do seu sim. Sem resposta em 5 minutos, é não.
+/// O que ele quer fazer no Mac e precisa do seu sim, ou o pedido de controle do Chrome.
 private struct PedidoNaConversaView: View {
     let pedido: Pedido
     let responder: (Resposta) -> Void
+    let mostrarChrome: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Posso fazer isto?", systemImage: "hand.raised").font(.callout.weight(.medium))
-            Text(pedido.acao).font(.callout.monospaced()).textSelection(.enabled)
-            Text(pedido.motivo).font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Button("Permitir") { responder(.aprovado) }.buttonStyle(.borderedProminent)
-                Button("Recusar") { responder(.recusado) }
+        switch pedido.tipo {
+        case .permissao:
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Posso fazer isto?", systemImage: "hand.raised").font(.callout.weight(.medium))
+                Text(pedido.acao).font(.callout.monospaced()).textSelection(.enabled)
+                Text(pedido.motivo).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Permitir") { responder(.aprovado) }.buttonStyle(.borderedProminent)
+                    Button("Recusar") { responder(.recusado) }
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
+
+        case .controle(let site):
+            VStack(alignment: .leading, spacing: 8) {
+                Label("O Chrome é seu agora", systemImage: "globe").font(.callout.weight(.medium))
+                Text(site).font(.callout.monospaced()).textSelection(.enabled)
+                Text(pedido.motivo).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Devolver") { responder(.aprovado) }.buttonStyle(.borderedProminent)
+                    Button("Desistir") { responder(.recusado) }
+                    Spacer()
+                    Button("Mostrar o Chrome", action: mostrarChrome)
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.blue.opacity(0.12), in: .rect(cornerRadius: 8))
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
     }
 }
 

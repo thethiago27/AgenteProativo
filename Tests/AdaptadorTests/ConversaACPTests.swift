@@ -310,7 +310,8 @@ struct ConversaACPTests {
         }
     }
 
-    @Test func depoisDoEmailNaoHaTarefa() async throws {
+    /// Ler a agenda não tira o cartão de tarefa: quem cria é você, no cartão.
+    @Test func depoisDoEmailAindaHaCartaoDeTarefa() async throws {
         let proposta = ["repositorio": "dono/site", "titulo": "Corrige o rodapé", "instrucoes": "arrume"]
         try await comCena([
             ["mcp__chat__propor_tarefa", proposta], "Propus.",
@@ -322,8 +323,8 @@ struct ConversaACPTests {
 
             let chat = try cena.chat(id)
             #expect(chat.leuPessoal)
-            #expect(chat.mensagens.flatMap(\.propostas).map(\.titulo) == ["Corrige o rodapé"])
-            #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("não pode mais criar tarefas") == true)
+            #expect(chat.mensagens.flatMap(\.propostas).map(\.titulo) == ["Corrige o rodapé", "Corrige o rodapé"])
+            #expect(chat.mensagens.flatMap(\.propostas).allSatisfy { $0.situacao == .aguardando })
             #expect(cena.caixa.lista.withLock { $0.isEmpty })
         }
     }

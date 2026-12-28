@@ -10,8 +10,9 @@ struct ServidorDoChat: ServidorEmbutido {
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
         .tarefas: [visivel(proporTarefa)], .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
+        .navegador: [visivel(navegar), visivel(verPagina), visivel(agirNaPagina), visivel(usarLogin), visivel(pedirControle)],
         .rotinas: [visivel(criarRotina)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
-        .avisos: [visivel(avisar), visivel(nadaNovo)],
+        .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda,
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -56,6 +57,47 @@ struct ServidorDoChat: ServidorEmbutido {
                 let endereco = campo("endereco")
                 guard !endereco.isEmpty else { return Self.texto("Faltou o `endereco`.", erro: true) }
                 return Self.texto(try await ferramentas.abrirPagina(endereco))
+            case "navegar":
+                let endereco = campo("endereco")
+                guard !endereco.isEmpty else { return Self.texto("Faltou o `endereco`.", erro: true) }
+                return Self.texto(try await ferramentas.navegar(endereco))
+            case "ver_pagina":
+                let parte = argumentos["parte"].comoNumero.map { max(1, Int($0)) } ?? 1
+                return Self.texto(try await ferramentas.verPagina(parte: parte))
+            case "agir_na_pagina":
+                guard case .lista(let itens) = argumentos["acoes"] else {
+                    return Self.texto("O campo `acoes` precisa ser uma lista.", erro: true)
+                }
+                var acoes: [AcaoNaPagina] = []
+                for item in itens {
+                    let tipo = (item["acao"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let codigo = (item["codigo"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    switch tipo {
+                    case "clicar":
+                        guard !codigo.isEmpty else { return Self.texto("Faltou o `codigo` em `clicar`.", erro: true) }
+                        acoes.append(.clicar(codigo: codigo))
+                    case "preencher":
+                        guard !codigo.isEmpty else { return Self.texto("Faltou o `codigo` em `preencher`.", erro: true) }
+                        guard let texto = item["texto"].comoTexto else { return Self.texto("Faltou o `texto` em `preencher`.", erro: true) }
+                        acoes.append(.preencher(codigo: codigo, texto: texto, enter: item["enter"].comoLogico == true))
+                    case "rolar":
+                        let direcao = (item["direcao"].comoTexto ?? "baixo").trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard direcao == "baixo" || direcao == "cima" else {
+                            return Self.texto("A `direcao` em `rolar` é `baixo` ou `cima`.", erro: true)
+                        }
+                        acoes.append(.rolar(codigo: codigo.isEmpty ? nil : codigo, paraBaixo: direcao != "cima"))
+                    default:
+                        return Self.texto("Ação desconhecida em `agir_na_pagina`: `\(tipo)`. Use `clicar`, `preencher` ou `rolar`.", erro: true)
+                    }
+                }
+                return Self.texto(try await ferramentas.agirNaPagina(acoes))
+            case "usar_login":
+                let nome = campo("login")
+                return Self.texto(try await ferramentas.usarLogin(nome.isEmpty ? nil : nome))
+            case "pedir_controle":
+                let motivo = campo("motivo")
+                guard !motivo.isEmpty else { return Self.texto("Faltou o `motivo`.", erro: true) }
+                return Self.texto(try await ferramentas.pedirControle(motivo))
             case "criar_rotina":
                 let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
                 let tipo = campo("tipo")
@@ -108,6 +150,8 @@ struct ServidorDoChat: ServidorEmbutido {
                 return Self.texto(try await ferramentas.avisar(campo("titulo"), campo("mensagem"), assunto: assunto.isEmpty ? nil : assunto))
             case "nada_novo":
                 return Self.texto(try await ferramentas.nadaNovo(campo("motivo")))
+            case _ where Self.nomesDaAgenda.contains(ferramenta):
+                return try await chamarAgenda(ferramenta, argumentos)
             default:
                 return Self.desconhecida(ferramenta)
             }
@@ -378,5 +422,82 @@ struct ServidorDoChat: ServidorEmbutido {
             "required": ["endereco"],
         ],
         "annotations": ["readOnlyHint": true, "openWorldHint": true],
+    ]
+
+    private static let navegar: JSON = [
+        "name": "navegar",
+        "description": """
+            Abre um endereço no Chrome do assistente, que roda JavaScript e guarda o login dos sites. Para só ler, use \
+            abrir_pagina. O app confere o endereço e, num site novo, pode pedir a aprovação da pessoa.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": ["endereco": ["type": "string"]],
+            "required": ["endereco"],
+        ],
+        "annotations": ["openWorldHint": true],
+    ]
+
+    private static let verPagina: JSON = [
+        "name": "ver_pagina",
+        "description": """
+            Mostra o texto da página aberta, com um código em cada link, campo e botão. Os códigos mudam a cada ver_pagina e a \
+            cada navegação.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": ["parte": ["type": "integer", "minimum": 1]],
+        ],
+        "annotations": ["readOnlyHint": true, "openWorldHint": true],
+    ]
+
+    private static let agirNaPagina: JSON = [
+        "name": "agir_na_pagina",
+        "description": """
+            Clica, preenche ou rola, na ordem. Até 10 ações, com no máximo um clique ou Enter, no fim. Senha só por usar_login. \
+            Enviar, comprar, publicar ou apagar passa pela pessoa.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "acoes": [
+                    "type": "array",
+                    "maxItems": .numero(Double(LoteDeAcoes.maximo)),
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "acao": ["type": "string", "enum": ["clicar", "preencher", "rolar"]],
+                            "codigo": ["type": "string", "description": "Como e12, do último ver_pagina. Em rolar, opcional."],
+                            "texto": ["type": "string", "description": "Em preencher: o texto, ou a opção de uma lista."],
+                            "enter": ["type": "boolean", "description": "Em preencher: aperta Enter depois, o que costuma enviar o formulário."],
+                            "direcao": ["type": "string", "enum": ["baixo", "cima"]],
+                        ],
+                        "required": ["acao"],
+                    ],
+                ],
+            ],
+            "required": ["acoes"],
+        ],
+        "annotations": ["openWorldHint": true],
+    ]
+
+    private static let usarLogin: JSON = [
+        "name": "usar_login",
+        "description": "Entra no site aberto com um login que a pessoa salvou. Você não vê a senha. Sem login, vale o único do site.",
+        "inputSchema": [
+            "type": "object",
+            "properties": ["login": ["type": "string", "description": "O nome do login."]],
+        ],
+        "annotations": ["openWorldHint": true],
+    ]
+
+    private static let pedirControle: JSON = [
+        "name": "pedir_controle",
+        "description": "Passa o Chrome à pessoa num CAPTCHA, num código por SMS ou num pagamento, e espera ela devolver.",
+        "inputSchema": [
+            "type": "object",
+            "properties": ["motivo": ["type": "string", "maxLength": .numero(Double(Piloto.maximoDoMotivoDoControle))]],
+            "required": ["motivo"],
+        ],
     ]
 }

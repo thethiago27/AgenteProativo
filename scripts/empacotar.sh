@@ -37,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     </dict>
   </array>
   <key>NSCalendarsFullAccessUsageDescription</key>
-  <string>Para você perguntar sobre os seus compromissos. A agenda fica num índice só neste Mac.</string>
+  <string>Para você perguntar sobre os seus compromissos e pedir ao assistente que crie, mude ou apague eventos. A agenda fica num índice só neste Mac.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>Para o assistente saber o nome do que acabou de chegar, quando você liga a iniciativa, e ler o que você pedir.</string>
   <key>NSDesktopFolderUsageDescription</key>

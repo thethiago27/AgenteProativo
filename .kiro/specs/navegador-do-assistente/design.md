@@ -24,7 +24,7 @@ O `Navegador` que já existe continua igual, com `pesquisar` e `abrir_pagina`. O
 
    O molde de um login é `entrar em <site> como <e-mail>`. Ele aparece na aba Permissões, com Esquecer, como os outros. Mudar o site ou o e-mail do login muda o molde, e o próximo uso pergunta de novo.
 
-4. **Decisões da pessoa, em código.** A desconfiança passa a depender da ação (veja a tabela em [Porteiro](#porteiro)). Numa Conversa pessoal, Site novo, campo, botão e login perguntam. Numa Conversa trancada, tudo menos olhar e rolar pergunta. Vestígios num endereço ou num texto a preencher perguntam em qualquer conversa.
+4. **Decisões da pessoa, em código.** A desconfiança passa a depender da ação (veja a tabela em [Porteiro](#porteiro)). Vestígios num endereço ou num texto a preencher perguntam em qualquer conversa. Ter lido e-mail, agenda ou um texto suspeito não muda as ferramentas, por decisão da pessoa (2026-12-28): essas conversas só perdem os links das respostas.
 
 5. **Página de site logado é página da internet.** Por escolha da pessoa, o texto de `ver_pagina` vai ao revisor como o de `abrir_pagina`, inclusive o de sites logados, como o Gmail na web. O README passa a dizer isso em "O que vai para fora".
 
@@ -345,14 +345,14 @@ Enquanto `emControle`, as outras ferramentas da conversa recusam. Um evento `fec
 - `livreSemDesconfianca(motivo)`: com desconfiança, vira pendente que pergunta sempre, sem molde; sem ela, é livre;
 - `perguntarUmaVez(motivo)`: com desconfiança, pergunta sempre, sem molde; sem ela, entra como pendente com o molde de `Molde.de`, que passa direto se já aprovado e, senão, vai ao Cartão sem o Revisor e é lembrado se aprovado.
 
-`desconfianca(de:vestigios:leuSuspeito:leuPessoal:)` passa a olhar a ação:
+`desconfianca(de:vestigios:)` passa a olhar a ação:
 
 | Situação | Desconfiança |
 | --- | --- |
 | Vestígios no endereço de `pagina` ou `navegar`, ou no texto de `preencher` | "O endereço (ou o texto) leva um trecho dos seus e-mails, da agenda ou do perfil" |
-| Conversa trancada | "Esta conversa leu um texto que parecia dar ordens ao Claude" |
-| Conversa pessoal, com `navegar` de Site novo, `clicar`, `preencher` ou `usarLogin` | "Esta conversa leu e-mail ou agenda" |
 | Nenhuma | nula |
+
+Ter lido e-mail, agenda ou um texto suspeito não entra aqui (2026-12-28). `leuPessoal` só vai ao Revisor, como sinal.
 
 Com isso, a tabela de [Quem libera cada ação](#quem-libera-cada-ação) sai sem mudar o resto do fluxo. O Porteiro ganha também `passarControle(site:motivo:contexto:) async -> Resposta`, que manda à `FilaDeAprovacoes` um `Pedido` do tipo controle, com prazo de 10 minutos, e `esquecer(login:)`, que tira o molde de um Login apagado.
 
@@ -366,7 +366,7 @@ Com isso, a tabela de [Quem libera cada ação](#quem-libera-cada-ação) sai se
 
 - `capacidades` inclui `.navegador` quando `piloto?.disponivel == true`.
 - O `Balcao` leva as cinco ferramentas a métodos novos, que seguem o molde de `abrirPagina`: `conferir(vez, id)`, `mostrar(.naWeb(site))`, a chamada ao Piloto com um `Juiz` montado de `suas(em:)` e `autorizarNoMac`, e, em `ver_pagina`, `receberDaWeb` (tranca se suspeito) e `registrarLeitura(fonte: "navegador (<site>)")`.
-- `contexto(_:_:)` passa `leuPessoal` à nova `desconfianca`.
+- `contexto(_:_:)` passa `leuPessoal` ao Revisor, como sinal.
 - Ao abrir uma sessão, os e-mails dos Logins entram nos Vestígios dela, e `Instrucoes` recebe a lista de Logins.
 - `apagar` chama `piloto.esquecer(id)`.
 - `pedirControle` usa `mac.porteiro.passarControle` e mostra `.esperandoVoce` enquanto espera.
@@ -437,7 +437,7 @@ Os argumentos: `--user-data-dir=<pasta navegador>`, `--remote-debugging-pipe`, `
 - `sobreSite`: as duas de `sobrePagina` (`pedida` e `risco`), dizendo que o Chrome roda JavaScript, guarda cookies e pode estar logado no site, e que abrir pode disparar uma ação numa conta logada;
 - `sobreBotao`: uma só, `efeito`, do tipo `choice`, com `envia` (mensagens, e-mails, comentários, posts, formulários, convites, seguir, curtir, avaliações), `compra` (comprar, pagar, assinar, doar, reservar, confirmar pedido), `apaga` (apagar, remover, cancelar, descadastrar, encerrar conta), `conta` (senha, segurança, privacidade, configurações, permissões, apps conectados, formas de pagamento) e `nada` (navegar, mostrar, abrir, filtrar, ordenar, buscar, fechar um aviso). As instruções dizem que o rótulo e o título foram escritos pelo site e não provam nada.
 
-`concluirBotao` libera só com `nada` no limiar ou acima. Senão, o motivo vai ao Cartão: "O revisor acha que clicar envia algo", "… compra ou paga", "… apaga ou cancela", "… muda a sua conta" ou "… ficou em dúvida". Os sinais do site incluem `address_origin` e `conversation_read_email_or_calendar`. O botão não leva sinal de e-mail: numa Conversa pessoal ele nem chega ao Revisor.
+`concluirBotao` libera só com `nada` no limiar ou acima. Senão, o motivo vai ao Cartão: "O revisor acha que clicar envia algo", "… compra ou paga", "… apaga ou cancela", "… muda a sua conta" ou "… ficou em dúvida". Os sinais do site incluem `address_origin` e `conversation_read_email_or_calendar`. Numa Conversa pessoal, o botão chega ao Revisor como em qualquer outra, com o sinal.
 
 **`ServidorDoChat`** (existente). `porCapacidade[.navegador]` com as cinco declarações (veja [Ferramentas](#ferramentas)), sempre visíveis. Em `chamar`, cada uma vira o método do `FerramentasDoChat`. `agir_na_pagina` lê `acoes` como lista e recusa um item sem `acao` conhecida.
 
@@ -447,7 +447,7 @@ Os argumentos: `--user-data-dir=<pasta navegador>`, `--remote-debugging-pipe`, `
 
 ### App
 
-**`LoginsView`** (nova aba, `AbaDosAjustes.logins`, ícone `key`). A lista mostra o nome, o site e o e-mail. **Adicionar…** e **Editar…** abrem uma folha com Nome, Site, E-mail ou usuário e Senha (`SecureField`). Na edição, a senha vem vazia e a legenda diz "Deixe em branco para manter". **Apagar…** pede confirmação. Os erros de validação e do Keychain aparecem na folha, que fica aberta. Embaixo, uma linha explica que o assistente vê o nome, o site e o e-mail, e que o primeiro uso de cada login pergunta.
+**`LoginsView`** (nova aba, `AbaDosAjustes.logins`, ícone `key`). A lista mostra o nome, o site e o e-mail. **Adicionar…** e **Editar…** abrem uma folha com Nome, Site, E-mail ou usuário e Senha (`SecureField`). Na edição, a senha vem vazia e a legenda diz "Deixe em branco para manter". **Apagar…** pede confirmação. Os erros de validação e do Keychain aparecem na folha, que fica aberta. Em cima, uma linha explica que o assistente vê o nome, o site e o e-mail, e que o primeiro uso de cada login pergunta. Tudo fica num `Form` agrupado, como nas outras abas: um texto com `fixedSize` numa faixa fixa fora dele fazia a aba passar da altura da janela.
 
 **`ConversarView`** (existente). O `PedidoNaConversaView` mostra o pedido de controle de outro jeito: "O Chrome é seu agora", o Site do pedido, o motivo, **Devolver**, **Desistir** e **Mostrar o Chrome**. O pedido de login usa o cartão de sempre, com o texto do veredito.
 
@@ -457,19 +457,19 @@ Os argumentos: `--user-data-dir=<pasta navegador>`, `--remote-debugging-pipe`, `
 
 ### Quem libera cada ação
 
-O que sai do Porteiro, por ação e por conversa. "Revisor" quer dizer: libera se o Revisor achar seguro; senão, ou sem resposta dele, Cartão. "Cartão" é sem Revisor e sem molde. Vestígios no endereço ou no texto viram Cartão em qualquer conversa.
+O que sai do Porteiro, por ação. "Revisor" quer dizer: libera se o Revisor achar seguro; senão, ou sem resposta dele, Cartão. Vestígios no endereço ou no texto viram Cartão, sem Revisor e sem molde, em qualquer conversa. Desde 2026-12-28, a mesma tabela vale para a Conversa comum, a pessoal e a que leu um texto suspeito.
 
-| Ação | Conversa comum | Conversa pessoal | Conversa trancada |
-| --- | --- | --- | --- |
-| `ver_pagina`, rolar | livre | livre | livre |
-| Abrir página de Site liberado (`navegar` ou Link) | livre | livre | Cartão |
-| Abrir Site novo (`navegar` ou Link) | Revisor | Cartão | Cartão |
-| Agir numa página cujo Site não está liberado | Revisor (o Site) | Cartão | Cartão |
-| Preencher um Campo | livre | Cartão | Cartão |
-| Clicar num Botão ou Enter | Revisor (o Botão) | Cartão | Cartão |
-| `usar_login`, sem molde | Cartão, que vira molde | Cartão | Cartão |
-| `usar_login`, com molde | livre | Cartão | Cartão |
-| `pedir_controle` | o cartão de controle | o cartão de controle | o cartão de controle |
+| Ação | Qualquer conversa |
+| --- | --- |
+| `ver_pagina`, rolar | livre |
+| Abrir página de Site liberado (`navegar` ou Link) | livre |
+| Abrir Site novo (`navegar` ou Link) | Revisor |
+| Agir numa página cujo Site não está liberado | Revisor (o Site) |
+| Preencher um Campo | livre |
+| Clicar num Botão ou Enter | Revisor (o Botão) |
+| `usar_login`, sem molde | Cartão, que vira molde |
+| `usar_login`, com molde | livre |
+| `pedir_controle` | o cartão de controle |
 
 ### Login no Keychain
 
@@ -643,7 +643,7 @@ As propriedades rodam com `verificarPropriedade` (ou a versão `async`), do `Tes
 
 ### Property 9: O Porteiro segue a tabela de liberação
 
-*Para qualquer* ação do navegador, estado de conversa (comum, pessoal ou trancada), presença de Vestígios, Site liberado ou não, molde existente ou não e resposta do Revisor (seguro, perguntar ou falha), o resultado do Porteiro é o da tabela de [Quem libera cada ação](#quem-libera-cada-ação): livre, Revisor e depois Cartão, Cartão sem molde, ou Cartão que vira molde. Nenhum Site e nenhum clique viram molde.
+*Para qualquer* ação do navegador, estado de conversa (comum, pessoal ou suspeita, que dão no mesmo desde 2026-12-28), presença de Vestígios, Site liberado ou não, molde existente ou não e resposta do Revisor (seguro, perguntar ou falha), o resultado do Porteiro é o da tabela de [Quem libera cada ação](#quem-libera-cada-ação): livre, Revisor e depois Cartão, Cartão sem molde, ou Cartão que vira molde. Nenhum Site e nenhum clique viram molde.
 
 **Validates: Requirements 8.1, 8.2, 8.3, 8.4, 8.7, 8.8, 8.9, 8.10, 8.11, 8.12, 8.13, 12.6, 12.8**
 

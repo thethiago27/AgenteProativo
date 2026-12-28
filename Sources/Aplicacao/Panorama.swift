@@ -84,7 +84,7 @@ struct Panorama: Sendable {
     private(set) var marcas: Set<String> = []
     private(set) var temNovidade = false
 
-    /// Vai como dado pessoal: a conversa que sair daqui nasce trancada.
+    /// Vai como dado pessoal: a conversa que sair daqui nasce marcada.
     var pessoal: Bool {
         !compromissos.isEmpty || !emails.isEmpty
             || pendenciasNovas.contains(where: \.pessoal)

@@ -10,7 +10,7 @@ public struct Aviso: Hashable, Sendable {
     public let mensagem: String
     /// As que a mensagem cita.
     public var fontes: [Fonte]
-    /// O que a sessão leu tranca a conversa em que o aviso aparece.
+    /// O que a sessão leu marca a conversa em que o aviso aparece.
     public var leuPessoal: Bool
     public var leuSuspeito: Bool
     /// As rotinas que ela sugeriu. Nenhuma existe até você confirmar no cartão.
@@ -215,7 +215,7 @@ actor Preparo: FerramentasDoChat {
     }
 
     private func autorizar(_ acao: Acao) async -> Bool {
-        let desconfianca = Porteiro.desconfianca(de: [acao], vestigios: vestigios, leuSuspeito: chat.leuSuspeito == true)
+        let desconfianca = Porteiro.desconfianca(de: [acao], vestigios: vestigios)
         return await porteiro.autorizar(acao, pasta: pasta, contexto: Porteiro.Contexto(
             conversa: nil, titulo: ajustes.titulo, leuPessoal: chat.leuPessoal, desconfianca: desconfianca, intencao: ajustes.intencao
         ))

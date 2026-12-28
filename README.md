@@ -78,15 +78,15 @@ Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, a
 | Ferramenta       | O que faz                                          | Limite                                    |
 | ---------------- | -------------------------------------------------- | ----------------------------------------- |
 | `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail, agenda nem diário pessoal |
-| `buscar_pessoal` | busca nos e-mails, na agenda e no diário pessoal   | tranca a conversa, como explicado abaixo  |
-| `ver_pendencias` | lista pendências abertas no Livro do app           | pessoais ficam de fora por padrão; pedir pessoais tranca a conversa |
-| `mudar_pendencia`| abre, conclui, adia ou descarta uma pendência      | mostra nota com **Desfazer**; em conversa trancada/suspeita nasce sugerida |
+| `buscar_pessoal` | busca nos e-mails, na agenda e no diário pessoal   | marca a conversa, como explicado abaixo   |
+| `ver_pendencias` | lista pendências abertas no Livro do app           | pessoais ficam de fora por padrão; pedir pessoais marca a conversa |
+| `mudar_pendencia`| abre, conclui, adia ou descarta uma pendência      | mostra nota com **Desfazer**              |
 | `ver_agente`     | fila, tarefa atual e histórico                     | de issues de gente de fora, só o endereço |
 | `propor_tarefa`  | mostra um cartão com a tarefa                      | só para os repositórios do `config.json`  |
 
 **Tarefas.** Nada é criado até você clicar em **Criar tarefa**. Leia o cartão antes, e mude o que quiser: vale o texto que está nele, e o título aparece no PR. Depois, a tarefa segue as regras de qualquer outra: limite por dia, sandbox, política e PR em rascunho.
 
-**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Por isso, depois que o Claude lê um e-mail ou compromisso, ele não propõe mais tarefas naquela conversa, e ela não mostra links clicáveis. Um cartão feito antes da leitura continua valendo. Isso não volta atrás: para pedir uma tarefa, comece outra.
+**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Depois que o Claude lê um e-mail ou compromisso, a conversa fica marcada, e isso não volta atrás: ela não mostra links clicáveis, e a memória trata o que sai dela como pessoal. As ferramentas continuam as mesmas. Ele ainda propõe tarefas, que só existem quando você confirma no cartão, e o que muda algo segue o [revisor](#revisor), que só considera as suas mensagens.
 
 **O que fica guardado.** As conversas ficam em `~/Library/Application Support/AgenteProativo/chats/`. Não entram no índice, e as tarefas do agente não podem lê-las. Para apagar uma, clique nela com o botão direito. Desconectar o Gmail não apaga conversas que citaram e-mails.
 
@@ -153,11 +153,56 @@ Uma página nunca vira molde: cada endereço é conferido.
 **O que chega.** Uma página pode trazer instruções escondidas. Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der:
 
 - o Claude recebe o texto com um aviso para não seguir nada dele e contar a você;
-- a conversa fica trancada, e isso não volta atrás: toda mudança e toda página perguntam a você, sem molde nem revisor, e os links ficam desligados. Olhar continua livre.
+- a conversa fica marcada, e isso não volta atrás: os links das respostas ficam desligados. As ferramentas não mudam: o que muda algo continua passando pelo revisor e pelos moldes, como em qualquer conversa.
 
-Um texto que o filtro do Gemini bloqueia também tranca. Sem a chave ou sem rede, ninguém confere: o Claude recebe o texto com esse aviso, e a conversa não tranca. O revisor também pode errar, por isso o que vem depois dele são travas em código.
+Um texto que o filtro do Gemini bloqueia também marca. Sem a chave ou sem rede, ninguém confere: o Claude recebe o texto com esse aviso, e a conversa não é marcada. O revisor também pode errar, por isso o que leva dados para fora tem a trava em código logo abaixo.
 
-**O que sai.** O app guarda na memória, enquanto a conversa está aberta, os e-mails, os compromissos e a parte pessoal do perfil que o Claude leu. Um endereço que leve 12 letras seguidas de um deles pergunta sempre, mesmo que o revisor ache seguro. Isso pega a cópia, com ou sem acento e espaço, mas não um resumo nem um texto codificado, que ficam para o revisor.
+**O que sai.** O app guarda na memória, enquanto a conversa está aberta, os e-mails, os compromissos, a parte pessoal do perfil que o Claude leu e os e-mails dos logins cadastrados. Um endereço ou texto de campo que leve 12 letras seguidas de um deles pergunta sempre, mesmo que o revisor ache seguro. Isso pega a cópia, com ou sem acento e espaço, mas não um resumo nem um texto codificado, que ficam para o revisor.
+
+### Chrome do assistente
+
+Quando o assistente está ligado em **Ajustes** › **Conexões**, `assistente.navegador` não é `false` no `config.json` e o Google Chrome está instalado no Mac, as conversas ganham um Chrome só do assistente — uma janela visível, com um perfil próprio em `~/Library/Application Support/AgenteProativo/navegador` (permissão 0700, protegido na leitura e na escrita do Terminal).
+
+O app controla o Chrome **só por um par de pipes** (`--remote-debugging-pipe`, descritores 3 e 4): nenhuma porta TCP é aberta e nenhum arquivo de socket ou `DevToolsActivePort` é criado. Gerenciador de senhas, preenchimento automático, login na conta do Chrome e sincronização ficam desligados, assim como downloads, uploads (escolha de arquivo), notificações, localização, câmera, microfone e acesso à rede local. Cada conversa tem sua própria aba, que fecha quando a conversa é apagada; o Chrome fecha quando o app encerra. As rotinas e a iniciativa nunca recebem o Chrome do assistente.
+
+| Ferramenta       | O que faz                                                                                                  |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `navegar`        | abre um endereço no Chrome do assistente (com as mesmas travas de rede local e `https` do `abrir_pagina`)  |
+| `ver_pagina`     | entrega só o texto da aba (incluindo quadros) com códigos curtos (`e1`, `e2`…) nos links, campos e botões  |
+| `agir_na_pagina` | clica, preenche ou rola, na ordem (até 10 ações, com no máximo um clique ou Enter, na última posição)      |
+| `usar_login`     | entra no site aberto com um login de **Ajustes** › **Logins**, enviando a senha do Keychain direto no pipe |
+| `pedir_controle` | traz o Chrome para a frente e espera até 10 minutos você resolver um CAPTCHA, SMS ou pagamento             |
+
+**Quem libera cada ação.** Qualquer endereço ou texto de campo com Vestígios (12 letras/números pessoais) pergunta num cartão em qualquer conversa. Fora isso, ter lido e-mail, agenda ou um texto suspeito não muda nada: a tabela vale para todas as conversas. Sites e cliques nunca viram molde.
+
+| Ação                                               | Como fica          |
+| -------------------------------------------------- | ------------------ |
+| `ver_pagina`, rolar                                | livre              |
+| Abrir página de Site liberado (`navegar` ou Link)  | livre              |
+| Abrir Site novo (`navegar` ou Link)                | Revisor → Cartão   |
+| Agir numa página de Site ainda não liberado        | Revisor → Cartão   |
+| Preencher um Campo                                 | livre              |
+| Clicar num Botão ou Enter                          | Revisor → Cartão   |
+| `usar_login`, primeiro uso (sem molde)             | Cartão (vira molde)|
+| `usar_login`, já aprovado (com molde)              | livre              |
+| `pedir_controle`                                   | cartão de controle |
+
+**Aba Logins e aviso do Keychain.** Em **Ajustes** › **Logins**, você cadastra nome, site (`https`, sem IP, porta ou endereço local), e-mail/usuário e senha. Tudo fica só no Keychain do macOS, sem cópia em arquivo. Listar os logins não lê as senhas. O Claude vê o nome, o site e o e-mail, mas **nunca a senha** — ela só sai do Keychain quando a página e o quadro do campo estão em `https` no Site exato do login (`www.` opcional), é tarjada como `••••` de qualquer resposta ou texto enviado ao revisor e nunca entra em logs ou Leituras. Em compilações sem certificado Apple Development, o macOS trata cada nova compilação como outro app e pode mostrar o aviso do Keychain no primeiro `usar_login` depois de compilar.
+
+Os cookies com validade ("lembrar de mim") continuam no perfil em `~/Library/Application Support/AgenteProativo/navegador` depois que o app fecha. Cookies de sessão acabam quando o Chrome fecha.
+
+### Agenda
+
+Com a permissão do Calendário, a conversa lê e muda a agenda deste Mac na hora, sem esperar o índice:
+
+| Ferramenta      | O que faz                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `ver_agenda`    | lista os eventos de até 62 dias, com um código (`E1`, `E2`…) que vale na conversa inteira |
+| `criar_evento`  | cria um evento, sem convidados, no calendário padrão ou no que você disser                |
+| `mudar_evento`  | muda título, horário, local, notas ou calendário; num evento que se repete, só esta vez ou daqui em diante |
+| `apagar_evento` | apaga um evento; num evento que se repete, só esta vez ou daqui em diante                 |
+
+Ler a agenda marca a conversa, como `buscar_pessoal`. Criar, mudar e apagar passam pelo [revisor](#revisor), que só recebe o que muda e o horário, nunca o título, o local nem as notas. Se ele achar que você não pediu, aparece um cartão. Um evento com convidados pergunta sempre, porque mudar ou apagar pode mandar aviso para eles. Convites que outra pessoa organizou e calendários só de leitura não mudam por aqui. Nenhuma aprovação vira molde: cada mudança na agenda é conferida de novo. O app não desfaz: para voltar atrás, use o app Calendário.
 
 ### Rotinas
 
@@ -170,13 +215,13 @@ Peça numa conversa, e o Claude agenda com a ferramenta `criar_rotina`:
 | Pesquisa | "toda sexta de manhã, me traga as novidades do Swift"      | traz o que há de novo e, se não houver nada, fica quieta | a cada vez      |
 
 - **Se você pediu**, o [revisor](#revisor) confere e a rotina já fica criada: a conversa mostra "Criei: …", com **Desfazer**.
-- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você confirmar. É sempre assim numa conversa que leu e-mail, agenda ou um texto suspeito da internet.
+- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você confirmar. Numa conversa que leu e-mail ou agenda, o revisor recebe só o tipo e o horário da rotina, sem o título nem o texto, que podem ter vindo de lá.
 
 Uma rotina roda uma vez e some, ou se repete, com no mínimo 30 minutos entre uma vez e outra. O que se repete expira em 30 dias, a menos que você diga até quando vale, e uma notificação avisa quando expirar. Cabem 20 rotinas ativas.
 
 **Alertas e pesquisas** abrem uma sessão do Claude que só prepara. Ela pesquisa, abre páginas, consulta a memória, os e-mails e a agenda e termina com um aviso ou com nada. Não há Terminal nem arquivos, ela não propõe tarefas e não pergunta nada a você: o que numa conversa viraria um cartão, ali é não. Uma página só abre se o revisor achar segura, então sem a chave do Gemini nenhuma abre.
 
-O aviso chega como notificação e entra numa conversa "Rotina: título", com a fonte. **Abrir** leva até ela, e dá para responder ali. Se a rotina leu e-mail, agenda ou um texto suspeito, essa conversa fica trancada como as outras. Um aviso igual ao último não sai.
+O aviso chega como notificação e entra numa conversa "Rotina: título", com a fonte. **Abrir** leva até ela, e dá para responder ali. Se a rotina leu e-mail, agenda ou um texto suspeito, essa conversa fica marcada como as outras. Um aviso igual ao último não sai.
 
 Para não gastar a sua cota:
 
@@ -192,7 +237,7 @@ A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última
 A aba **Pendências**, em **Ajustes**, acompanha compromissos que têm fim: o que você ficou de fazer (`Eu devo`), o que ficaram de te devolver (`Me devem`), prazos (`Prazo`) e PRs esperando revisão (`Revisão`). Os itens aparecem em seis grupos: **Para confirmar**, **Atrasadas**, **Hoje**, **Esperando resposta** (com os dias úteis de espera), **Próximas** e **Feitas nos últimos 7 dias**, com ações próprias para cada situação (**Confirmar**, **Feita**, **Adiar**, **Editar**, **Descartar** e **Reabrir**).
 
 - **Vigia.** A cada 30 minutos (ou quando você clica em **Conferir agora**), ele confere os e-mails no índice, a agenda dos próximos 14 dias e os PRs no GitHub usando **só regras em código neste Mac**, sem chamar nenhum motor de IA. Quando a outra parte responde um e-mail ou um PR é fechado/aceito, a pendência fecha sozinha; quando você descarta uma, a mesma chave nunca reabre.
-- **Nas conversas e no Consolidador.** Você pode pedir no chat para anotar, concluir ou adiar pendências (`ver_pendencias` / `mudar_pendencia`), sempre com uma nota inline e **Desfazer**. O Consolidador também percebe pendências novas ou resolvidas; quando vêm de uma leitura (e-mail, página) ou de conversa trancada, nascem em **Para confirmar** (sugeridas), marcadas como pessoais e com confiança baixa.
+- **Nas conversas e no Consolidador.** Você pode pedir no chat para anotar, concluir ou adiar pendências (`ver_pendencias` / `mudar_pendencia`), sempre com uma nota inline e **Desfazer**. O Consolidador também percebe pendências novas ou resolvidas; quando vêm de uma leitura (e-mail, página) ou de uma conversa que leu e-mail, agenda ou um texto suspeito, nascem em **Para confirmar** (sugeridas), marcadas como pessoais e com confiança baixa.
 - **Privacidade e desligamento.** As pendências ficam em `conhecimento/pendencias.json` (permissão 0600, protegido na leitura e na escrita) e são podadas 90 dias após concluídas ou descartadas. **Acompanhar pendências** nasce ligado, mas o Vigia só roda com o assistente ligado em **Conexões**. O prazo para um e-mail sem resposta virar seguimento muda em `"pendencias": { "seguimentoEmDias": 3 }`.
 
 ### Iniciativa
@@ -217,7 +262,7 @@ Se o Material de um Momento está vazio, o horário é gasto sem chamar o Claude
 - o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
 - as rotinas que já existem e o que ele já te disse.
 
-Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), a conversa nasce trancada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
+Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), a conversa nasce marcada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
 
 **O que ele aprendeu (Preferências).** No topo das conversas abertas por uma chamada aparecem os botões **Útil** e **Não ajudou**. Junto com abrir a conversa, responder, **Agora não** e ignorar por 24 horas, essas reações calculam em código no Mac (com meia-vida de 30 dias nos últimos 60 dias):
 
@@ -261,7 +306,8 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
 | a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou. Na iniciativa e nas rotinas que ela sugeriu, uma frase fixa do app |
 | o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
-| uma rotina nova                  | o tipo, o título, o texto, o horário e a data de hoje                                                                                                                     |
+| uma rotina nova                  | o tipo, o título, o texto, o horário e a data de hoje. Numa conversa que leu e-mail ou agenda, só o tipo, o horário e a data de hoje                                   |
+| uma mudança na agenda            | criar, mudar ou apagar, o horário do evento e o que muda nele (título, local, notas), sem o texto de nenhum deles                                                         |
 | os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
 
 | Para a OpenAI (pesquisa) | O quê                                                           |
@@ -271,7 +317,7 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 
 O Claude é instruído a não pôr na consulta nem num endereço nada do perfil, dos e-mails, da agenda ou dos arquivos. Num endereço, há também a trava dos trechos pessoais, [explicada acima](#internet). Numa consulta, só a instrução: o app oculta apenas segredos com formato conhecido.
 
-Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. No fim, mostra os textos da internet que ele acharia suspeitos. Ele faz uma pergunta ao Gemini por caso, na sua chave.
+Nunca vão e-mails, o texto da agenda, arquivos, o perfil nem as respostas do Claude. Da agenda, só o horário de um evento que o assistente vai criar, mudar ou apagar. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. No fim, mostra os textos da internet que ele acharia suspeitos. Ele faz uma pergunta ao Gemini por caso, na sua chave.
 
 Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergunta se o Agente Proativo pode. Com a iniciativa ligada, isso acontece logo na primeira passada. Se você negar, ela segue sem os arquivos.
 
@@ -285,6 +331,7 @@ Depois de mudar o `config.json`, reabra o app.
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | O assistente inteiro         | o botão em **Ajustes** › **Conexões**. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
 | Só a pesquisa na internet    | **Sair**, no ChatGPT, em **Ajustes** › **Conexões**. Os subagentes do GPT desligam junto, e ele ainda abre páginas            |
+| O Chrome do assistente       | ponha `"assistente": { "navegador": false }` no `config.json`                                                                |
 | O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o assistente                                                           |
 | A iniciativa e os momentos   | cada Momento e a Chamada livre têm seu próprio botão em **Ajustes** › **Iniciativa**                                         |
 | O aprendizado das reações    | **Esquecer o que aprendeu**, em **Ajustes** › **Iniciativa**                                                                 |
@@ -304,9 +351,9 @@ Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os
 | Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto, pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nos Momentos, na Chamada livre, no Consolidador e no Lapidador |
-| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos e na iniciativa), para o [revisor](#revisor), o texto que chega da internet e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
+| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos e na iniciativa), para o [revisor](#revisor) (incluindo cada Site novo e os rótulos de cada Botão clicado, sem valores de campos), o texto que chega da internet — **inclusive o texto das páginas lidas por `ver_pagina` no Chrome do assistente, mesmo em sites logados** — e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe senhas, `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
 | OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com o login do ChatGPT                                                               |
-| O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login                                                                                                                                    | quando ele abre uma página                                                           |
+| O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login no `abrir_pagina`; no Chrome do assistente, o que você ou o assistente abrir e preencher com os cookies do perfil próprio | quando ele abre uma página ou usa o Chrome do assistente                             |
 | GitHub                       | os branches e os PRs das tarefas, e leitura de status de PRs e revisões pedidas pelo Vigia                                                                                             | quando uma tarefa termina com mudanças ou o Vigia confere pendências                 |
 | Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
 
@@ -450,7 +497,7 @@ Em **Ajustes** › **Memória** e **Ajustes** › **Personalidade**, você vê e
 
 **Apresentação.** Enquanto o `MEMORIA.md` não tem nenhum tópico, a aba Memória começa com cinco perguntas curtas e sugestões da agenda e das notas. Para repetir, use **Refazer apresentação**. **Apagar memória…** volta ao modelo inicial, limpa o histórico de versões e descarta as leituras em memória.
 
-**Aprender nas conversas e Consolidador.** Depois de cada resposta, o modelo da Apple anota fatos rápidos no próprio Mac ("Anotei: … · Desfazer"). Depois que a conversa fica parada (Descanso) ou quando o app abre, o **Consolidador** pede ao Claude (respeitando `usoMaximoDoPlano`, sem ferramentas) mudanças em JSON para atualizar `MEMORIA.md`, até 3 memórias de projetos citados, o Livro de pendências (recebendo até 40 abertas) e o Diário de episódios. Fatos de leitura nunca vão para projetos nem sobrescrevem tópicos de Confiança alta, e pendências/episódios vindos de leitura ou conversa trancada nascem marcados como pessoais e com confiança baixa. Acima de 45.000 caracteres no `MEMORIA.md` (ou 15.000 em um projeto), ele pede para condensar tópicos parecidos e remover vencidos.
+**Aprender nas conversas e Consolidador.** Depois de cada resposta, o modelo da Apple anota fatos rápidos no próprio Mac ("Anotei: … · Desfazer"). Depois que a conversa fica parada (Descanso) ou quando o app abre, o **Consolidador** pede ao Claude (respeitando `usoMaximoDoPlano`, sem ferramentas) mudanças em JSON para atualizar `MEMORIA.md`, até 3 memórias de projetos citados, o Livro de pendências (recebendo até 40 abertas) e o Diário de episódios. Fatos de leitura nunca vão para projetos nem sobrescrevem tópicos de Confiança alta, e pendências/episódios vindos de leitura ou de uma conversa marcada nascem marcados como pessoais e com confiança baixa. Acima de 45.000 caracteres no `MEMORIA.md` (ou 15.000 em um projeto), ele pede para condensar tópicos parecidos e remover vencidos.
 
 **Lapidador (personalidade).** Depois de uma passada do Consolidador, se passaram pelo menos 24 horas (configurável) e há conversas novas sem texto suspeito, o **Lapidador** revisa o `SOUL.md` só com as suas mensagens e respostas do assistente — sem leituras nem `MEMORIA.md`, sem tocar na seção **Fixo** e descartando a revisão inteira se o arquivo passaria de 6.000 caracteres. Quando muda algo, chega uma notificação com o resumo.
 

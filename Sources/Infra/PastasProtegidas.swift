@@ -25,14 +25,17 @@ enum PastasProtegidas {
         doApp + "/conhecimento/MEMORIA.procedencia.json",
     ]
 
-    static let lista = [doApp] + daAlmaEMemoria + daMemoriaQueEvolui + [
+    /// O perfil do Chrome do assistente: cookies, sessões logadas e dados dos sites ficam fora do alcance do Terminal.
+    static let doNavegador = doApp + "/navegador"
+
+    static let lista = [doApp, doNavegador] + daAlmaEMemoria + daMemoriaQueEvolui + [
         "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
         "~/.kube", "~/Library/Keychains",
         // Com o home gravável, o sandbox deixaria de esconder estas sozinho.
         "~/.azure", "~/.okta", "~/.vault-token", "~/.terraform.d", "~/.terraformrc",
         // O que você digitou no Terminal, inclusive senhas coladas por engano.
         "~/.zsh_history", "~/.bash_history", "~/.zsh_sessions",
-        // Senhas, cookies e histórico dos navegadores. E-mail e mensagens, que trancariam a conversa se lidos pelo índice.
+        // Senhas, cookies e histórico dos navegadores. E-mail e mensagens, que precisariam marcar a conversa se lidos pelo índice.
         "~/Library/Application Support/Google/Chrome", "~/Library/Application Support/Firefox",
         "~/Library/Application Support/BraveSoftware", "~/Library/Application Support/Microsoft Edge",
         "~/Library/Application Support/Arc", "~/Library/Safari", "~/Library/Cookies", "~/Library/Mail", "~/Library/Messages",

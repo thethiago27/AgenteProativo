@@ -7,8 +7,12 @@ import Foundation
 public struct PoliticaDoAssistente: Sendable {
     public enum Veredito: Hashable, Sendable {
         case livre
+        /// Livre, a menos que a conversa traga uma desconfiança; aí vira Cartão, sem revisor e sem molde.
+        case livreSemDesconfianca(String)
         /// Uma mudança comum: vai ao revisor e, na dúvida, a você.
         case revisar(String)
+        /// Cartão sem revisor que vira molde quando você aprova (sem desconfiança).
+        case perguntarUmaVez(String)
         /// Pergunta sempre, mesmo com algo parecido já aprovado.
         case perguntar(String)
         case negar(String)
@@ -45,6 +49,16 @@ public struct PoliticaDoAssistente: Sendable {
         case .comandoForaDoSandbox: .perguntar("Roda fora do sandbox: sem limite de escrita, de leitura nem de rede")
         case .rede(let host): .perguntar("Um comando quer enviar ou baixar algo de \(host)")
         case .pagina(let endereco, let origem): pagina(endereco, origem)
+        case .navegar(let endereco, let origem, let siteNovo): navegar(endereco, origem, siteNovo: siteNovo)
+        case .clicar(let botao):
+            .revisar(botao.enter ? "Aperta Enter em “\(botao.rotulo)” em \(botao.site)" : "Clica em “\(botao.rotulo)” em \(botao.site)")
+        case .preencher(let site, let campo, let texto):
+            .livreSemDesconfianca("Escreve “\(Acao.resumoDeTexto(texto))” no campo “\(campo)” de \(Site.normalizado(site))")
+        case .usarLogin(let nome, let site, let email):
+            .perguntarUmaVez("Entra em \(Site.normalizado(site)) como \(email), com o login “\(nome)”")
+        // Com convidados, a mudança pode mandar aviso para eles: sai do Mac, então pergunta sempre.
+        case .agenda(let mudanca):
+            mudanca.comOutros ? .perguntar("\(mudanca.resumo). Os outros convidados podem receber aviso") : .revisar(mudanca.resumo)
         case .outra(let ferramenta): .negar("\(ferramenta) não faz parte das ferramentas do assistente")
         }
     }
@@ -53,15 +67,31 @@ public struct PoliticaDoAssistente: Sendable {
     private func pagina(_ endereco: String, _ origem: OrigemDoEndereco) -> Veredito {
         do {
             let destino = try EnderecoDaWeb(endereco)
-            let origem = switch origem {
-            case .voce: "que você escreveu"
-            case .busca: "que veio de uma busca"
-            case .pagina: "que estava numa página aberta"
-            case .claude: "que o Claude montou"
-            }
-            return .revisar("Abre uma página de \(destino.host), num endereço \(origem)")
+            return .revisar("Abre uma página de \(destino.host), num endereço \(Self.textoDaOrigem(origem))")
         } catch {
             return .negar(error.description)
+        }
+    }
+
+    private func navegar(_ endereco: String, _ origem: OrigemDoEndereco, siteNovo: Bool) -> Veredito {
+        do {
+            let destino = try EnderecoDaWeb(endereco)
+            let site = Site.normalizado(destino.host)
+            if siteNovo {
+                return .revisar("Abre \(site) no Chrome do assistente, num endereço \(Self.textoDaOrigem(origem))")
+            }
+            return .livreSemDesconfianca("Abre outra página de \(site) no Chrome do assistente")
+        } catch {
+            return .negar(error.description)
+        }
+    }
+
+    private static func textoDaOrigem(_ origem: OrigemDoEndereco) -> String {
+        switch origem {
+        case .voce: "que você escreveu"
+        case .busca: "que veio de uma busca"
+        case .pagina: "que estava numa página aberta"
+        case .claude: "que o Claude montou"
         }
     }
 
@@ -272,8 +302,25 @@ public struct PoliticaDoAssistente: Sendable {
         case .leitura(let caminho): "Read " + curto(caminho, pasta: pasta)
         case .rede(let host): "Connect to \(host)"
         case .pagina(let endereco, _): "Open the web page \(endereco)"
+        case .navegar(let endereco, _, _):
+            "Open \(endereco) in the assistant's own Chrome, which runs JavaScript, keeps cookies and may be logged in to this site"
+        case .clicar(let botao):
+            Self.botaoParaORevisor(botao)
+        case .preencher(let site, let campo, _): "Fill the field “\(campo)” on \(Site.normalizado(site))"
+        case .usarLogin(_, let site, let email): "Sign in to \(Site.normalizado(site)) as \(email)"
+        case .agenda(let mudanca): mudanca.paraORevisor
         case .outra(let ferramenta): "Use the tool \(ferramenta)"
         }
+    }
+
+    private static func botaoParaORevisor(_ botao: BotaoNaPagina) -> String {
+        let verbo = botao.enter ? "Press Enter in" : "Click"
+        var texto = "\(verbo) “\(botao.rotulo)” on \(botao.site)"
+        if let titulo = botao.titulo, !titulo.isEmpty { texto += ", in the page “\(titulo)”" }
+        if !botao.camposDoFormulario.isEmpty {
+            texto += ". Other fields in the same form: " + botao.camposDoFormulario.joined(separator: ", ")
+        }
+        return texto
     }
 
     /// Os caminhos que a ação toca, com `~`, na ordem em que aparecem.
@@ -281,7 +328,7 @@ public struct PoliticaDoAssistente: Sendable {
         let caminhos: [String] = switch acao {
         case .edicao(let caminho), .lixeira(let caminho), .leitura(let caminho): [caminho]
         case .comando(let texto), .comandoForaDoSandbox(let texto): palavras(texto).compactMap(Self.caminho)
-        case .rede, .pagina, .outra: []
+        case .rede, .pagina, .navegar, .clicar, .preencher, .usarLogin, .agenda, .outra: []
         }
         var vistos: [String] = []
         for caminho in caminhos.map({ curto($0, pasta: pasta) }) where !vistos.contains(caminho) { vistos.append(caminho) }

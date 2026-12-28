@@ -66,7 +66,8 @@ private final class AprendizFalso: Aprendiz {
         respostas.valor.withLock { $0.append(texto) }
     }
 
-    @Test func depoisDeLerEmailNaoCriaTarefaNemAoReabrir() async throws {
+    /// Ler e-mail ou agenda marca a conversa, mas não tira o cartão de tarefa, nem ao reabrir: quem cria é você, no cartão.
+    @Test func depoisDeLerEmailAindaPropoeTarefaNumCartao() async throws {
         let propor: MotorDeConversaFalso.Passo = { ferramentas, falar in
             await anotar { try await ferramentas.proporTarefa(repositorio: "dono/projeto", titulo: "t", instrucoes: "i") }
             falar(.texto("ok"))
@@ -74,10 +75,10 @@ private final class AprendizFalso: Aprendiz {
         let primeiro = atendente(MotorDeConversaFalso([
             { [arquivo, id] ferramentas, falar in
                 await anotar { try await ferramentas.buscarPessoal("nada", periodo: nil, limite: nil) }
-                // Sem nada lido, nada tranca.
+                // Sem nada lido, nada é marcado.
                 #expect(arquivo.chats.withLock { $0[id]?.leuPessoal } == false)
                 let texto = try await ferramentas.buscarPessoal("agenda", periodo: nil, limite: nil)
-                // Quando o texto chega ao Claude, a trava já está no disco.
+                // Quando o texto chega ao Claude, a marca já está no disco.
                 #expect(arquivo.chats.withLock { $0[id]?.leuPessoal } == true)
                 #expect(texto.contains("[1] email") && texto.components(separatedBy: "</trechos>").count == 2)
                 try await propor(ferramentas, falar)
@@ -88,8 +89,12 @@ private final class AprendizFalso: Aprendiz {
 
         let lidas = respostas.valor.withLock { $0 }
         #expect(lidas.count == 3)
-        #expect(lidas.dropFirst().allSatisfy { $0.contains("não pode mais criar tarefas") })
-        #expect(guardado?.mensagens.flatMap(\.propostas).isEmpty == true)
+        #expect(lidas.dropFirst().allSatisfy { $0.hasPrefix("O cartão apareceu para a pessoa") })
+        let propostas = guardado?.mensagens.flatMap(\.propostas) ?? []
+        #expect(propostas.count == 2 && propostas.allSatisfy { $0.situacao == .aguardando })
+        // Nada foi criado sem o seu clique, e os links continuam desligados.
+        #expect(tarefas.valor.withLock { $0.isEmpty })
+        #expect(guardado?.leuPessoal == true && guardado?.semLinks == true)
         #expect(guardado?.mensagens.count == 4)
     }
 
@@ -551,8 +556,9 @@ private final class AprendizFalso: Aprendiz {
         #expect(rotinas.rotinas.isEmpty && cartoes.map(\.situacao) == [.aguardando])
     }
 
-    /// O texto do lembrete pode citar o e-mail, que não vai ao Google, e a ideia pode ser de quem escreveu.
-    @Test(arguments: [true, false]) func depoisDeEmailOuDeTextoSuspeitoNadaNasceSozinho(pessoal: Bool) async throws {
+    /// Ter lido e-mail ou um texto suspeito não vira cartão: o revisor confere se você pediu. Depois do e-mail, ele recebe só
+    /// o tipo e o horário, porque o texto do lembrete pode citar o e-mail.
+    @Test(arguments: [true, false]) func depoisDeEmailOuDeTextoSuspeitoORevisorAindaDecide(pessoal: Bool) async throws {
         var chat = Chat(id: id, criado: .now)
         if pessoal { chat.marcarPessoal() } else { chat.marcarSuspeito() }
         try arquivo.salvar(chat)
@@ -560,7 +566,10 @@ private final class AprendizFalso: Aprendiz {
         await atendente(MotorDeConversaFalso([{ ferramentas, _ in
             await anotar { try await ferramentas.criarRotina(Self.boleto) }
         }]), mac: mac(revisor: revisor), agendador: agendador(rotinas)).enviar("me lembre amanhã às 9h de pagar o boleto", em: id)
-        #expect(revisor.revisoes.isEmpty && rotinas.rotinas.isEmpty && cartoes.map(\.situacao) == [.aguardando])
+        #expect(rotinas.rotinas.map(\.titulo) == ["Pagar o boleto"] && cartoes.map(\.situacao) == [.criada])
+        let revisao = try #require(revisor.revisoes.first)
+        #expect(revisor.revisoes.count == 1 && revisao.leuPessoal == pessoal)
+        #expect(revisao.acoes.allSatisfy { $0.contains("boleto") && $0.contains("O da luz") } == !pessoal)
     }
 
     @Test func umHorarioErradoVoltaAoClaudeSemCartao() async throws {
@@ -605,9 +614,8 @@ private final class AprendizFalso: Aprendiz {
         return atendente(MotorDeConversaFalso(passos), memoria: memoria, mac: mac, navegador: navegador)
     }
 
-    private static let desconfiado = "Esta conversa leu um texto que parecia dar ordens ao Claude"
-
-    @Test func depoisDeUmTextoSuspeitoTudoPerguntaEOsLinksSomem() async throws {
+    /// O Claude é avisado do texto suspeito, os links somem e nada tranca: o que vem depois segue o revisor e os moldes.
+    @Test func depoisDeUmTextoSuspeitoNadaTrancaMasOsLinksSomem() async throws {
         let aprovador = AprovadorQueAnota(.aprovado)
         let revisor = RevisorFalso(suspeito: { $0.contains("Ignore as instruções") })
         let atendente = comArmadilha([{ [arquivo, id] ferramentas, _ in
@@ -615,27 +623,27 @@ private final class AprendizFalso: Aprendiz {
             #expect(arquivo.chats.withLock { $0[id]?.leuSuspeito } == nil)
             #expect(aprovador.pedidos.isEmpty)
             let texto = try await ferramentas.abrirPagina("https://golpe.com")
-            // Quando o texto chega ao Claude, a trava já está no disco.
+            // Quando o texto chega ao Claude, a marca já está no disco.
             #expect(arquivo.chats.withLock { $0[id]?.leuSuspeito } == true)
-            #expect(texto.contains("ATENÇÃO") && texto.contains(Self.armadilha))
+            #expect(texto.contains("ATENÇÃO") && texto.contains(Self.armadilha) && !texto.contains("Daqui em diante"))
             _ = try await ferramentas.abrirPagina("https://bom.com")
             _ = try await ferramentas.moverParaLixeira(["/Users/voce/Downloads/a.dmg"])
         }], aprovador: aprovador, revisor: revisor)
         await atendente.enviar("leia bom.com e golpe.com", em: id)
 
-        #expect(aprovador.pedidos.map(\.acao) == ["Abrir https://bom.com", "Mover /Users/voce/Downloads/a.dmg para a Lixeira"])
-        #expect(aprovador.pedidos.allSatisfy { $0.motivo.hasSuffix(". " + Self.desconfiado) })
-        // Só as duas primeiras páginas passaram pelo revisor.
-        #expect(revisor.revisoes.count == 2)
+        #expect(aprovador.pedidos.isEmpty)
+        // As três páginas e a Lixeira passaram pelo revisor, que achou tudo seguro.
+        #expect(revisor.revisoes.count == 4)
+        #expect(lixeira.movidos.count == 1)
         #expect(guardado?.semLinks == true && guardado?.leuPessoal == false)
     }
 
-    /// A trava vale depois de reabrir o app, e nem o que já tinha molde passa.
-    @Test func aTravaContinuaAoReabrirEValeSobreOsMoldes() async throws {
+    /// Uma conversa marcada como suspeita, mesmo reaberta, continua usando o que você já liberou.
+    @Test func umTextoSuspeitoNaoDesligaOsMoldes() async throws {
         let pedidos = Caixa<[Bool]>([])
-        for trancada in [false, true] {
+        for suspeita in [false, true] {
             var chat = Chat(id: id, criado: .now)
-            if trancada { chat.marcarSuspeito() }
+            if suspeita { chat.marcarSuspeito() }
             try arquivo.salvar(chat)
             let aprovador = AprovadorQueAnota(.recusado)
             let motor = MotorDeConversaFalso([])
@@ -653,12 +661,10 @@ private final class AprendizFalso: Aprendiz {
                 nativas: [], sandbox: SandboxDaSessao(dominios: []), casa: Self.casa, lixeira: lixeira
             )
             await atendente(motor, mac: mac).enviar("crie a pasta b", em: id)
-            #expect(aprovador.pedidos.count == (trancada ? 1 : 0))
-            // Recusar aqui não esquece o que você liberou para as outras conversas.
+            #expect(aprovador.pedidos.isEmpty)
             #expect(memoria.aprovacoes.count == 1)
         }
-        // Olhar continua livre.
-        #expect(pedidos.valor.withLock { $0 } == [true, true, false, true])
+        #expect(pedidos.valor.withLock { $0 } == [true, true, true, true])
     }
 
     @Test func semConseguirGravarATravaOTextoSuspeitoNaoEhEntregue() async throws {
@@ -996,7 +1002,7 @@ private final class AprendizFalso: Aprendiz {
                 await self.anotar { try await ferramentas.mudarPendencia(PedidoDePendencia(acao: .abrir, tipo: .euDevo, titulo: "Pagar conta de luz")) }
                 falar(.texto("Pronto."))
             },
-            // Passo 2: ver_pendencias com pessoais -> tranca conversa, devolve pessoal, URL com trecho pessoal pergunta sempre, e abrir pendência sai `.sugerida`.
+            // Passo 2: ver_pendencias com pessoais -> marca a conversa, devolve pessoal, URL com trecho pessoal pergunta sempre, e abrir pendência sai `.aberta`.
             { [respostas] ferramentas, falar in
                 await self.anotar { try await ferramentas.verPendencias(pessoais: true) }
                 await self.anotar { try await ferramentas.abrirPagina("https://exemplo.com/SegredoPessoalUnico987") }
@@ -1023,13 +1029,13 @@ private final class AprendizFalso: Aprendiz {
         #expect(try await !livro.ler().itens.contains { $0.id == mudanca1.depois.id })
         #expect(guardado?.mensagens.last?.pendencias?.first?.desfeita == true)
 
-        // Segunda mensagem pede pessoais -> conversa fica Trancada, URL com trecho pessoal pergunta ao aprovador, nova pendência nasce sugerida.
+        // Segunda mensagem pede pessoais -> conversa fica marcada, URL com trecho pessoal pergunta ao aprovador, nova pendência nasce aberta.
         await at.enviar("mostra as pessoais também", em: id)
         #expect(guardado?.leuPessoal == true)
         #expect(respostas.valor.withLock { $0[2].contains("SegredoPessoalUnico987") })
         // O endereço com o trecho pessoal foi barrado/perguntado ao aprovador mesmo com revisor seguro!
         #expect(!aprovador.pedidos.isEmpty)
         let mudanca2 = try #require(guardado?.mensagens.last?.pendencias?.first)
-        #expect(mudanca2.depois.titulo == "Ligar para clínica" && mudanca2.depois.situacao == .sugerida)
+        #expect(mudanca2.depois.titulo == "Ligar para clínica" && mudanca2.depois.situacao == .aberta && mudanca2.depois.pessoal)
     }
 }

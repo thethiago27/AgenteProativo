@@ -4,6 +4,10 @@
 
 ### Novo
 
+- **Agenda editável**: as ferramentas `ver_agenda`, `criar_evento`, `mudar_evento` e `apagar_evento` leem e mudam o Calendário do Mac na hora, com códigos `E1`, `E2`… por conversa. Cada mudança passa pelo revisor, que recebe só o que muda e o horário. Evento com convidados pergunta sempre, e convites de outra pessoa não mudam por aqui.
+- **Chrome do assistente**: janela própria do Google Chrome com perfil isolado em `~/Library/Application Support/AgenteProativo/navegador` (0700, protegido na leitura e escrita), controlada só por pipe CDP (`--remote-debugging-pipe`, sem porta de rede nem socket). Cinco ferramentas nas conversas (`navegar`, `ver_pagina`, `agir_na_pagina`, `usar_login` e `pedir_controle`), fora das rotinas e da iniciativa, desligável por `assistente.navegador: false`.
+- **Aba Logins e `CofreDeLogins`**: cadastro, edição e remoção de logins em Ajustes › Logins, guardados só no Keychain do macOS sem cópia em arquivo. A senha vai direto do Keychain para o campo de senha pelo pipe, só em `https` no Site certo, com `Tarja` por resumo para nunca aparecer nas respostas, logs ou no Revisor.
+- **Controle e revisão do navegador**: `RevisorGemini` avalia sites novos (`sobreSite`) e botões (`sobreBotao`, sem valores de campos); o cartão **O Chrome é seu agora** (prazo de 10 minutos, com Devolver, Desistir e Mostrar o Chrome) passa o navegador à pessoa para CAPTCHAs, SMS ou pagamentos.
 - O app funciona sem scripts de instalação: ao abrir, acha o Node e instala o conector do Claude. O `config.json` é opcional.
 - Ajustes › Conexões junta o Claude, o ChatGPT, o Gemini, o GitHub, o Gmail e o Calendário. Dá para entrar no ChatGPT, colar a chave do Gemini e o token do GitHub e marcar os repositórios numa lista. O app confere cada chave antes de guardar no Keychain.
 - Uma conexão nova vale sem reabrir o app, assim que a tarefa ou a resposta em andamento acabar.
@@ -19,7 +23,7 @@
 - **Preferências (aprendizado pelas reações)**: botões **Útil** e **Não ajudou** no topo das conversas de chamadas, combinados com abertura, resposta, **Agora não** e silêncio de 24h para ajustar assuntos silenciados, faixas evitadas, limite diário e sugerir desligar Momentos recusados 5 vezes seguidas, com **O que ele aprendeu** e **Esquecer o que aprendeu** em Ajustes › Iniciativa.
 - Novos ajustes opcionais no `config.json`: `assistente.iniciativa.manha`, `fimDoDia`, `semana`, `antecedenciaEmMinutos`, `preparacoesPorDia` e `pendencias.seguimentoEmDias`.
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
-- Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
+- Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, o Claude é avisado para não seguir, e os links das respostas somem.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
 - O assistente marca lembretes. O que você pediu nasce valendo, com Desfazer; o que foi ideia dele vira um cartão. A aba Rotinas mostra, pausa, edita, renova e apaga.
 - O assistente agenda alertas e pesquisas. Na hora, uma sessão do Claude que só lê confere o que você pediu e só avisa se há algo novo. O aviso entra numa conversa da rotina, e o botão Abrir da notificação leva até ela.
@@ -31,6 +35,7 @@
 
 ### Mudou
 
+- Ler um e-mail, a agenda ou um texto suspeito da internet não tranca mais a conversa. O Claude continua propondo tarefas (só existem quando você confirma no cartão), uma pendência anotada nasce aberta, e as mudanças, as páginas, as rotinas e o Chrome do assistente seguem o revisor e os moldes como em qualquer conversa. Ficam a pergunta para um endereço ou campo que leve um trecho pessoal e os links desligados nessas conversas. Depois de ler e-mail ou agenda, o revisor recebe uma rotina sem o título nem o texto.
 - **O assistente vem ligado**, também para quem já usava o app sem o bloco `assistente` no `config.json`. Ele lê arquivos do Mac sem perguntar, menos as pastas protegidas. Para desligar, use o botão em Ajustes › Conexões.
 - Saíram `scripts/instalar.sh`, `scripts/instalar-assistente.sh` e `scripts/instalar-subagentes.sh`. O que eles gravaram continua valendo.
 - Os subagentes do GPT têm um botão próprio. Entrar no ChatGPT para pesquisar não manda código para a OpenAI.

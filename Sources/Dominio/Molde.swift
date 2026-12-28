@@ -34,12 +34,20 @@ public struct Molde: Codable, Hashable, Sendable {
 
     /// Nulo quando a ação não pode virar molde.
     public static func de(_ acao: Acao, politica: PoliticaDoAssistente, pasta: URL) -> Molde? {
-        guard case .revisar = politica.avaliar(acao, pasta: pasta) else { return nil }
-        switch acao {
-        case .edicao(let caminho): return Molde(operacao: "editar", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
-        case .lixeira(let caminho): return Molde(operacao: "lixeira", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
-        case .comando(let texto): return comando(texto, politica: politica, pasta: pasta)
-        case .comandoForaDoSandbox, .rede, .leitura, .pagina, .outra: return nil
+        switch politica.avaliar(acao, pasta: pasta) {
+        case .revisar:
+            switch acao {
+            case .edicao(let caminho): return Molde(operacao: "editar", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
+            case .lixeira(let caminho): return Molde(operacao: "lixeira", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
+            case .comando(let texto): return comando(texto, politica: politica, pasta: pasta)
+            // Cada mudança na agenda é conferida de novo: aprovar um evento não libera os outros.
+            case .comandoForaDoSandbox, .rede, .leitura, .pagina, .navegar, .clicar, .preencher, .usarLogin, .agenda, .outra: return nil
+            }
+        case .perguntarUmaVez:
+            guard case .usarLogin(_, let site, let email) = acao else { return nil }
+            return Molde(operacao: "entrar em \(Site.normalizado(site)) como \(email)", pastas: [])
+        case .livre, .livreSemDesconfianca, .perguntar, .negar:
+            return nil
         }
     }
 

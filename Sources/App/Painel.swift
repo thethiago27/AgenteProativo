@@ -100,6 +100,11 @@ final class Painel {
     private(set) var porteiro: Porteiro?
     private(set) var liberadas: [Aprovacao] = []
     private(set) var erroDasPermissoes: String?
+    /// Logins guardados no Keychain para o Chrome do assistente (nunca carrega as senhas aqui).
+    private(set) var loginsSalvos: [Login] = []
+    private(set) var erroDosLogins: String?
+    private let cofreDeLogins = CofreDeLogins()
+    private var piloto: Piloto?
     private(set) var rotinas: [Rotina] = []
     private(set) var erroDasRotinas: String?
     private(set) var limitesDasRotinas = LimitesDasRotinas()
@@ -200,6 +205,7 @@ final class Painel {
         lerAlma()
         lerPendencias()
         lerDiario()
+        lerLogins()
         religar()
     }
 
@@ -221,6 +227,52 @@ final class Painel {
 
     func esquecer(_ aprovacao: Aprovacao) { mexerNasPermissoes { try await $0.esquecer(aprovacao.molde) } }
     func esquecerTudo() { mexerNasPermissoes { try await $0.esquecerTudo() } }
+
+    // MARK: Logins
+
+    func lerLogins() {
+        do {
+            loginsSalvos = try cofreDeLogins.listar()
+            erroDosLogins = nil
+        } catch {
+            erroDosLogins = "Não consegui listar os logins: \(error)"
+        }
+    }
+
+    /// Valida e grava no Keychain. Devolve o motivo do erro para manter a folha aberta, ou `nil` se gravou.
+    func salvarLogin(editando: Login?, nome: String, site: String, email: String, senha: String) -> String? {
+        do {
+            let validado = try Login.validar(
+                id: editando?.id ?? UUID(),
+                nome: nome,
+                site: site,
+                email: email,
+                senha: !senha.isEmpty || editando != nil,
+                outros: loginsSalvos
+            )
+            try cofreDeLogins.salvar(validado, senha: senha.isEmpty ? nil : Senha(senha))
+            lerLogins()
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func apagarLogin(_ login: Login) {
+        do {
+            try cofreDeLogins.apagar(login.id)
+            lerLogins()
+            if let porteiro {
+                Task { try? await porteiro.esquecer(login: login) }
+            }
+        } catch {
+            erroDosLogins = "Não consegui apagar o login: \(error)"
+        }
+    }
+
+    func mostrarChrome(em conversa: Chat.ID) {
+        Task { await atendente?.trazerChromeParaFrente(em: conversa) }
+    }
 
     private func mexerNasPermissoes(_ operacao: @escaping @Sendable (Porteiro) async throws -> Void) {
         guard let porteiro else { return }
@@ -989,6 +1041,7 @@ final class Painel {
             acordar()
             for ciclo in ciclos { await ciclo.value }
             await conversas.encerrar()
+            await piloto?.encerrar()
             await motor?.encerrar()
             await motorDaPersonalidade?.encerrar()
             await codex?.encerrar()
@@ -1033,9 +1086,10 @@ final class Painel {
         for tarefa in antigas { tarefa.cancel() }
         acordar()
         for tarefa in antigas { await tarefa.value }
+        await piloto?.encerrar()
         await motor?.encerrar()
         await codex?.encerrar()
-        (agente, aprovacoes, motor, codex) = (nil, nil, nil, nil)
+        (agente, aprovacoes, motor, codex, piloto) = (nil, nil, nil, nil, nil)
         // O atendente fica: o próximo herda dele as leituras.
         (consolidador, lapidador, motorDaPersonalidade) = (nil, nil, nil)
         (cadernoDeProjetos, memoriaOperacional, vigia) = (nil, nil, nil)
@@ -1119,6 +1173,9 @@ final class Painel {
             let pasta = try Configuracao.pastaDoChat()
             // Sem o login, o Claude tentaria pesquisar e falharia toda vez.
             let daBusca = Conexoes.chatgptLigado ? codex : nil
+            let navegadorDoChat = configuracao.navegador(codex: daBusca)
+            let piloto = navegadorDoChat.flatMap { configuracao.piloto(navegador: $0) }
+            self.piloto = piloto
             let anterior = self.atendente
             let atendente = Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
@@ -1129,7 +1186,9 @@ final class Painel {
                     Task { @MainActor in await self.passar() }
                 },
                 caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizApple(), mac: mac,
-                navegador: configuracao.navegador(codex: daBusca), agendador: agendador,
+                navegador: navegadorDoChat, piloto: piloto, agendador: agendador,
+                // Com a permissão negada, as ferramentas da agenda nem aparecem. Ainda sem resposta, elas dizem como liberar.
+                agenda: AgendaDoMac.acesso() == .negado ? nil : AgendaDoAssistente(agenda: AgendaEditavelDoMac()),
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200), leituras: await anterior?.leiturasGuardadas ?? [:],
                 aoDescansar: { [weak self] in await self?.consolidar() }
@@ -1317,7 +1376,12 @@ final class Painel {
         for pedido in novos where !conhecidos.contains(pedido.id) {
             // O cartão de uma conversa aparece nela. Só avisa se você não está olhando para ela.
             if pedido.conversa != nil, conversaNaFrente { continue }
-            avisos.enviar(titulo: "Posso fazer isto?", texto: pedido.acao)
+            switch pedido.tipo {
+            case .permissao:
+                avisos.enviar(titulo: "Posso fazer isto?", texto: pedido.acao)
+            case .controle(let site):
+                avisos.enviar(titulo: "O Chrome é seu agora", texto: "\(site) — \(pedido.motivo)")
+            }
         }
         pedidos = novos
     }

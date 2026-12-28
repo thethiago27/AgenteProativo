@@ -40,6 +40,14 @@ enum Programas {
         return candidatos.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    public static func chrome(casa: URL = URL(fileURLWithPath: NSHomeDirectory())) -> URL? {
+        let candidatos = [
+            URL(fileURLWithPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            casa.appendingPathComponent("Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        ]
+        return candidatos.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
     static func candidatosDoNode(casa: URL = URL(fileURLWithPath: NSHomeDirectory())) -> [URL] {
         /// Uma pasta por versão. A mais nova na frente.
         func versoes(_ pasta: String, _ dentro: String) -> [URL] {

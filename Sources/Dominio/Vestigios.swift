@@ -29,6 +29,12 @@ public struct Vestigios: Sendable {
         return [antesDoNome, resto].contains { !janelas.isDisjoint(with: Self.janelas(de: $0)) }
     }
 
+    /// Procura as janelas de 12 letras ou números num texto qualquer, como o que vai num campo de formulário.
+    public func aparecem(emTexto texto: String) -> Bool {
+        guard !janelas.isEmpty else { return false }
+        return !janelas.isDisjoint(with: Self.janelas(de: texto))
+    }
+
     private static func janelas(de texto: String) -> [String] {
         let letras = Array(
             texto.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber }

@@ -163,12 +163,20 @@ public protocol FerramentasDoChat: Sendable {
     func pesquisar(_ consulta: String) async throws -> String
     /// Só com `.paginas`.
     func abrirPagina(_ endereco: String) async throws -> String
+    /// Só com `.navegador`.
+    func navegar(_ endereco: String) async throws -> String
+    func verPagina(parte: Int) async throws -> String
+    func agirNaPagina(_ acoes: [AcaoNaPagina]) async throws -> String
+    func usarLogin(_ nome: String?) async throws -> String
+    func pedirControle(_ motivo: String) async throws -> String
     /// Só com `.rotinas`.
     func criarRotina(_ pedido: PedidoDeRotina) async throws -> String
     /// Só com `.pendencias`.
     func verPendencias(pessoais: Bool) async throws -> String
     /// Só com `.mudarPendencias`.
     func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String
+    /// Só com `.agenda`.
+    func usarAgenda(_ pedido: PedidoNaAgenda) async throws -> String
     /// Só com `.avisos`, como a de baixo.
     func avisar(_ titulo: String, _ mensagem: String) async throws -> String
     func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String
@@ -184,12 +192,16 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case pesquisa
     /// Abrir páginas da internet.
     case paginas
+    /// Chrome próprio do assistente (navegar, ver_pagina, agir_na_pagina, usar_login, pedir_controle).
+    case navegador
     /// Agendar lembretes, alertas e pesquisas.
     case rotinas
     /// Consultar o Livro de pendências (somente leitura).
     case pendencias
     /// Abrir, concluir, adiar ou descartar Pendências pelo chat.
     case mudarPendencias
+    /// Ver, criar, mudar e apagar eventos no Calendário do Mac.
+    case agenda
     /// Terminar com um aviso ou com nada. Só numa sessão que roda sozinha.
     case avisos
 }
@@ -205,9 +217,15 @@ extension FerramentasDoChat {
     public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
     public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
     public func abrirPagina(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func navegar(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func verPagina(parte: Int) async throws -> String { throw FerramentaIndisponivel() }
+    public func agirNaPagina(_ acoes: [AcaoNaPagina]) async throws -> String { throw FerramentaIndisponivel() }
+    public func usarLogin(_ nome: String?) async throws -> String { throw FerramentaIndisponivel() }
+    public func pedirControle(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
     public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
     public func verPendencias(pessoais: Bool) async throws -> String { throw FerramentaIndisponivel() }
     public func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String { throw FerramentaIndisponivel() }
+    public func usarAgenda(_ pedido: PedidoNaAgenda) async throws -> String { throw FerramentaIndisponivel() }
     public func avisar(_ titulo: String, _ mensagem: String) async throws -> String { throw FerramentaIndisponivel() }
     public func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String { try await avisar(titulo, mensagem) }
     public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
@@ -271,6 +289,11 @@ public protocol Oficina: Sendable {
 }
 
 public struct Pedido: Hashable, Identifiable, Sendable {
+    public enum Tipo: Hashable, Sendable {
+        case permissao
+        case controle(site: String)
+    }
+
     public let id: UUID
     /// O da tarefa. Nulo quando quem pede é o assistente, numa conversa.
     public let repositorio: Repositorio?
@@ -282,10 +305,13 @@ public struct Pedido: Hashable, Identifiable, Sendable {
     public let motivo: String
     /// O subagente que pediu. Nulo quando é o agente principal.
     public let quem: String?
+    public let tipo: Tipo
+    /// Nulo usa o prazo padrão da fila (5 minutos). No controle, 10 minutos.
+    public let prazo: Duration?
 
     public init(
         id: UUID = UUID(), repositorio: Repositorio? = nil, conversa: Chat.ID? = nil, tarefa: String, acao: String, motivo: String,
-        quem: String? = nil
+        quem: String? = nil, tipo: Tipo = .permissao, prazo: Duration? = nil
     ) {
         self.id = id
         self.repositorio = repositorio
@@ -294,6 +320,8 @@ public struct Pedido: Hashable, Identifiable, Sendable {
         self.acao = acao
         self.motivo = motivo
         self.quem = quem
+        self.tipo = tipo
+        self.prazo = prazo
     }
 }
 

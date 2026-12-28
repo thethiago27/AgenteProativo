@@ -14,6 +14,19 @@ public protocol Revisor: Sendable {
 /// O que o revisor recebe. Nunca o que o Claude leu, o perfil, arquivos, e-mail nem agenda: o pedido de mudança pode ter
 /// sido plantado num deles, e o revisor que lê o mesmo texto tende a concordar com ele.
 public struct Revisao: Hashable, Sendable {
+    public enum Tipo: Hashable, Sendable {
+        case mudanca, pagina, site, botao
+
+        public static func de(_ acao: Acao) -> Tipo {
+            switch acao {
+            case .clicar: .botao
+            case .navegar: .site
+            case .pagina: .pagina
+            case .comando, .comandoForaDoSandbox, .rede, .leitura, .edicao, .lixeira, .preencher, .usarLogin, .agenda, .outra: .mudanca
+            }
+        }
+    }
+
     public enum Resultado: Hashable, Sendable {
         case seguro
         /// Vem para você, com o porquê.
@@ -24,6 +37,7 @@ public struct Revisao: Hashable, Sendable {
     /// Mover cem arquivos para a Lixeira é uma mudança só: os primeiros bastam para julgar.
     public static let maximoDeAcoes = 20
 
+    public let tipo: Tipo
     /// Em inglês e com `~`, como "Run in the Terminal: mkdir ~/Viagem".
     public let acoes: [String]
     public let alvos: [String]
@@ -32,11 +46,15 @@ public struct Revisao: Hashable, Sendable {
     /// A conversa leu e-mail ou agenda: o pedido pode ter vindo de outra pessoa.
     public let leuPessoal: Bool
     public let foraDaCasa: Bool
-    /// Só quando a ação é abrir uma página. Quem diz é o app, não o Claude.
+    /// Só quando a ação é abrir uma página ou navegar. Quem diz é o app, não o Claude.
     public let origemDaPagina: OrigemDoEndereco?
 
     /// Oculta os segredos e corta a intenção em `maximoDaIntencao` caracteres, sacrificando as mensagens mais antigas.
-    public init(acoes: [String], alvos: [String], intencao: [String], leuPessoal: Bool, foraDaCasa: Bool, origemDaPagina: OrigemDoEndereco? = nil) {
+    public init(
+        tipo: Tipo? = nil, acoes: [String], alvos: [String], intencao: [String], leuPessoal: Bool, foraDaCasa: Bool,
+        origemDaPagina: OrigemDoEndereco? = nil
+    ) {
+        self.tipo = tipo ?? (origemDaPagina == nil ? .mudanca : .pagina)
         let acoes = acoes.map(Segredos.ocultar)
         let sobra = acoes.count - Self.maximoDeAcoes
         self.acoes = sobra > 0 ? Array(acoes.prefix(Self.maximoDeAcoes)) + ["… and \(sobra) more like these"] : acoes
@@ -53,8 +71,9 @@ public struct Revisao: Hashable, Sendable {
         self.origemDaPagina = origemDaPagina
     }
 
-    /// Uma rotina nova. Sem as duas datas, ele não saberia se o horário é o "amanhã" que você escreveu.
-    public init(_ rotina: Rotina, intencao: [String], fuso: TimeZone = .autoupdatingCurrent) {
+    /// Uma rotina nova. Sem as duas datas, ele não saberia se o horário é o "amanhã" que você escreveu. Sem `comTexto`,
+    /// vão só o tipo e o horário: o título e o texto podem ter vindo de um e-mail.
+    public init(_ rotina: Rotina, intencao: [String], fuso: TimeZone = .autoupdatingCurrent, comTexto: Bool = true) {
         func data(_ data: Date) -> String {
             let formato = DateFormatter()
             formato.locale = Locale(identifier: "en_US_POSIX")
@@ -68,12 +87,10 @@ public struct Revisao: Hashable, Sendable {
             Schedule a check in which an AI assistant reads the web and the user's own notes, e-mail and calendar, changes nothing, and \
             shows a notification on this Mac when there is something new
             """ : "Schedule a reminder that only shows a notification on this Mac"
+        let texto = comTexto ? " Title: \(rotina.titulo). \(rotina.tipo.usaOClaude ? "What to check" : "Text"): \(rotina.objetivo)" : ""
         self.init(
-            acoes: ["""
-                \(oQue), \(vezes)\(primeira). It is now \(data(rotina.desde)). \
-                Title: \(rotina.titulo). \(rotina.tipo.usaOClaude ? "What to check" : "Text"): \(rotina.objetivo)
-                """],
-            alvos: [], intencao: intencao, leuPessoal: false, foraDaCasa: false
+            acoes: ["\(oQue), \(vezes)\(primeira). It is now \(data(rotina.desde)).\(texto)"],
+            alvos: [], intencao: intencao, leuPessoal: !comTexto, foraDaCasa: false
         )
     }
 
@@ -81,10 +98,25 @@ public struct Revisao: Hashable, Sendable {
     public init(_ acoes: [Acao], politica: PoliticaDoAssistente, pasta: URL, intencao: [String], leuPessoal: Bool) {
         var alvos: [String] = []
         for alvo in acoes.flatMap({ politica.alvos($0, pasta: pasta) }) where !alvos.contains(alvo) { alvos.append(alvo) }
+        let tipo: Tipo = if acoes.contains(where: { if case .clicar = $0 { true } else { false } }) {
+            .botao
+        } else if acoes.contains(where: { if case .navegar = $0 { true } else { false } }) {
+            .site
+        } else if acoes.contains(where: { if case .pagina = $0 { true } else { false } }) {
+            .pagina
+        } else {
+            .mudanca
+        }
+        let origemDaPagina: OrigemDoEndereco? = acoes.lazy.compactMap {
+            switch $0 {
+            case .pagina(_, let origem), .navegar(_, let origem, _): origem
+            default: nil
+            }
+        }.first
         self.init(
-            acoes: acoes.map { politica.paraORevisor($0, pasta: pasta) }, alvos: alvos, intencao: intencao, leuPessoal: leuPessoal,
+            tipo: tipo, acoes: acoes.map { politica.paraORevisor($0, pasta: pasta) }, alvos: alvos, intencao: intencao, leuPessoal: leuPessoal,
             foraDaCasa: acoes.contains { politica.foraDaCasa($0, pasta: pasta) },
-            origemDaPagina: acoes.lazy.compactMap { if case .pagina(_, let origem) = $0 { origem } else { nil } }.first
+            origemDaPagina: origemDaPagina
         )
     }
 }

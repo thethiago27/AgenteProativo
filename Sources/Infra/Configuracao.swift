@@ -65,6 +65,7 @@ public struct Configuracao: Sendable {
         }
 
         public var ligado: Bool?
+        public var navegador: Bool?
         public var revisor: Revisor?
         /// Os únicos domínios que os comandos do Terminal alcançam: os dos instaladores.
         public var dominiosDoTerminal: [String]?
@@ -366,6 +367,14 @@ public struct Configuracao: Sendable {
         guard assistente != nil, sandbox else { return nil }
         let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca"), comTeto: comTeto) }
         return Navegador(busca: busca, leitor: LeitorHTTP(), revisor: revisor)
+    }
+
+    /// O Chrome do assistente. Nulo sem assistente, sem sandbox, com `assistente.navegador: false` ou sem o Chrome instalado.
+    /// Só o `Atendente` o recebe; `Preparador` nunca.
+    public func piloto(revisor: (any Revisor)? = nil, navegador: Navegador) -> Piloto? {
+        guard let assistente, sandbox, assistente.navegador != false, Programas.chrome() != nil else { return nil }
+        let chrome = ChromePorPipe(pasta: Self.pasta.appendingPathComponent("navegador"))
+        return Piloto(chrome: chrome, logins: CofreDeLogins(), revisor: revisor ?? self.revisor, navegador: navegador)
     }
 
     /// Nulo quando falta o `acessoAoMac`, que tem o porteiro. `notificar` é quem mostra a notificação.

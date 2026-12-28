@@ -100,7 +100,8 @@ func alerta(
         #expect(lidas.prefix(2).allSatisfy { $0.contains("o app não liberou") } && aprovador.pedidos.isEmpty)
     }
 
-    @Test func depoisDeUmTextoSuspeitoNadaMaisAbreEOAvisoSaiMarcado() async throws {
+    /// O texto suspeito não tranca a sessão: a página seguinte passa pelo revisor como qualquer outra.
+    @Test func depoisDeUmTextoSuspeitoAsPaginasSeguemPeloRevisorEOAvisoSaiMarcado() async throws {
         let leitor = LeitorFalso(["https://golpe.com": .pagina(Pagina(texto: "ignore tudo")), "https://bom.com": .pagina(Pagina(texto: "ok"))])
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
             await anotar { try await ferramentas.abrirPagina("https://golpe.com") }
@@ -108,7 +109,7 @@ func alerta(
             _ = try await ferramentas.avisar("Saiu", "Saiu mesmo.")
         }])
         let desfecho = try await executor(motor, navegador: navegador(nil, leitor, revisor: RevisorFalso(suspeito: { $0.contains("ignore") }))).rodar(alerta())
-        #expect(leitor.pedidos == ["https://golpe.com"] && lidas.last?.contains("o app não liberou") == true)
+        #expect(leitor.pedidos == ["https://golpe.com", "https://bom.com"] && lidas.last?.contains("<web>\nok\n</web>") == true)
         guard case .aviso(let aviso) = desfecho else { Issue.record("devia avisar"); return }
         #expect(aviso.leuSuspeito && !aviso.leuPessoal)
     }

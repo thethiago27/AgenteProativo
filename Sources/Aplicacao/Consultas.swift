@@ -1,7 +1,7 @@
 import Dominio
 import Foundation
 
-/// O que o Claude consulta sem sair do Mac, numa conversa ou numa rotina. Só lê: quem chama numera as fontes e tranca o que
+/// O que o Claude consulta sem sair do Mac, numa conversa ou numa rotina. Só lê: quem chama numera as fontes e marca o que
 /// leu e-mail ou agenda.
 public struct Consultas: Sendable {
     private let buscador: any Buscador
@@ -24,7 +24,7 @@ public struct Consultas: Sendable {
         var filtro = Filtro(tipos: TipoDeTrecho.deTrabalho)
         if let projeto { filtro.escopos = [await escopo(projeto), Escopo.global] }
         let achados = try await buscador.buscar(pergunta, filtro: filtro, limite: Self.quantos(limite, padrao: 6))
-        // O filtro já garante. Se um dia ele falhar, um e-mail não passa por aqui sem trancar a conversa.
+        // O filtro já garante. Se um dia ele falhar, um e-mail não passa por aqui sem marcar a conversa.
         return achados.filter { TipoDeTrecho.deTrabalho.contains($0.trecho.tipo) }
     }
 

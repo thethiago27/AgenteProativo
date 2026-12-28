@@ -29,8 +29,11 @@ public actor Porteiro {
         /// só abre se o revisor achar segura.
         public var conversa: Chat.ID?
         public var titulo: String
-        /// A conversa leu e-mail ou agenda: o que ela pede pode ter vindo de um terceiro.
+        /// A conversa leu e-mail ou agenda. Sozinho, não tranca nada: vai ao revisor como sinal, e o que ele recebe perde
+        /// o texto que poderia ter vindo do e-mail.
         public var leuPessoal: Bool
+        /// Os trechos pessoais vistos na conversa, para reconhecer cópias em endereços ou campos.
+        public var vestigios: Vestigios
         /// Por que perguntar tudo o que muda algo, sem molde nem revisor. Vai para o cartão. Nula no caso comum.
         public var desconfianca: String?
         /// Só as suas mensagens, as mais novas primeiro. É tudo o que o revisor sabe do que você quer.
@@ -39,12 +42,14 @@ public actor Porteiro {
         public var aoPerguntar: @Sendable () async -> Void
 
         public init(
-            conversa: Chat.ID?, titulo: String = "", leuPessoal: Bool, desconfianca: String? = nil, intencao: [String] = [],
+            conversa: Chat.ID?, titulo: String = "", leuPessoal: Bool, vestigios: Vestigios = Vestigios(),
+            desconfianca: String? = nil, intencao: [String] = [],
             aoPerguntar: @escaping @Sendable () async -> Void = {}
         ) {
             self.conversa = conversa
             self.titulo = titulo
             self.leuPessoal = leuPessoal
+            self.vestigios = vestigios
             self.desconfianca = desconfianca
             self.intencao = intencao
             self.aoPerguntar = aoPerguntar
@@ -54,6 +59,8 @@ public actor Porteiro {
     /// Depois de você aprovar um comando com endereço, o sandbox ainda pergunta pelo domínio. Por este tempo, a sua
     /// aprovação vale para ele também, na mesma conversa.
     static let validadeDoEndereco: TimeInterval = 120
+    /// Tempo que o cartão de controle espera antes de devolver o erro ao assistente.
+    public static let prazoDoControle: Duration = .seconds(600)
 
     private let politica: PoliticaDoAssistente
     private let aprovador: (any Aprovador)?
@@ -91,7 +98,28 @@ public actor Porteiro {
         try gravar(aprovadas.filter { $0.molde != molde })
     }
 
+    /// Esquece o molde de um login quando ele é apagado em Ajustes › Logins.
+    public func esquecer(login: Login) throws {
+        try esquecer(Molde(operacao: "entrar em \(Site.normalizado(login.site)) como \(login.email)", pastas: []))
+    }
+
     public func esquecerTudo() throws { try gravar([]) }
+
+    /// Passa o Chrome à pessoa e espera Devolver (`aprovado`), Desistir (`recusado`) ou o prazo (`semResposta`).
+    public func passarControle(site: String, motivo: String, contexto: Contexto, prazo: Duration = prazoDoControle) async -> Resposta {
+        guard let conversa = contexto.conversa, let aprovador else { return .recusado }
+        await contexto.aoPerguntar()
+        let siteNormalizado = Site.normalizado(site)
+        let pedido = Pedido(
+            conversa: conversa,
+            tarefa: contexto.titulo,
+            acao: "Usar o Chrome em \(siteNormalizado)",
+            motivo: motivo,
+            tipo: .controle(site: siteNormalizado),
+            prazo: prazo
+        )
+        return await aprovador.pedir(pedido)
+    }
 
     private func gravar(_ novas: [Aprovacao]) throws {
         try memoria?.salvar(novas)
@@ -110,15 +138,28 @@ public actor Porteiro {
         var liberadas = [Bool](repeating: false, count: acoes.count)
         var pendentes: [(posicao: Int, motivo: String, sempre: Bool, molde: Molde?)] = []
         for (posicao, acao) in acoes.enumerated() {
+            let desconfianca = contexto.desconfianca ?? Self.desconfianca(de: acao, vestigios: contexto.vestigios)
             switch politica.avaliar(acao, pasta: pasta) {
             case .livre: liberadas[posicao] = true
+            case .livreSemDesconfianca(let motivo):
+                if let desconfianca {
+                    pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
+                } else {
+                    liberadas[posicao] = true
+                }
             case .negar: break
             case .revisar(let motivo):
-                if let desconfianca = contexto.desconfianca {
+                if let desconfianca {
                     // Sem molde, a sua resposta também não libera nem esquece nada para as outras conversas.
                     pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
                 } else {
                     pendentes.append((posicao, motivo, false, Molde.de(acao, politica: politica, pasta: pasta)))
+                }
+            case .perguntarUmaVez(let motivo):
+                if let desconfianca {
+                    pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
+                } else {
+                    pendentes.append((posicao, motivo, true, Molde.de(acao, politica: politica, pasta: pasta)))
                 }
             case .perguntar(let motivo): pendentes.append((posicao, motivo, true, nil))
             }
@@ -145,28 +186,44 @@ public actor Porteiro {
             return true
         }
 
-        // As mudanças comuns que sobraram vão ao revisor, numa revisão só. O que ele julga seguro passa sem virar molde:
-        // quem libera de vez é você.
+        // As mudanças comuns que sobraram vão ao revisor, agrupadas por tipo de revisão. O que ele julga seguro passa
+        // sem virar molde: quem libera de vez é você.
         let comuns = pendentes.indices.filter { !pendentes[$0].sempre }
         if !comuns.isEmpty, let revisor {
-            let resultado: Revisao.Resultado
-            do {
-                let revisao = Revisao(
-                    comuns.map { acoes[pendentes[$0].posicao] }, politica: politica, pasta: pasta, intencao: contexto.intencao,
-                    leuPessoal: contexto.leuPessoal
-                )
-                resultado = try await revisor.avaliar(revisao)
-            } catch is CancellationError {
-                return liberadas
-            } catch {
-                resultado = .perguntar("O revisor não conseguiu avaliar: \(error)")
+            var tipos: [Revisao.Tipo] = []
+            var porTipo: [Revisao.Tipo: [Int]] = [:]
+            for indice in comuns {
+                let tipo = Revisao.Tipo.de(acoes[pendentes[indice].posicao])
+                if porTipo[tipo] == nil { tipos.append(tipo) }
+                porTipo[tipo, default: []].append(indice)
             }
-            switch resultado {
-            case .seguro:
-                for indice in comuns { liberadas[pendentes[indice].posicao] = true }
-                pendentes.removeAll { !$0.sempre }
-            case .perguntar(let motivo):
-                for indice in comuns { pendentes[indice].motivo = motivo }
+            var seguras: Set<Int> = []
+            for tipo in tipos {
+                let grupo = porTipo[tipo] ?? []
+                let resultado: Revisao.Resultado
+                do {
+                    let revisao = Revisao(
+                        grupo.map { acoes[pendentes[$0].posicao] }, politica: politica, pasta: pasta, intencao: contexto.intencao,
+                        leuPessoal: contexto.leuPessoal
+                    )
+                    resultado = try await revisor.avaliar(revisao)
+                } catch is CancellationError {
+                    return liberadas
+                } catch {
+                    resultado = .perguntar("O revisor não conseguiu avaliar: \(error)")
+                }
+                switch resultado {
+                case .seguro:
+                    for indice in grupo {
+                        liberadas[pendentes[indice].posicao] = true
+                        seguras.insert(indice)
+                    }
+                case .perguntar(let motivo):
+                    for indice in grupo { pendentes[indice].motivo = motivo }
+                }
+            }
+            if !seguras.isEmpty {
+                pendentes = pendentes.enumerated().filter { !seguras.contains($0.offset) }.map(\.element)
             }
         }
         guard !pendentes.isEmpty, let conversa = contexto.conversa, let aprovador else { return liberadas }
@@ -192,24 +249,36 @@ public actor Porteiro {
         return liberadas
     }
 
-    /// Por que perguntar tudo o que muda algo numa sessão, com o que ela já leu. Nulo no caso comum.
-    static func desconfianca(de acoes: [Acao], vestigios: Vestigios, leuSuspeito: Bool) -> String? {
-        let leva = acoes.contains { acao in
-            guard case .pagina(let texto, _) = acao, let endereco = try? EnderecoDaWeb(texto) else { return false }
-            return vestigios.aparecem(em: endereco)
+    /// Por que perguntar uma ação sem molde nem revisor: ela leva para fora um trecho pessoal que a conversa leu. Nulo no
+    /// caso comum. Ter lido e-mail, agenda ou um texto suspeito da internet não tranca nada: quem confere é o revisor, com
+    /// as suas mensagens.
+    public static func desconfianca(de acao: Acao, vestigios: Vestigios) -> String? {
+        switch acao {
+        case .pagina(let texto, _), .navegar(let texto, _, _):
+            if let endereco = try? EnderecoDaWeb(texto), vestigios.aparecem(em: endereco) {
+                return "O endereço leva um trecho dos seus e-mails, da agenda ou do perfil"
+            }
+        case .preencher(_, _, let texto):
+            if vestigios.aparecem(emTexto: texto) {
+                return "O texto leva um trecho dos seus e-mails, da agenda ou do perfil"
+            }
+        default: break
         }
-        if leva { return "O endereço leva um trecho dos seus e-mails, da agenda ou do perfil" }
-        return leuSuspeito ? "Esta conversa leu um texto que parecia dar ordens ao Claude" : nil
+        return nil
+    }
+
+    /// O mesmo, para várias de uma vez: vale o primeiro motivo.
+    static func desconfianca(de acoes: [Acao], vestigios: Vestigios) -> String? {
+        acoes.lazy.compactMap { desconfianca(de: $0, vestigios: vestigios) }.first
     }
 
     /// Você pediu esta rotina na conversa? Nulo quando pediu. Senão, o motivo para perguntar antes de criar.
     public func duvida(sobre rotina: Rotina, contexto: Contexto) async throws -> String? {
         if let desconfianca = contexto.desconfianca { return desconfianca }
-        // O texto dela pode citar o e-mail, que não vai ao revisor. E a ideia pode ter vindo de quem escreveu.
-        if contexto.leuPessoal { return "Esta conversa leu e-mail ou agenda" }
         guard let revisor else { return "Não há revisor para conferir se você pediu" }
         do {
-            return switch try await revisor.avaliar(Revisao(rotina, intencao: contexto.intencao)) {
+            // Depois de ler e-mail ou agenda, o texto da rotina pode ter vindo de lá: o revisor vê só o tipo e o horário.
+            return switch try await revisor.avaliar(Revisao(rotina, intencao: contexto.intencao, comTexto: !contexto.leuPessoal)) {
             case .seguro: nil
             case .perguntar(let motivo): motivo
             }

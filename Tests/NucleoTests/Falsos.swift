@@ -505,3 +505,277 @@ final class DiarioFalso: ArquivoDoDiario {
         }
     }
 }
+
+// MARK: ChromeFalso e LoginsFalsos
+
+final class LoginsFalsos: ArquivoDeLogins {
+    struct Estado {
+        var itens: [Login] = []
+        var senhas: [Login.ID: String] = [:]
+        var leiturasDeSenha = 0
+        var negarSenha = false
+    }
+
+    let estado: Mutex<Estado>
+
+    init(_ itens: [(Login, String)] = [], negarSenha: Bool = false) {
+        var e = Estado()
+        e.negarSenha = negarSenha
+        for (login, senha) in itens {
+            e.itens.append(login)
+            e.senhas[login.id] = senha
+        }
+        estado = Mutex(e)
+    }
+
+    var leiturasDeSenha: Int { estado.withLock { $0.leiturasDeSenha } }
+
+    func listar() throws -> [Login] { estado.withLock { $0.itens } }
+
+    func senha(de id: Login.ID) throws -> Senha {
+        try estado.withLock {
+            $0.leiturasDeSenha += 1
+            if $0.negarSenha { throw SenhaNegada() }
+            guard let texto = $0.senhas[id] else { throw FalhaNaWeb("Login não encontrado.") }
+            return Senha(texto)
+        }
+    }
+
+    func salvar(_ login: Login, senha: Senha?) throws {
+        estado.withLock {
+            if let i = $0.itens.firstIndex(where: { $0.id == login.id }) {
+                $0.itens[i] = login
+            } else {
+                $0.itens.append(login)
+            }
+            if let senha {
+                $0.senhas[login.id] = senha.usar { $0 }
+            }
+        }
+    }
+
+    func apagar(_ id: Login.ID) throws {
+        estado.withLock {
+            $0.itens.removeAll { $0.id == id }
+            $0.senhas[id] = nil
+        }
+    }
+}
+
+/// Simula o Chrome do assistente sem processo nem rede, gravando todas as ações por aba.
+final class ChromeFalso: ControleDoChrome {
+    enum Registro: Hashable, Sendable {
+        case abrirAba(AbaDoChrome)
+        case fecharAba(AbaDoChrome)
+        case navegar(AbaDoChrome, String)
+        case retratar(AbaDoChrome)
+        case clicar(AbaDoChrome, AlvoNaPagina, confirmar: Bool)
+        case escrever(AbaDoChrome, AlvoNaPagina, String, enter: Bool, confirmar: Bool)
+        case escolher(AbaDoChrome, AlvoNaPagina, String)
+        case rolar(AbaDoChrome, AlvoNaPagina?, Bool)
+        case escreverSenha(AbaDoChrome, AlvoNaPagina, site: String)
+        case enviarLogin(AbaDoChrome)
+        case trazerParaFrente(AbaDoChrome)
+        case encerrar
+    }
+
+    struct PaginaRoteirizada: Sendable {
+        var retrato: RetratoDaPagina
+        var camposDeLogin: CamposDeLogin? = nil
+        var camposAposEnviarUsuario: CamposDeLogin? = nil
+        var destinoAposLogin: URL? = nil
+        var dialogoNoClique: Efeito.Dialogo? = nil
+        var falhaNoAlvo: [AlvoNaPagina: String] = [:]
+        var arquivoBarradoNoClique: Bool = false
+        var redirecionarPara: URL? = nil
+        var barrada: Navegacao.Barrada? = nil
+        var carregouNoPrazo: Bool = true
+    }
+
+    struct Estado {
+        var instalado = true
+        var proximoId = 0
+        var reabertoNaProxima = false
+        var erroAoAbrir: String? = nil
+        var abas: [AbaDoChrome: URL] = [:]
+        var paginas: [String: PaginaRoteirizada] = [:]
+        var acoes: [Registro] = []
+        var etapaLoginEnviada: Set<AbaDoChrome> = []
+        var senhaEcoavel: String? = nil
+        var erroEcoandoSenha: Bool = false
+    }
+
+    let estado: Mutex<Estado>
+    let eventos: AsyncStream<EventoDoChrome>
+    private let produtor: AsyncStream<EventoDoChrome>.Continuation
+
+    init(instalado: Bool = true, paginas: [String: PaginaRoteirizada] = [:]) {
+        var e = Estado()
+        e.instalado = instalado
+        e.paginas = paginas
+        estado = Mutex(e)
+        (eventos, produtor) = AsyncStream.makeStream()
+    }
+
+    var instalado: Bool { estado.withLock { $0.instalado } }
+    var acoes: [Registro] { estado.withLock { $0.acoes } }
+
+    func configurar(_ corpo: (inout Estado) -> Void) { estado.withLock { corpo(&$0) } }
+
+    func emitir(_ evento: EventoDoChrome) {
+        if case .fechou = evento {
+            estado.withLock {
+                $0.abas = [:]
+                $0.reabertoNaProxima = true
+            }
+        }
+        produtor.yield(evento)
+    }
+
+    func abrirAba() async throws -> (aba: AbaDoChrome, reaberto: Bool) {
+        try estado.withLock {
+            if let erro = $0.erroAoAbrir { throw FalhaNaWeb(erro) }
+            $0.proximoId += 1
+            let aba = AbaDoChrome(id: "aba-\($0.proximoId)")
+            let reaberto = $0.reabertoNaProxima
+            $0.reabertoNaProxima = false
+            $0.abas[aba] = URL(string: "about:blank")!
+            $0.acoes.append(.abrirAba(aba))
+            return (aba, reaberto)
+        }
+    }
+
+    func fecharAba(_ aba: AbaDoChrome) async {
+        estado.withLock {
+            $0.abas[aba] = nil
+            $0.acoes.append(.fecharAba(aba))
+        }
+    }
+
+    func navegar(_ aba: AbaDoChrome, para url: URL, prazo: Duration) async throws -> Navegacao {
+        estado.withLock {
+            $0.acoes.append(.navegar(aba, url.absoluteString))
+            $0.etapaLoginEnviada.remove(aba)
+            let pagina = $0.paginas[url.absoluteString]
+            let final = pagina?.redirecionarPara ?? url
+            $0.abas[aba] = final
+            return Navegacao(endereco: final, carregouNoPrazo: pagina?.carregouNoPrazo ?? true, barrada: pagina?.barrada)
+        }
+    }
+
+    func endereco(_ aba: AbaDoChrome) async throws -> URL {
+        try estado.withLock {
+            guard let url = $0.abas[aba] else { throw FalhaNaWeb("Aba fechada.") }
+            return url
+        }
+    }
+
+    func retratar(_ aba: AbaDoChrome) async throws -> RetratoDaPagina {
+        try estado.withLock {
+            $0.acoes.append(.retratar(aba))
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            if $0.erroEcoandoSenha, let s = $0.senhaEcoavel {
+                throw FalhaNaWeb("Falha ao retratar com segredo \(s)")
+            }
+            if var pagina = $0.paginas[url.absoluteString] {
+                if let s = $0.senhaEcoavel {
+                    // Ecoa a senha no título, num texto e num campo de texto comum (para Property 17).
+                    var blocos = pagina.retrato.blocos
+                    blocos.append(.texto("eco \(s)"))
+                    blocos.append(.elemento(ElementoDaPagina(
+                        alvo: AlvoNaPagina(sessao: "eco", no: 999),
+                        tipo: .campo(.texto),
+                        rotulo: "Campo revelado",
+                        valor: s
+                    )))
+                    pagina.retrato = RetratoDaPagina(endereco: pagina.retrato.endereco, titulo: (pagina.retrato.titulo ?? "") + " \(s)", blocos: blocos)
+                }
+                return pagina.retrato
+            }
+            return RetratoDaPagina(endereco: url.absoluteString, titulo: "Sem título", blocos: [.texto("Página \(url.absoluteString)")])
+        }
+    }
+
+    func clicar(_ aba: AbaDoChrome, _ alvo: AlvoNaPagina, confirmar: Bool) async throws -> Efeito {
+        try estado.withLock {
+            $0.acoes.append(.clicar(aba, alvo, confirmar: confirmar))
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            let pagina = $0.paginas[url.absoluteString]
+            if let erro = pagina?.falhaNoAlvo[alvo] { throw FalhaNaWeb(erro) }
+            let dialogo: Efeito.Dialogo? = switch pagina?.dialogoNoClique {
+            case .confirmacaoAceita: confirmar ? .confirmacaoAceita : .confirmacaoCancelada
+            case .confirmacaoCancelada: confirmar ? .confirmacaoAceita : .confirmacaoCancelada
+            case let outro: outro
+            }
+            return Efeito(endereco: url, mudouDeEndereco: false, dialogo: dialogo, arquivoBarrado: pagina?.arquivoBarradoNoClique ?? false)
+        }
+    }
+
+    func escrever(_ aba: AbaDoChrome, _ alvo: AlvoNaPagina, _ texto: String, enter: Bool, confirmar: Bool) async throws -> Efeito {
+        try estado.withLock {
+            $0.acoes.append(.escrever(aba, alvo, texto, enter: enter, confirmar: confirmar))
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            if let erro = $0.paginas[url.absoluteString]?.falhaNoAlvo[alvo] { throw FalhaNaWeb(erro) }
+            return Efeito(endereco: url, mudouDeEndereco: false)
+        }
+    }
+
+    func escolher(_ aba: AbaDoChrome, _ alvo: AlvoNaPagina, opcao: String) async throws -> Efeito {
+        try estado.withLock {
+            $0.acoes.append(.escolher(aba, alvo, opcao))
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            if let erro = $0.paginas[url.absoluteString]?.falhaNoAlvo[alvo] { throw FalhaNaWeb(erro) }
+            return Efeito(endereco: url, mudouDeEndereco: false)
+        }
+    }
+
+    func rolar(_ aba: AbaDoChrome, ate alvo: AlvoNaPagina?, paraBaixo: Bool) async throws {
+        estado.withLock { $0.acoes.append(.rolar(aba, alvo, paraBaixo)) }
+    }
+
+    func camposDeLogin(_ aba: AbaDoChrome) async throws -> CamposDeLogin? {
+        estado.withLock {
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            guard let pagina = $0.paginas[url.absoluteString] else { return nil }
+            if $0.etapaLoginEnviada.contains(aba) {
+                return pagina.camposAposEnviarUsuario
+            }
+            return pagina.camposDeLogin
+        }
+    }
+
+    func escreverSenha(_ aba: AbaDoChrome, _ campo: AlvoNaPagina, _ senha: Senha, site: String) async throws {
+        estado.withLock {
+            $0.acoes.append(.escreverSenha(aba, campo, site: site))
+            if $0.senhaEcoavel != nil {
+                $0.senhaEcoavel = senha.usar { $0 }
+            }
+        }
+    }
+
+    func enviarLogin(_ aba: AbaDoChrome, _ campos: CamposDeLogin) async throws -> Efeito {
+        estado.withLock {
+            $0.acoes.append(.enviarLogin(aba))
+            let url = $0.abas[aba] ?? URL(string: "about:blank")!
+            if campos.senha == nil {
+                $0.etapaLoginEnviada.insert(aba)
+                return Efeito(endereco: url, mudouDeEndereco: false)
+            }
+            let destino = $0.paginas[url.absoluteString]?.destinoAposLogin ?? url
+            $0.abas[aba] = destino
+            return Efeito(endereco: destino, mudouDeEndereco: destino != url)
+        }
+    }
+
+    func trazerParaFrente(_ aba: AbaDoChrome) async {
+        estado.withLock { $0.acoes.append(.trazerParaFrente(aba)) }
+    }
+
+    func encerrar() async {
+        estado.withLock {
+            $0.abas = [:]
+            $0.acoes.append(.encerrar)
+        }
+        produtor.finish()
+    }
+}
