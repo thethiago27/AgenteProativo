@@ -3,7 +3,7 @@ import AppKit
 import Infra
 import SwiftUI
 
-enum AbaDosAjustes: Hashable { case geral, conexoes, memoria, personalidade, indice, iniciativa, rotinas, permissoes }
+enum AbaDosAjustes: Hashable { case geral, conexoes, pendencias, memoria, personalidade, indice, iniciativa, rotinas, permissoes }
 
 /// O que o app sabe, de onde ele lê e o que pode fazer, num lugar só.
 struct AjustesView: View {
@@ -13,6 +13,7 @@ struct AjustesView: View {
         TabView(selection: $painel.aba) {
             Tab("Geral", systemImage: "gearshape", value: AbaDosAjustes.geral) { GeralView(painel: painel) }
             Tab("Conexões", systemImage: "link", value: AbaDosAjustes.conexoes) { ConexoesView(painel: painel) }
+            Tab("Pendências", systemImage: "checklist", value: AbaDosAjustes.pendencias) { PendenciasView(painel: painel) }
             Tab("Memória", systemImage: "person.text.rectangle", value: AbaDosAjustes.memoria) { MemoriaArquivoView(painel: painel) }
             Tab("Personalidade", systemImage: "sparkles", value: AbaDosAjustes.personalidade) { PersonalidadeView(painel: painel) }
             Tab("Índice", systemImage: "books.vertical", value: AbaDosAjustes.indice) { MemoriaView(painel: painel, acervo: painel.acervo) }

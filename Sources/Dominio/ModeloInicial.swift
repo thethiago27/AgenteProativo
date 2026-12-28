@@ -10,10 +10,16 @@ public enum ModeloInicial {
     public static let secoesDeTrabalho = [secaoTrabalho, secaoNotas]
 
     public static let secoesDaMemoria = [
-        "Fatos", "Gostos", "O que irrita", "Rotina", "Pessoas importantes", "Objetivos", "Compromissos", secaoTrabalho, secaoNotas,
+        "Fatos", "Gostos", "O que irrita", "Como se comunica", "Rotina", "Pessoas importantes", "Objetivos", "Compromissos", secaoTrabalho, secaoNotas,
     ]
 
     public static let secoesDaAlma = [secaoFixo, "Princípios", "Jeito de falar", "Limites"]
+
+    /// As seções que o Consolidador e a pessoa mudam numa Memória de projeto.
+    public static let secoesDoProjeto = ["Objetivos", "Arquitetura", "Decisões"]
+
+    /// As seções que a MemoriaOperacional e a pessoa mudam numa Memória de projeto.
+    public static let secoesOperacionais = ["Funcionou", "Falhou", "Precisou de você"]
 
     public static func ehSecaoDeTrabalho(_ titulo: String) -> Bool {
         secoesDeTrabalho.contains { DocumentoMarkdown.iguais($0, titulo) }
@@ -22,6 +28,36 @@ public enum ModeloInicial {
     public static func ehSecaoNotas(_ titulo: String) -> Bool { DocumentoMarkdown.iguais(secaoNotas, titulo) }
 
     public static func ehSecaoFixo(_ titulo: String) -> Bool { DocumentoMarkdown.iguais(secaoFixo, titulo) }
+
+    public static func ehSecaoDoProjeto(_ titulo: String) -> Bool {
+        secoesDoProjeto.contains { DocumentoMarkdown.iguais($0, titulo) }
+    }
+
+    public static func ehSecaoOperacional(_ titulo: String) -> Bool {
+        secoesOperacionais.contains { DocumentoMarkdown.iguais($0, titulo) }
+    }
+
+    public static func projeto(_ repositorio: Repositorio) -> String {
+        """
+        <!--
+        Memória do projeto \(repositorio.description). Objetivos, Arquitetura e Decisões vêm das suas conversas e de você.
+        Funcionou, Falhou e Precisou de você vêm das tarefas do agente. Vai para as tarefas deste repositório.
+        -->
+
+        ## Objetivos
+
+        ## Arquitetura
+
+        ## Decisões
+
+        ## Funcionou
+
+        ## Falhou
+
+        ## Precisou de você
+
+        """
+    }
 
     public static let alma = """
         <!--
@@ -66,6 +102,8 @@ public enum ModeloInicial {
 
         ## O que irrita
 
+        ## Como se comunica
+
         ## Rotina
 
         ## Pessoas importantes
@@ -79,4 +117,17 @@ public enum ModeloInicial {
         ## Trabalho, das suas notas
 
         """
+}
+
+/// O caminho relativo de uma Memória de projeto dentro de `conhecimento/projetos`.
+public enum CaminhoDoProjeto {
+    /// `<dono>/<repo>.md`, em minúsculas. `Repositorio` já recusa `/`, `.` e `..`.
+    public static func relativo(_ repositorio: Repositorio) -> String {
+        "\(repositorio.dono.lowercased())/\(repositorio.nome.lowercased()).md"
+    }
+
+    /// `<dono>/<repo>`, em minúsculas, para pastas de histórico e arquivos ao lado.
+    public static func relativoSemExtensao(_ repositorio: Repositorio) -> String {
+        "\(repositorio.dono.lowercased())/\(repositorio.nome.lowercased())"
+    }
 }

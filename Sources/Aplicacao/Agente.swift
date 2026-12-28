@@ -24,22 +24,32 @@ public actor Agente {
     private let subagentes: Subagentes?
     /// Só a parte de trabalho do perfil: o PR pode ser público.
     private let perfil: @Sendable () async -> String?
+    /// Só a Memória de projeto do repositório da tarefa.
+    private let projeto: @Sendable (Repositorio) async -> String?
     private let politica: PoliticaDeAutonomia
     private let limites: Limites
     private let agora: @Sendable () -> Date
     private let aoMudar: @Sendable (Estado) -> Void
+    private let aoTerminar: @Sendable (Registro, [String]) async -> Void
+    private let aoDesfazer: @Sendable (Registro) async -> Void
 
     public private(set) var estado: Estado
     private var rodando = false
     /// Outro agente vai tomar o lugar deste.
     private var desligado = false
+    /// Ações recusadas pela pessoa durante a tarefa em andamento.
+    private var recusasDaTarefa: [String] = []
 
     public init(
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
         aprovador: any Aprovador, memoria: any Memoria, politica: PoliticaDeAutonomia = .init(),
         limites: Limites = .init(), buscador: (any Buscador)? = nil, subagentes: Subagentes? = nil,
-        perfil: @escaping @Sendable () async -> String? = { nil }, agora: @escaping @Sendable () -> Date = { Date() },
-        aoMudar: @escaping @Sendable (Estado) -> Void = { _ in }
+        perfil: @escaping @Sendable () async -> String? = { nil },
+        projeto: @escaping @Sendable (Repositorio) async -> String? = { _ in nil },
+        agora: @escaping @Sendable () -> Date = { Date() },
+        aoMudar: @escaping @Sendable (Estado) -> Void = { _ in },
+        aoTerminar: @escaping @Sendable (Registro, [String]) async -> Void = { _, _ in },
+        aoDesfazer: @escaping @Sendable (Registro) async -> Void = { _ in }
     ) throws {
         self.fonte = fonte
         self.triador = triador
@@ -50,10 +60,13 @@ public actor Agente {
         self.buscador = buscador
         self.subagentes = subagentes
         self.perfil = perfil
+        self.projeto = projeto
         self.politica = politica
         self.limites = limites
         self.agora = agora
         self.aoMudar = aoMudar
+        self.aoTerminar = aoTerminar
+        self.aoDesfazer = aoDesfazer
 
         var inicial = try memoria.carregar()
         if let interrompida = inicial.emAndamento {
@@ -130,10 +143,12 @@ public actor Agente {
             return try persistir()
         }
         estado.emAndamento = evento
+        recusasDaTarefa = []
         estado.tentativas[evento.assunto] = Tentativas(quantas: quantas, ultima: agora())
         estado.inicios.append(agora())
         try persistir()
 
+        let historicoAntes = estado.historico.first?.id
         do {
             try await executar(evento)
         } catch ErroDoMotor.limiteDoPlano(let ate) {
@@ -149,16 +164,21 @@ public actor Agente {
         } catch {
             registrar(evento, .falhou, "\(error)")
         }
+        let recusas = recusasDaTarefa
+        recusasDaTarefa = []
+        let registroNovo = estado.historico.first.flatMap { $0.id != historicoAntes ? $0 : nil }
         estado.emAndamento = nil
         estado.equipe = nil
         try persistir()
+        if let registroNovo { await aoTerminar(registroNovo, recusas) }
     }
 
     private func executar(_ evento: Evento) async throws {
         let bancada = try await oficina.preparar(evento)
         do {
             let instrucoes = Instrucoes.montar(
-                para: evento, lembrancas: await lembrar(evento), perfil: await perfil(), comEquipe: subagentes != nil
+                para: evento, lembrancas: await lembrar(evento), perfil: await perfil(),
+                projeto: await projeto(evento.repositorio), comEquipe: subagentes != nil
             )
             let resumo = try await comEquipe(evento, pasta: bancada.pasta) { equipe in
                 let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta, equipe: equipe)
@@ -236,6 +256,7 @@ public actor Agente {
         case .perguntar(let motivo):
             let pedido = Pedido(repositorio: evento.repositorio, tarefa: evento.titulo, acao: acao, motivo: motivo, quem: quem?.rotulo)
             let resposta = await aprovador.pedir(pedido)
+            if resposta == .recusado { recusasDaTarefa.append(acao) }
             if let assinatura {
                 switch resposta {
                 case .aprovado: estado.confianca[assinatura, default: 0] += 1
@@ -281,10 +302,13 @@ public actor Agente {
               let pullRequest = registro.pullRequest
         else { return }
         try await oficina.desfazer(pullRequest, em: registro.evento.repositorio)
+        var desfeitoRegistro: Registro?
         if let posicao = estado.historico.firstIndex(where: { $0.id == id }) {
             estado.historico[posicao].situacao = .desfeito
+            desfeitoRegistro = estado.historico[posicao]
         }
         try persistir()
+        if let desfeitoRegistro { await aoDesfazer(desfeitoRegistro) }
     }
 
     // MARK: Estado

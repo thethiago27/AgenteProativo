@@ -9,8 +9,14 @@ import Observation
 final class Conversas {
     private(set) var retrato = Atendente.Retrato()
     /// Nulo é uma conversa que ainda não começou.
-    var escolhida: Chat.ID?
+    var escolhida: Chat.ID? {
+        didSet {
+            if escolhida != oldValue { aoEscolher?(escolhida) }
+        }
+    }
     var rascunho = ""
+    var aoEscolher: ((Chat.ID?) -> Void)?
+    var aoEnviar: ((Chat.ID) -> Void)?
 
     private var atendente: Atendente?
     private var espelho: Task<Void, Never>?
@@ -57,6 +63,7 @@ final class Conversas {
         // Antes do primeiro retrato, para um segundo Enter não mandar de novo.
         retrato.respondendo = id
         descanso?.cancel()
+        aoEnviar?(id)
         resposta = Task {
             await atendente.enviar(texto, em: id)
             soltarDepois()
@@ -103,6 +110,11 @@ final class Conversas {
     func desfazer(_ cartao: CartaoDeRotina) {
         guard let id = escolhida else { return }
         Task { await atendente?.desfazerRotina(cartao.id, em: id) }
+    }
+
+    func desfazer(_ mudanca: MudancaNaPendencia) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.desfazerPendencia(mudanca.id, em: id) }
     }
 
     func janela(aberta: Bool) {

@@ -173,4 +173,27 @@ import Testing
             #expect(!configuracao.atualizarMemoria && configuracao.mudarAlma && configuracao.intervaloDaAlmaEmHoras == 48)
         }
     }
+
+    /// Task 13.4/13.5: novos campos de Momentos e `pendencias.seguimentoEmDias` no `config.json`.
+    @Test func momentosEPendenciasSeguemOsAjustesECronErradoLanca() throws {
+        #expect(try configuracao(Self.semAssistente).ajustesDosMomentos() == nil)
+        let padrao = try configuracao()
+        #expect(padrao.seguimentoEmDias == 3)
+        let momentosPadrao = try #require(try padrao.ajustesDosMomentos())
+        #expect(momentosPadrao == AjustesDosMomentos())
+
+        let custom = try configuracao(#","assistente":{"iniciativa":{"manha":"0 9 * * 1-5","fimDoDia":"30 17 * * 1-5","semana":"0 16 * * 5","antecedenciaEmMinutos":45,"preparacoesPorDia":2}},"pendencias":{"seguimentoEmDias":5}"#)
+        #expect(custom.seguimentoEmDias == 5)
+        let momentos = try #require(try custom.ajustesDosMomentos())
+        #expect(momentos.manha == (try ExpressaoCron("0 9 * * 1-5")))
+        #expect(momentos.fimDoDia == (try ExpressaoCron("30 17 * * 1-5")))
+        #expect(momentos.semana == (try ExpressaoCron("0 16 * * 5")))
+        #expect(momentos.antecedencia == 45 * 60 && momentos.preparacoesPorDia == 2)
+
+        let minimo = try configuracao(#","pendencias":{"seguimentoEmDias":0}"#)
+        #expect(minimo.seguimentoEmDias == 1)
+
+        let cronErrado = try configuracao(#","assistente":{"iniciativa":{"manha":"toda manha"}}"#)
+        #expect(throws: ConfiguracaoInvalida.self) { try cronErrado.ajustesDosMomentos() }
+    }
 }

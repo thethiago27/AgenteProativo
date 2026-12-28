@@ -969,4 +969,67 @@ private final class AprendizFalso: Aprendiz {
         let atualizada = try #require(arquivo.chats.withLock { $0[chatID] }?.mensagens.last?.anotacoes?.first)
         #expect(atualizada.desfeita)
     }
+
+    /// Task 12.2 — Pendências nas conversas: pessoais fora por padrão, tranca ao pedir pessoais, Desfazer, sugerida em conversa Trancada e vestígio em URL (Req 3.6–3.9, 17.5).
+    @Test func ferramentasDePendenciasNoChatRespeitamPrivacidadeEDesfazer() async throws {
+        let pendenciasFalsas = PendenciasFalsas()
+        let livro = Livro(arquivo: pendenciasFalsas, agora: { segundaAs13 })
+        _ = try await livro.abrir(Pendencia(
+            tipo: .revisao, titulo: "Revisar PR #42", detalhe: "Alteração no parser", desde: segundaAs13,
+            pessoal: false, procedencia: Procedencia(origem: .voce, registrado: segundaAs13)
+        ))
+        _ = try await livro.abrir(Pendencia(
+            tipo: .meDevem, titulo: "SegredoPessoalUnico987", detalhe: "Detalhes sigilosos da consulta médica", desde: segundaAs13,
+            pessoal: true, procedencia: Procedencia(origem: .vigia(chave: "email:x@1"), registrado: segundaAs13)
+        ))
+
+        let aprovador = AprovadorQueAnota(.recusado)
+        let revisor = RevisorFalso(.success(.seguro))
+        let leitor = LeitorFalso(["https://exemplo.com/SegredoPessoalUnico987": .pagina(Pagina(titulo: "ok", texto: "ok"))])
+        let nav = Navegador(busca: nil, leitor: leitor, revisor: revisor)
+        let acesso = mac(aprovador: aprovador, revisor: revisor)
+
+        let motor = MotorDeConversaFalso([
+            // Passo 1: ver_pendencias sem pessoais -> não tranca, só devolve PR #42; mudar_pendencia abre como `.aberta`.
+            { [respostas] ferramentas, falar in
+                await self.anotar { try await ferramentas.verPendencias(pessoais: false) }
+                await self.anotar { try await ferramentas.mudarPendencia(PedidoDePendencia(acao: .abrir, tipo: .euDevo, titulo: "Pagar conta de luz")) }
+                falar(.texto("Pronto."))
+            },
+            // Passo 2: ver_pendencias com pessoais -> tranca conversa, devolve pessoal, URL com trecho pessoal pergunta sempre, e abrir pendência sai `.sugerida`.
+            { [respostas] ferramentas, falar in
+                await self.anotar { try await ferramentas.verPendencias(pessoais: true) }
+                await self.anotar { try await ferramentas.abrirPagina("https://exemplo.com/SegredoPessoalUnico987") }
+                await self.anotar { try await ferramentas.mudarPendencia(PedidoDePendencia(acao: .abrir, tipo: .euDevo, titulo: "Ligar para clínica")) }
+                falar(.texto("Conferido."))
+            },
+        ])
+
+        let at = Atendente(
+            motor: motor, consultas: Consultas(buscador: buscador, estadoDoAgente: { Estado() }), arquivo: arquivo,
+            repositorios: [repositorio], pasta: URL(fileURLWithPath: "/tmp"), criarTarefa: { _ in },
+            livro: livro, mac: acesso, navegador: nav, agora: { segundaAs13 }, fuso: { saoPaulo }
+        )
+
+        await at.enviar("quais pendências de trabalho tenho?", em: id)
+        #expect(guardado?.leuPessoal == false)
+        #expect(respostas.valor.withLock { $0[0].contains("Revisar PR #42") && !$0[0].contains("SegredoPessoalUnico987") })
+        // Pendência aberta fora de conversa Trancada nasce `.aberta`, com Desfazer na mensagem.
+        let mudanca1 = try #require(guardado?.mensagens.last?.pendencias?.first)
+        #expect(mudanca1.depois.titulo == "Pagar conta de luz" && mudanca1.depois.situacao == .aberta)
+
+        // Desfazer remove a pendência recém-aberta.
+        await at.desfazerPendencia(mudanca1.id, em: id)
+        #expect(try await !livro.ler().itens.contains { $0.id == mudanca1.depois.id })
+        #expect(guardado?.mensagens.last?.pendencias?.first?.desfeita == true)
+
+        // Segunda mensagem pede pessoais -> conversa fica Trancada, URL com trecho pessoal pergunta ao aprovador, nova pendência nasce sugerida.
+        await at.enviar("mostra as pessoais também", em: id)
+        #expect(guardado?.leuPessoal == true)
+        #expect(respostas.valor.withLock { $0[2].contains("SegredoPessoalUnico987") })
+        // O endereço com o trecho pessoal foi barrado/perguntado ao aprovador mesmo com revisor seguro!
+        #expect(!aprovador.pedidos.isEmpty)
+        let mudanca2 = try #require(guardado?.mensagens.last?.pendencias?.first)
+        #expect(mudanca2.depois.titulo == "Ligar para clínica" && mudanca2.depois.situacao == .sugerida)
+    }
 }

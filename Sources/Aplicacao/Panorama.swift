@@ -12,7 +12,7 @@ public struct ArquivoNovo: Hashable, Sendable {
     }
 }
 
-/// De onde sai o panorama. Uma parte que falha fica de fora, sem derrubar as outras.
+/// De onde sai o panorama e os Materiais dos Momentos. Uma parte que falha fica de fora, sem derrubar as outras.
 public struct FontesDoPanorama: Sendable {
     public var agenda: @Sendable (DateInterval) async throws -> [Compromisso]
     /// Do mais novo para o mais antigo.
@@ -20,17 +20,40 @@ public struct FontesDoPanorama: Sendable {
     public var estado: @Sendable () async throws -> Estado
     public var arquivos: @Sendable (_ desde: Date) async throws -> [ArquivoNovo]
     public var rotinas: @Sendable () async throws -> [Rotina]
+    public var pendencias: (@Sendable () async throws -> Pendencias)?
+    public var episodios: @Sendable () async throws -> Episodios
+    public var objetivos: @Sendable () async throws -> [Objetivo]
+    public var pedidos: @Sendable () async throws -> [PedidoDaPessoa]
+    public var itensParaRevisar: @Sendable () async throws -> Int
+    public var projetosConhecidos: @Sendable () async -> [Repositorio]
+    public var guardarEpisodio: @Sendable (Episodio) async -> Void
 
     public init(
-        agenda: @escaping @Sendable (DateInterval) async throws -> [Compromisso], emails: @escaping @Sendable (_ desde: Date) async throws -> [Trecho],
-        estado: @escaping @Sendable () async throws -> Estado, arquivos: @escaping @Sendable (_ desde: Date) async throws -> [ArquivoNovo],
-        rotinas: @escaping @Sendable () async throws -> [Rotina]
+        agenda: @escaping @Sendable (DateInterval) async throws -> [Compromisso],
+        emails: @escaping @Sendable (_ desde: Date) async throws -> [Trecho],
+        estado: @escaping @Sendable () async throws -> Estado,
+        arquivos: @escaping @Sendable (_ desde: Date) async throws -> [ArquivoNovo],
+        rotinas: @escaping @Sendable () async throws -> [Rotina],
+        pendencias: (@Sendable () async throws -> Pendencias)? = nil,
+        episodios: @escaping @Sendable () async throws -> Episodios = { Episodios() },
+        objetivos: @escaping @Sendable () async throws -> [Objetivo] = { [] },
+        pedidos: @escaping @Sendable () async throws -> [PedidoDaPessoa] = { [] },
+        itensParaRevisar: @escaping @Sendable () async throws -> Int = { 0 },
+        projetosConhecidos: @escaping @Sendable () async -> [Repositorio] = { [] },
+        guardarEpisodio: @escaping @Sendable (Episodio) async -> Void = { _ in }
     ) {
         self.agenda = agenda
         self.emails = emails
         self.estado = estado
         self.arquivos = arquivos
         self.rotinas = rotinas
+        self.pendencias = pendencias
+        self.episodios = episodios
+        self.objetivos = objetivos
+        self.pedidos = pedidos
+        self.itensParaRevisar = itensParaRevisar
+        self.projetosConhecidos = projetosConhecidos
+        self.guardarEpisodio = guardarEpisodio
     }
 }
 
@@ -44,14 +67,17 @@ struct Panorama: Sendable {
     static let maximoDoEmail = 800
     static let maximoDeArquivos = 30
 
-    private enum Parte: String { case agenda, email, agente, arquivo }
+    private enum Parte: String { case agenda, email, agente, arquivo, pendencia, seguimento }
 
     var compromissos: [Compromisso] = []
-    /// Só os que ele ainda não viu, como as duas listas seguintes.
+    /// Só os que ele ainda não viu, como as listas seguintes.
     var emails: [Trecho] = []
     var registros: [Registro] = []
     var arquivos: [ArquivoNovo] = []
     var rotinas: [Rotina] = []
+    var pendenciasNovas: [Pendencia] = []
+    var seguimentos: [(pendencia: Pendencia, dias: Int)] = []
+    var colecaoDePendencias = Pendencias()
     /// Os que não couberam.
     var emailsAMais = 0
     /// Tudo o que ele tem, para a próxima vez saber o que mudou.
@@ -59,9 +85,16 @@ struct Panorama: Sendable {
     private(set) var temNovidade = false
 
     /// Vai como dado pessoal: a conversa que sair daqui nasce trancada.
-    var pessoal: Bool { !compromissos.isEmpty || !emails.isEmpty }
+    var pessoal: Bool {
+        !compromissos.isEmpty || !emails.isEmpty
+            || pendenciasNovas.contains(where: \.pessoal)
+            || seguimentos.contains { $0.pendencia.pessoal }
+    }
 
-    static func olhar(_ fontes: FontesDoPanorama, conhecidas: Set<String>, ultima: Date?, agora: Date) async -> Panorama {
+    static func olhar(
+        _ fontes: FontesDoPanorama, conhecidas: Set<String>, ultima: Date?, agora: Date,
+        seguimentoEmDias: Int = 3, fuso: TimeZone = .autoupdatingCurrent
+    ) async -> Panorama {
         var panorama = Panorama()
         // Um e-mail pode chegar ao índice bem depois da data dele, então a janela cobre sempre um dia. As marcas evitam repetir.
         let desde = max(min(ultima ?? agora, agora.addingTimeInterval(-86_400)), agora.addingTimeInterval(-3 * 86_400))
@@ -113,6 +146,28 @@ struct Panorama: Sendable {
             panorama.arquivos = Array(try await fontes.arquivos(desde).filter { marcar(.arquivo, "\($0.pasta)/\($0.nome)") }.prefix(maximoDeArquivos))
         } catch { manter(.arquivo) }
 
+        if let lerPendencias = fontes.pendencias {
+            do {
+                let colecao = try await lerPendencias()
+                panorama.colecaoDePendencias = colecao
+                let visiveis = colecao.visiveis(em: agora)
+                for item in visiveis {
+                    if case .vigia = item.procedencia.origem {
+                        if marcar(.pendencia, item.id.uuidString) { panorama.pendenciasNovas.append(item) }
+                    }
+                    if item.tipo == .meDevem {
+                        let dias = colecao.diasDeEspera(item, em: agora, fuso: fuso)
+                        if dias > seguimentoEmDias, marcar(.seguimento, item.id.uuidString) {
+                            panorama.seguimentos.append((item, dias))
+                        }
+                    }
+                }
+            } catch {
+                manter(.pendencia)
+                manter(.seguimento)
+            }
+        }
+
         // Só para ele não propor o que já existe: quem mexe nas rotinas é você, e isso não é novidade.
         panorama.rotinas = ((try? await fontes.rotinas()) ?? []).filter(\.ativa)
         return panorama
@@ -126,7 +181,7 @@ struct Panorama: Sendable {
     /// Menos os e-mails, que vão numerados.
     func texto(em agora: Date, fuso: TimeZone) -> String {
         func lista(_ titulo: String, _ linhas: [String]) -> String { "\(titulo): " + (linhas.isEmpty ? "nada" : "\n" + linhas.map { "- \($0)" }.joined(separator: "\n")) }
-        return [
+        var blocos = [
             lista("Agenda das próximas \(Int(Self.horasDeAgenda)) horas", compromissos.map { compromisso in
                 var partes = [compromisso.diaInteiro ? "Dia inteiro" : "\(Rotina.quando(compromisso.inicio, agora: agora, fuso: fuso)), por \(Int(compromisso.fim.timeIntervalSince(compromisso.inicio) / 60)) minutos"]
                 partes[0] += ": \(Self.emUmaLinha(compromisso.titulo, 200))"
@@ -138,7 +193,18 @@ struct Panorama: Sendable {
             lista("O que o agente dos repositórios fez", registros.prefix(15).map(Consultas.apresentar)),
             lista("Arquivos novos, só os nomes", arquivos.map { "\($0.pasta): \(Self.emUmaLinha($0.nome, 200))" }),
             lista("Rotinas que já existem", rotinas.map { "\($0.tipo.rawValue) \"\($0.titulo)\", \($0.horario(agora: agora, fuso: fuso))" }),
-        ].joined(separator: "\n\n")
+        ]
+        if !pendenciasNovas.isEmpty {
+            blocos.append(lista("Pendências novas percebidas pelo Vigia", pendenciasNovas.map {
+                Materiais.apresentar($0, em: colecaoDePendencias, agora: agora, fuso: fuso)
+            }))
+        }
+        if !seguimentos.isEmpty {
+            blocos.append(lista("Seguimentos aguardando resposta", seguimentos.map { item in
+                Materiais.apresentar(item.pendencia, em: colecaoDePendencias, agora: agora, fuso: fuso)
+            }))
+        }
+        return blocos.joined(separator: "\n\n")
     }
 
     private static func emUmaLinha(_ texto: String, _ maximo: Int) -> String {
@@ -149,5 +215,13 @@ struct Panorama: Sendable {
     func guardar(em vestigios: inout Vestigios) {
         for compromisso in compromissos { for texto in [compromisso.titulo, compromisso.local, compromisso.notas] + compromisso.participantes { vestigios.guardar(texto) } }
         for email in emails { for texto in [email.titulo, email.texto] { vestigios.guardar(texto) } }
+        for pendencia in pendenciasNovas where pendencia.pessoal {
+            vestigios.guardar(pendencia.titulo)
+            vestigios.guardar(pendencia.detalhe)
+        }
+        for item in seguimentos where item.pendencia.pessoal {
+            vestigios.guardar(item.pendencia.titulo)
+            vestigios.guardar(item.pendencia.detalhe)
+        }
     }
 }

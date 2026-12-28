@@ -10,7 +10,8 @@ struct ServidorDoChat: ServidorEmbutido {
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
         .tarefas: [visivel(proporTarefa)], .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
-        .rotinas: [visivel(criarRotina)], .avisos: [visivel(avisar), visivel(nadaNovo)],
+        .rotinas: [visivel(criarRotina)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
+        .avisos: [visivel(avisar), visivel(nadaNovo)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -66,8 +67,45 @@ struct ServidorDoChat: ServidorEmbutido {
                     // Sem dizer, é uma vez só: repetir por engano incomoda mais.
                     umaVez: argumentos["repete"].comoLogico != true, fim: ate
                 )))
+            case "ver_pendencias":
+                return Self.texto(try await ferramentas.verPendencias(pessoais: argumentos["pessoais"].comoLogico == true))
+            case "mudar_pendencia":
+                guard let acao = PedidoDePendencia.Acao(rawValue: campo("acao")) else {
+                    return Self.texto("A `acao` é `abrir`, `concluir`, `adiar` ou `descartar`.", erro: true)
+                }
+                let tipoTexto = campo("tipo")
+                let tipo: Pendencia.Tipo?
+                if tipoTexto.isEmpty {
+                    tipo = nil
+                } else if let valido = Pendencia.Tipo(rawValue: tipoTexto) {
+                    tipo = valido
+                } else {
+                    return Self.texto("O `tipo` é `euDevo`, `meDevem`, `prazo` ou `revisar`.", erro: true)
+                }
+                let prazo = try Self.dia(campo("prazo"), campo: "prazo", calendario: calendario)
+                let ate = try Self.dia(campo("ate"), campo: "ate", calendario: calendario)
+                let pessoas = argumentos["pessoas"].comoLista.compactMap(\.comoTexto)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                let idTexto = campo("id")
+                let tituloTexto = campo("titulo")
+                let detalheTexto = campo("detalhe")
+                let projetoTexto = campo("projeto")
+                let motivoTexto = campo("motivo")
+                return Self.texto(try await ferramentas.mudarPendencia(PedidoDePendencia(
+                    acao: acao,
+                    id: idTexto.isEmpty ? nil : idTexto,
+                    tipo: tipo,
+                    titulo: tituloTexto.isEmpty ? nil : tituloTexto,
+                    detalhe: detalheTexto.isEmpty ? nil : detalheTexto,
+                    prazo: prazo,
+                    pessoas: pessoas,
+                    projeto: projetoTexto.isEmpty ? nil : projetoTexto,
+                    ate: ate,
+                    motivo: motivoTexto.isEmpty ? nil : motivoTexto
+                )))
             case "avisar":
-                return Self.texto(try await ferramentas.avisar(campo("titulo"), campo("mensagem")))
+                let assunto = campo("assunto")
+                return Self.texto(try await ferramentas.avisar(campo("titulo"), campo("mensagem"), assunto: assunto.isEmpty ? nil : assunto))
             case "nada_novo":
                 return Self.texto(try await ferramentas.nadaNovo(campo("motivo")))
             default:
@@ -205,10 +243,99 @@ struct ServidorDoChat: ServidorEmbutido {
                     "type": "string", "maxLength": .numero(Double(Aviso.maximoDaMensagem)),
                     "description": "O aviso completo, em Markdown, com a fonte. O começo aparece na notificação.",
                 ],
+                "assunto": [
+                    "type": "string", "enum": .lista(Assunto.allCases.map { .texto($0.rawValue) }),
+                    "description": "Tema do aviso, para respeitar o que a pessoa prefere receber.",
+                ],
             ],
             "required": ["titulo", "mensagem"],
         ],
     ]
+
+    private static let verPendencias: JSON = [
+        "name": "ver_pendencias",
+        "description": "Lista as pendências abertas no Livro do app. Passe `pessoais: true` só quando a pergunta precisar das pendências de e-mail ou agenda.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "pessoais": [
+                    "type": "boolean",
+                    "description": "Verdadeiro para incluir pendências pessoais (e-mail, agenda ou conversas pessoais). Padrão: falso.",
+                ],
+            ],
+        ],
+        "annotations": ["readOnlyHint": true],
+    ]
+
+    private static let mudarPendencia: JSON = [
+        "name": "mudar_pendencia",
+        "description": "Abre, conclui, adia ou descarta uma pendência no Livro do app. Use `P1`, `P2`… ou o id devolvido por `ver_pendencias`.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "acao": [
+                    "type": "string", "enum": ["abrir", "concluir", "adiar", "descartar"],
+                    "description": "O que fazer no Livro de pendências.",
+                ],
+                "id": [
+                    "type": "string",
+                    "description": "Código curto (`P1`…) ou id da pendência, em `concluir`, `adiar` e `descartar`.",
+                ],
+                "tipo": [
+                    "type": "string", "enum": ["euDevo", "meDevem", "prazo", "revisar"],
+                    "description": "Tipo da pendência ao `abrir`. Padrão: `euDevo`.",
+                ],
+                "titulo": [
+                    "type": "string", "maxLength": .numero(Double(Pendencia.maximoDoTitulo)),
+                    "description": "Resumo curto da pendência ao `abrir`.",
+                ],
+                "detalhe": [
+                    "type": "string", "maxLength": .numero(Double(Pendencia.maximoDoDetalhe)),
+                    "description": "Contexto extra ao `abrir`.",
+                ],
+                "prazo": [
+                    "type": "string",
+                    "description": "Data limite no formato AAAA-MM-DD.",
+                ],
+                "pessoas": [
+                    "type": "array", "items": ["type": "string"],
+                    "description": "Nomes das pessoas envolvidas.",
+                ],
+                "projeto": [
+                    "type": "string",
+                    "description": "Repositório `dono/repo`, se ligado a um projeto.",
+                ],
+                "ate": [
+                    "type": "string",
+                    "description": "Data até quando `adiar`, no formato AAAA-MM-DD.",
+                ],
+                "motivo": [
+                    "type": "string",
+                    "description": "Motivo curto em `concluir` ou `descartar`.",
+                ],
+            ],
+            "required": ["acao"],
+        ],
+    ]
+
+    private struct DataInvalida: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private static func dia(_ texto: String, campo: String, calendario: Calendar) throws -> Date? {
+        guard !texto.isEmpty else { return nil }
+        let partes = texto.split(separator: "-")
+        guard partes.count == 3, partes[0].count == 4, partes[1].count == 2, partes[2].count == 2,
+              let ano = Int(partes[0]), let mes = Int(partes[1]), let dia = Int(partes[2]),
+              let data = calendario.date(from: DateComponents(year: ano, month: mes, day: dia)),
+              calendario.component(.year, from: data) == ano,
+              calendario.component(.month, from: data) == mes,
+              calendario.component(.day, from: data) == dia
+        else {
+            throw DataInvalida(description: "O campo `\(campo)` precisa estar no formato AAAA-MM-DD.")
+        }
+        return data
+    }
 
     private static let nadaNovo: JSON = [
         "name": "nada_novo",

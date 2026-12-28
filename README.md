@@ -44,7 +44,7 @@ O botão **Deixar o assistente usar o Mac e a internet** vem ligado. O que ele l
 ## As telas
 
 - **Agente Proativo** é a janela principal, onde você [conversa](#conversar). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta as [conexões](#conexões), a [memória e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
+- **Ajustes** (⌘,) junta as [conexões](#conexões), as [pendências](#pendências-e-vigia), a [memória em camadas e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa e os momentos](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
@@ -77,8 +77,10 @@ Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, a
 
 | Ferramenta       | O que faz                                          | Limite                                    |
 | ---------------- | -------------------------------------------------- | ----------------------------------------- |
-| `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail nem agenda              |
-| `buscar_pessoal` | busca nos e-mails e na agenda                      | tranca a conversa, como explicado abaixo  |
+| `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail, agenda nem diário pessoal |
+| `buscar_pessoal` | busca nos e-mails, na agenda e no diário pessoal   | tranca a conversa, como explicado abaixo  |
+| `ver_pendencias` | lista pendências abertas no Livro do app           | pessoais ficam de fora por padrão; pedir pessoais tranca a conversa |
+| `mudar_pendencia`| abre, conclui, adia ou descarta uma pendência      | mostra nota com **Desfazer**; em conversa trancada/suspeita nasce sugerida |
 | `ver_agente`     | fila, tarefa atual e histórico                     | de issues de gente de fora, só o endereço |
 | `propor_tarefa`  | mostra um cartão com a tarefa                      | só para os repositórios do `config.json`  |
 
@@ -99,9 +101,14 @@ Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Applicatio
 ```json
 "assistente": {
   "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 },
-  "iniciativa": { "intervaloEmMinutos": 30, "de": "08:00", "ate": "20:00", "chamadasPorDia": 3 },
+  "iniciativa": {
+    "intervaloEmMinutos": 30, "de": "08:00", "ate": "20:00", "chamadasPorDia": 3,
+    "manha": "30 8 * * 1-5", "fimDoDia": "0 18 * * 1-5", "semana": "0 17 * * 5",
+    "antecedenciaEmMinutos": 60, "preparacoesPorDia": 4
+  },
   "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 }
-}
+},
+"pendencias": { "seguimentoEmDias": 3 }
 ```
 
 ### O Mac
@@ -180,29 +187,54 @@ As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, a 
 
 A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
 
+### Pendências e Vigia
+
+A aba **Pendências**, em **Ajustes**, acompanha compromissos que têm fim: o que você ficou de fazer (`Eu devo`), o que ficaram de te devolver (`Me devem`), prazos (`Prazo`) e PRs esperando revisão (`Revisão`). Os itens aparecem em seis grupos: **Para confirmar**, **Atrasadas**, **Hoje**, **Esperando resposta** (com os dias úteis de espera), **Próximas** e **Feitas nos últimos 7 dias**, com ações próprias para cada situação (**Confirmar**, **Feita**, **Adiar**, **Editar**, **Descartar** e **Reabrir**).
+
+- **Vigia.** A cada 30 minutos (ou quando você clica em **Conferir agora**), ele confere os e-mails no índice, a agenda dos próximos 14 dias e os PRs no GitHub usando **só regras em código neste Mac**, sem chamar nenhum motor de IA. Quando a outra parte responde um e-mail ou um PR é fechado/aceito, a pendência fecha sozinha; quando você descarta uma, a mesma chave nunca reabre.
+- **Nas conversas e no Consolidador.** Você pode pedir no chat para anotar, concluir ou adiar pendências (`ver_pendencias` / `mudar_pendencia`), sempre com uma nota inline e **Desfazer**. O Consolidador também percebe pendências novas ou resolvidas; quando vêm de uma leitura (e-mail, página) ou de conversa trancada, nascem em **Para confirmar** (sugeridas), marcadas como pessoais e com confiança baixa.
+- **Privacidade e desligamento.** As pendências ficam em `conhecimento/pendencias.json` (permissão 0600, protegido na leitura e na escrita) e são podadas 90 dias após concluídas ou descartadas. **Acompanhar pendências** nasce ligado, mas o Vigia só roda com o assistente ligado em **Conexões**. O prazo para um e-mail sem resposta virar seguimento muda em `"pendencias": { "seguimentoEmDias": 3 }`.
+
 ### Iniciativa
 
-O assistente também pode te chamar sem você pedir. Vem desligado: ligue em **Ajustes** › **Iniciativa**.
+O assistente pode te ajudar em **Momentos** marcados e em **Chamadas livres** sem você pedir. Todos nascem desligados: ligue cada um em **Ajustes** › **Iniciativa**.
 
-A cada 30 minutos, das 8h às 20h, o app monta em código um panorama do que mudou:
+**Momentos** (cada um com seu botão e horário em português; não consomem o limite diário da Chamada livre):
+
+- **Resumo da manhã** (`30 8 * * 1-5`, tolerância de 3h): junta agenda do dia, pendências que vencem hoje ou atrasadas, seguimentos, PRs aguardando revisão e entregas do agente desde o último resumo, abrindo com as contagens exatas.
+- **Preparação de reunião** (até `antecedenciaEmMinutos` = 60 min antes, até `preparacoesPorDia` = 4 por dia): para reuniões com participantes dentro da janela da iniciativa, reúne episódios anteriores, pendências e e-mails ligados. Duas recusas seguidas (**Agora não** ou **Não ajudou**) silenciam aquela série de reuniões por 30 dias.
+- **Fechamento do dia** (`0 18 * * 1-5`, tolerância de 3h): reúne entregas, decisões, pendências feitas hoje e o que vence amanhã; quando envia um aviso, guarda um episódio `dia` no Diário.
+- **Revisão da semana** (`0 17 * * 5`, tolerância de 24h): cruza objetivos com pendências, episódios e tarefas (marcando objetivos parados há 14 dias), soma horas por título na agenda, aponta quantos itens aguardam revisão e sugere até 3 padrões repetidos nas suas conversas que podem virar rotina.
+
+Se o Material de um Momento está vazio, o horário é gasto sem chamar o Claude. Se o plano passar do teto, a ocorrência espera renovar dentro da tolerância.
+
+**Chamada livre.** A cada 30 minutos, das 8h às 20h, o app monta em código um panorama do que mudou:
 
 - a agenda das próximas 12 horas. Uma reunião conta como novidade quando aparece e de novo quando faltam 2 horas;
 - os e-mails que chegaram, até 15, com o começo de cada um. Os que você enviou ficam de fora;
+- pendências novas abertas pelo Vigia e seguimentos que passaram de `seguimentoEmDias`;
 - o que o agente fez nos repositórios, sem o texto de quem é de fora;
 - o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
 - as rotinas que já existem e o que ele já te disse.
 
-Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, como um resumo para a reunião das 15h, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se o panorama tinha e-mail ou agenda, a conversa nasce trancada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
+Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), a conversa nasce trancada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
 
-**Agora não** faz a sugestão não voltar: ele fica sabendo nas próximas vezes, e o app barra outra com o mesmo título. Dá para responder depois, na mesma aba, que lista as vezes em que ele te chamou e diz por que ficou quieto da última.
+**O que ele aprendeu (Preferências).** No topo das conversas abertas por uma chamada aparecem os botões **Útil** e **Não ajudou**. Junto com abrir a conversa, responder, **Agora não** e ignorar por 24 horas, essas reações calculam em código no Mac (com meia-vida de 30 dias nos últimos 60 dias):
+
+- assuntos silenciados por 14 dias quando você recusa 3 vezes seguidas sem sinal positivo;
+- faixas do dia evitadas na Chamada livre (manhã, tarde ou noite) quando você recusa 4 vezes seguidas com interesse abaixo de 0,25;
+- limite diário ajustado automaticamente de acordo com o quanto você aproveita as chamadas;
+- aviso para desligar um Momento recusado 5 vezes seguidas.
+
+A seção **O que ele aprendeu** explica cada ajuste em português e traz **Esquecer o que aprendeu**, que zera o histórico de preferências a partir dali. Nada dessas preferências vai para o Gemini nem para a OpenAI.
 
 Para não gastar a sua cota nem a sua atenção:
 
-- são até `chamadasPorDia` por dia (3). Depois da última, ele não pensa mais até o dia seguinte;
+- são até `chamadasPorDia` chamadas livres por dia (3, ajustável pelas Preferências). Depois da última, ele não pensa mais até o dia seguinte;
 - com o plano do Claude acima de `usoMaximoDoPlano`, espera ele renovar;
-- a iniciativa e as rotinas usam o Claude uma de cada vez, e as rotinas têm preferência.
+- a iniciativa (Momentos e Chamada livre) e as rotinas usam o Claude uma de cada vez, dormindo até o próximo horário devido.
 
-O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. O que ele já viu e o que você dispensou ficam em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
+O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. Um cron errado nos Momentos aparece como erro na aba Iniciativa e deixa os Momentos parados. Tudo fica em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
 
 ### Permissões
 
@@ -254,7 +286,9 @@ Depois de mudar o `config.json`, reabra o app.
 | O assistente inteiro         | o botão em **Ajustes** › **Conexões**. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
 | Só a pesquisa na internet    | **Sair**, no ChatGPT, em **Ajustes** › **Conexões**. Os subagentes do GPT desligam junto, e ele ainda abre páginas            |
 | O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o assistente                                                           |
-| A iniciativa                 | **Ajustes** › **Iniciativa**                                                                                                 |
+| A iniciativa e os momentos   | cada Momento e a Chamada livre têm seu próprio botão em **Ajustes** › **Iniciativa**                                         |
+| O aprendizado das reações    | **Esquecer o que aprendeu**, em **Ajustes** › **Iniciativa**                                                                 |
+| O acompanhamento de pendências | **Acompanhar pendências**, em **Ajustes** › **Pendências**                                                                 |
 | Uma rotina                   | **Pausar** ou **Apagar**, em **Ajustes** › **Rotinas**                                                                       |
 | O que ele faz sem perguntar  | **Esquecer tudo**, em **Ajustes** › **Permissões**. O que o revisor achar seguro ainda passa: sem a chave do Gemini, nem isso |
 | O que ele sabe de você       | edite ou use **Apagar memória…**, em **Ajustes** › **Memória**                                                               |
@@ -269,14 +303,14 @@ Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os
 
 | Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md` e tudo o que o Claude ler para responder: memória, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código e só as seções de trabalho do `MEMORIA.md` (nunca `SOUL.md`). Na consolidação e na revisão da personalidade, as conversas novas (e as Leituras só na consolidação da memória) | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, na iniciativa, no Consolidador e no Lapidador |
-| Google (Gemini Decisions)    | a ação e as suas mensagens, para o [revisor](#revisor), o texto que chega da internet e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes)                                | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
-| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem                                                                                                  | com o login do ChatGPT                                                               |
+| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto, pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nos Momentos, na Chamada livre, no Consolidador e no Lapidador |
+| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos e na iniciativa), para o [revisor](#revisor), o texto que chega da internet e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
+| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com o login do ChatGPT                                                               |
 | O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login                                                                                                                                    | quando ele abre uma página                                                           |
-| GitHub                       | os branches e os PRs das tarefas                                                                                                                                                       | quando uma tarefa termina com mudanças                                               |
+| GitHub                       | os branches e os PRs das tarefas, e leitura de status de PRs e revisões pedidas pelo Vigia                                                                                             | quando uma tarefa termina com mudanças ou o Vigia confere pendências                 |
 | Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
 
-O índice, a triagem, o aprendizado do perfil e os lembretes rodam no próprio Mac.
+O índice, o Vigia, a triagem, o aprendizado rápido do perfil, as preferências e os lembretes rodam no próprio Mac.
 
 ## Subagentes
 
@@ -404,24 +438,27 @@ Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a ab
 
 ### Memória e Personalidade
 
-Dois arquivos em Markdown, em `~/Library/Application Support/AgenteProativo/conhecimento/` (permissão 0600, fora do alcance das ferramentas do assistente e do sandbox), entram no começo de cada conversa:
+Os arquivos de memória e personalidade ficam em `~/Library/Application Support/AgenteProativo/conhecimento/` (permissão 0600, fora do alcance das ferramentas do assistente e do sandbox):
 
-- **`MEMORIA.md`**: tudo o que o assistente sabe de você — Fatos, Gostos, O que irrita, Rotina, Pessoas importantes, Objetivos, Compromissos, Trabalho e "Trabalho, das suas notas". Substitui o `perfil.json`.
-- **`SOUL.md`**: a personalidade do assistente — Fixo, Princípios, Jeito de falar e Limites. As regras de segurança do app sempre valem mais do que o `SOUL.md`. A seção **Fixo** só você muda.
+- **`MEMORIA.md` (aba Memória › Você)**: o que o assistente sabe de você — Fatos, Gostos, O que irrita, Como se comunica, Rotina, Pessoas importantes, Objetivos, Compromissos, Trabalho e "Trabalho, das suas notas". Substitui o `perfil.json`.
+- **`projetos/<dono>/<repo>.md` (aba Memória › Projetos)**: memória separada por repositório (até 20.000 caracteres; até 8.000 entram nas tarefas daquele projeto). Guarda Objetivos, Arquitetura e Decisões (mudados só com a sua palavra) e as seções operacionais **Funcionou**, **Falhou** e **Precisou de você** (até 20 tópicos por seção), alimentadas automaticamente pelas lições das tarefas do agente, pelas recusas em aprovações, pelo **Desfazer** e pelo desfecho dos PRs no GitHub.
+- **`diario.json` (aba Memória › Diário)**: memória episódica com data (decisões, combinados, reuniões, conversas e fechamentos do dia), guardada por 365 dias (até 2.000 itens) e indexada no índice local separando episódios de trabalho e episódios pessoais. Você pode **Corrigir** ou **Esquecer** qualquer episódio.
+- **Procedência e Revisar (`MEMORIA.procedencia.json` e `<repo>.procedencia.json`)**: todo tópico tem origem, datas, **Confiança** (baixa, média ou alta) e data de revisão. Uma leitura nunca sobrescreve um tópico de Confiança alta — vira uma **Sugestão guardada**. A sub-aba **Revisar** reúne tudo o que venceu, tem confiança baixa ou tem sugestões guardadas, com **Confirmar**, **Corrigir**, **Esquecer**, **Aceitar** e **Recusar**, além do botão **Ver a procedência de tudo**. Se o arquivo `.procedencia.json` corromper, ele é renomeado para `.estragado` e reconstruído a partir do Markdown.
+- **`SOUL.md` (aba Personalidade)**: a personalidade do assistente — Fixo, Princípios, Jeito de falar e Limites. As regras de segurança do app sempre valem mais do que o `SOUL.md`. A seção **Fixo** só você muda.
 
 Em **Ajustes** › **Memória** e **Ajustes** › **Personalidade**, você vê e edita os arquivos inteiros, abre no seu editor padrão com **Abrir no editor**, acompanha as mudanças recentes com **Desfazer** e, na aba Personalidade, pode voltar a qualquer uma das últimas 30 versões (**Voltar a esta versão**). Se o arquivo mudou no disco enquanto você editava, salvar oferece **Recarregar** ou **Sobrescrever** sem perder nada. Todas as mudanças automáticas mexem por tópico e preservam o resto do arquivo byte a byte.
 
 **Apresentação.** Enquanto o `MEMORIA.md` não tem nenhum tópico, a aba Memória começa com cinco perguntas curtas e sugestões da agenda e das notas. Para repetir, use **Refazer apresentação**. **Apagar memória…** volta ao modelo inicial, limpa o histórico de versões e descarta as leituras em memória.
 
-**Aprender nas conversas e Consolidador.** Depois de cada resposta, o modelo da Apple anota fatos rápidos no próprio Mac ("Anotei: … · Desfazer"). Depois que a conversa fica parada (Descanso) ou quando o app abre, o **Consolidador** pede ao Claude (respeitando `usoMaximoDoPlano`, sem ferramentas) mudanças em JSON para atualizar o `MEMORIA.md` a partir das mensagens, decisões em cartões e leituras da conversa (guardadas só na memória, até 30.000 caracteres). Fatos vindos de leitura recebem procedência (`Isso veio de …, registrado em …`) e nunca entram nas seções de trabalho; `"Trabalho, das suas notas"` é intocável; conversas que leram texto suspeito enviam só as suas mensagens. Acima de 45.000 caracteres ele pede para condensar tópicos parecidos e remover vencidos.
+**Aprender nas conversas e Consolidador.** Depois de cada resposta, o modelo da Apple anota fatos rápidos no próprio Mac ("Anotei: … · Desfazer"). Depois que a conversa fica parada (Descanso) ou quando o app abre, o **Consolidador** pede ao Claude (respeitando `usoMaximoDoPlano`, sem ferramentas) mudanças em JSON para atualizar `MEMORIA.md`, até 3 memórias de projetos citados, o Livro de pendências (recebendo até 40 abertas) e o Diário de episódios. Fatos de leitura nunca vão para projetos nem sobrescrevem tópicos de Confiança alta, e pendências/episódios vindos de leitura ou conversa trancada nascem marcados como pessoais e com confiança baixa. Acima de 45.000 caracteres no `MEMORIA.md` (ou 15.000 em um projeto), ele pede para condensar tópicos parecidos e remover vencidos.
 
 **Lapidador (personalidade).** Depois de uma passada do Consolidador, se passaram pelo menos 24 horas (configurável) e há conversas novas sem texto suspeito, o **Lapidador** revisa o `SOUL.md` só com as suas mensagens e respostas do assistente — sem leituras nem `MEMORIA.md`, sem tocar na seção **Fixo** e descartando a revisão inteira se o arquivo passaria de 6.000 caracteres. Quando muda algo, chega uma notificação com o resumo.
 
 | Vai para                        | O quê                                                                                                                               |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Conversas, rotinas e iniciativa | `SOUL.md` (até 6.000 caracteres) e `MEMORIA.md` (até 60.000 caracteres), limpos de comentários, seções vazias, segredos e marcas    |
-| Tarefas do agente e índice      | só as seções de trabalho ("Trabalho" e "Trabalho, das suas notas", até 15.000 caracteres), nunca o `SOUL.md`                        |
-| Gemini (revisor) e OpenAI (busca) | nada — nem `MEMORIA.md` nem `SOUL.md` saem para eles                                                                              |
+| Conversas, rotinas e iniciativa | `SOUL.md` (até 6.000 caracteres), `MEMORIA.md` (até 60.000 caracteres), preferências e o que for consultado de projetos, diário e pendências |
+| Tarefas do agente e índice      | só as seções de trabalho do `MEMORIA.md` (até 15.000 caracteres) e a memória do próprio projeto (até 8.000 caracteres); nunca `SOUL.md`, pendências, episódios pessoais nem preferências |
+| Gemini (revisor) e OpenAI (busca) | nada — nem `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências saem para eles                       |
 
 Ajustes opcionais no `config.json`:
 

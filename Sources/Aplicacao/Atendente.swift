@@ -14,7 +14,7 @@ public protocol ArquivoDeChats: Sendable {
 /// Uma resposta por vez. As travas estão aqui, em código: nada que o Claude leia ou escreva consegue passar por elas.
 public actor Atendente {
     public enum Atividade: Hashable, Sendable {
-        case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo, agendando
+        case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo, agendando, pendencias
         /// O que ele está fazendo no Mac, pronto para mostrar: "Lendo ~/Downloads".
         case noMac(String)
         /// Na internet, com o site que está abrindo. Nulo quando pesquisa.
@@ -50,6 +50,8 @@ public actor Atendente {
         var recados: [String] = []
         /// O que ele leu de pessoal nesta sessão. Só na memória.
         var vestigios = Vestigios()
+        /// As pendências numeradas (`P1`…) mostradas por `ver_pendencias` nesta sessão.
+        var pendenciasNumeradas: [String: Pendencia.ID] = [:]
     }
 
     private let motor: any MotorDeConversa
@@ -62,6 +64,8 @@ public actor Atendente {
     private let caderno: Caderno?
     /// A personalidade (SOUL.md), lida do disco ao abrir cada sessão nova.
     private let personalidade: Personalidade?
+    /// Sem ele, as ferramentas `ver_pendencias` e `mudar_pendencia` ficam de fora.
+    private let livro: Livro?
     /// Sem ele, a memória só muda pela janela e pelo consolidador.
     private let aprendiz: (any Aprendiz)?
     /// Sem ele, o chat não alcança arquivos nem Terminal.
@@ -72,6 +76,7 @@ public actor Atendente {
     private let agendador: Agendador?
     private let prazo: Duration
     private let agora: @Sendable () -> Date
+    private let fuso: @Sendable () -> TimeZone
     /// Avisado quando o processo do Claude é solto no descanso (10 min parado ou janela fechada).
     private let aoDescansar: (@Sendable () async -> Void)?
 
@@ -92,9 +97,10 @@ public actor Atendente {
     public init(
         motor: any MotorDeConversa, consultas: Consultas, arquivo: any ArquivoDeChats, repositorios: [Repositorio], pasta: URL,
         criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
-        caderno: Caderno? = nil, personalidade: Personalidade? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
+        caderno: Caderno? = nil, personalidade: Personalidade? = nil, livro: Livro? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         navegador: Navegador? = nil, agendador: Agendador? = nil, prazo: Duration = .seconds(300),
         leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
         aoDescansar: (@Sendable () async -> Void)? = nil
     ) {
         self.mac = mac
@@ -108,10 +114,12 @@ public actor Atendente {
         self.criarTarefa = criarTarefa
         self.caderno = caderno
         self.personalidade = personalidade
+        self.livro = livro
         self.aprendiz = aprendiz
         self.prazo = prazo
         leiturasPorConversa = leituras
         self.agora = agora
+        self.fuso = fuso
         self.aoDescansar = aoDescansar
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         do {
@@ -269,6 +277,28 @@ public actor Atendente {
         guardar(id)
     }
 
+    /// Volta a Pendência ao estado de antes da mudança feita na conversa, se ela ainda está igual.
+    public func desfazerPendencia(_ mudancaId: MudancaNaPendencia.ID, em id: Chat.ID) async {
+        guard let livro,
+              let mudanca = posicao(id).flatMap({ retrato.chats[$0].mensagens.compactMap(\.pendencias).joined().first { $0.id == mudancaId } }),
+              !mudanca.desfeita
+        else { return }
+        do {
+            let voltou = try await livro.desfazer(mudanca)
+            mudar(id) { chat in
+                for m in chat.mensagens.indices {
+                    guard let lugar = chat.mensagens[m].pendencias?.firstIndex(where: { $0.id == mudancaId }) else { continue }
+                    chat.mensagens[m].pendencias?[lugar].desfeita = true
+                }
+            }
+            if voltou { sessoes[id]?.recados.append("A pessoa desfez a mudança na pendência \"\(mudanca.depois.titulo)\".") }
+            retrato.erro = voltou ? nil : "Você mudou essa pendência depois, então ela ficou como está. Corrija em Ajustes › Pendências."
+        } catch {
+            retrato.erro = "Não consegui desfazer: \(error)"
+        }
+        guardar(id)
+    }
+
     /// Uma rotina tem o que contar: a mensagem entra na conversa dela, que nasce no primeiro aviso. Devolve qual é.
     /// Lança quando não dá para gravar, e aí nada aparece.
     @discardableResult
@@ -412,8 +442,10 @@ public actor Atendente {
     }
 
     private var capacidades: Set<CapacidadeDoChat> {
-        guard mac != nil else { return [.tarefas] }
-        var capacidades: Set<CapacidadeDoChat> = [.tarefas, .mac]
+        var capacidades: Set<CapacidadeDoChat> = [.tarefas]
+        if livro != nil { capacidades.formUnion([.pendencias, .mudarPendencias]) }
+        guard mac != nil else { return capacidades }
+        capacidades.insert(.mac)
         if let navegador { capacidades.formUnion(navegador.pesquisa ? [.paginas, .pesquisa] : [.paginas]) }
         if agendador != nil { capacidades.insert(.rotinas) }
         return capacidades
@@ -431,6 +463,7 @@ public actor Atendente {
             case "ver_agente": .vendoAgente
             case "propor_tarefa": .propondo
             case "criar_rotina": .agendando
+            case "ver_pendencias", "mudar_pendencia": .pendencias
             case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
             case "pesquisar": .naWeb(nil)
             // O aviso pode chegar depois de `abrirPagina`, que já disse o site ou já espera você.
@@ -686,9 +719,113 @@ public actor Atendente {
             try await atendente.buscarPessoal(pergunta, periodo: periodo, limite: limite, em: chat)
         }
         func verAgente() async throws -> String { await atendente.consultas.agente() }
+        func verPendencias(pessoais: Bool) async throws -> String {
+            try await atendente.verPendencias(pessoais: pessoais, em: chat)
+        }
+        func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String {
+            try await atendente.mudarPendencia(pedido, em: chat)
+        }
         func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String {
             try await atendente.propor(repositorio, titulo, instrucoes, em: chat)
         }
+    }
+
+    private func verPendencias(pessoais: Bool, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let livro else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        let colecao = try await livro.ler()
+        try conferir(vez, id)
+
+        let lista = colecao.itens.filter { $0.situacao == .aberta && (!$0.pessoal || pessoais) }
+        guard !lista.isEmpty else { return "Nenhuma pendência aberta." }
+
+        if pessoais, lista.contains(where: \.pessoal) {
+            try trancar(id, senao: "Não consegui gravar a conversa, então não li as pendências pessoais.") { $0.marcarPessoal() }
+            for item in lista where item.pessoal {
+                sessoes[id]?.vestigios.guardar(item.titulo)
+                sessoes[id]?.vestigios.guardar(item.detalhe)
+            }
+        }
+
+        var mapa: [String: Pendencia.ID] = [:]
+        var linhas: [String] = []
+        let instante = agora()
+        let fusoAtual = fuso()
+        for (indice, item) in lista.enumerated() {
+            let codigo = "P\(indice + 1)"
+            mapa[codigo] = item.id
+            linhas.append("[\(codigo)] \(Materiais.apresentar(item, em: colecao, agora: instante, fuso: fusoAtual))")
+        }
+        sessoes[id]?.pendenciasNumeradas = mapa
+        return linhas.joined(separator: "\n")
+    }
+
+    private func mudarPendencia(_ pedido: PedidoDePendencia, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let livro else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }) else { throw CancellationError() }
+
+        let instante = agora()
+        let mudanca: MudancaNaPendencia
+        let descricao: String
+
+        switch pedido.acao {
+        case .abrir:
+            guard let tipo = pedido.tipo, let titulo = pedido.titulo, !titulo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw Recusa("Para abrir uma pendência, informe `tipo` e `titulo`.")
+            }
+            let desconfiada = chat.leuPessoal || chat.leuSuspeito == true
+            let nova = Pendencia(
+                tipo: tipo,
+                titulo: titulo,
+                detalhe: pedido.detalhe ?? "",
+                pessoas: pedido.pessoas,
+                projeto: pedido.projeto,
+                prazo: pedido.prazo,
+                desde: instante,
+                situacao: desconfiada ? .sugerida : .aberta,
+                pessoal: chat.leuPessoal,
+                procedencia: Procedencia(origem: .conversa([id]), registrado: instante, confianca: desconfiada ? .baixa : .media)
+            )
+            guard let aberta = try await livro.abrir(nova) else {
+                throw Recusa("Não consegui abrir a pendência: o título ficou vazio ou já existe uma igual.")
+            }
+            mudanca = MudancaNaPendencia(antes: nil, depois: aberta)
+            descricao = desconfiada
+                ? "Pendência sugerida (esperando confirmação): \(aberta.titulo)."
+                : "Pendência anotada: \(aberta.titulo)."
+
+        case .concluir, .adiar, .descartar:
+            guard let bruto = pedido.id?.trimmingCharacters(in: .whitespacesAndNewlines), !bruto.isEmpty else {
+                throw Recusa("Informe o código (`P1`…) ou o id da pendência.")
+            }
+            let alvo = sessoes[id]?.pendenciasNumeradas[bruto.uppercased()] ?? UUID(uuidString: bruto)
+            guard let alvo else { throw Recusa("Não encontrei a pendência \"\(bruto)\". Use `ver_pendencias` primeiro.") }
+
+            let acao: AcaoNaPendencia
+            switch pedido.acao {
+            case .concluir:
+                acao = .concluir(motivo: pedido.motivo)
+                descricao = "Pendência marcada como feita."
+            case .adiar:
+                guard let ate = pedido.ate else { throw Recusa("Informe a data `ate` para adiar a pendência.") }
+                acao = .adiar(ate: ate)
+                descricao = "Pendência adiada."
+            case .descartar:
+                acao = .descartar(motivo: pedido.motivo)
+                descricao = "Pendência descartada."
+            case .abrir:
+                throw Recusa("Ação inválida.")
+            }
+            mudanca = try await livro.aplicar(acao, em: alvo)
+        }
+
+        try conferir(vez, id)
+        mudarResposta(id) { $0.pendencias = ($0.pendencias ?? []) + [mudanca] }
+        guardar(id)
+        return "\(descricao) A pessoa vê o que mudou com Desfazer."
     }
 
     private func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?, em id: Chat.ID) async throws -> String {

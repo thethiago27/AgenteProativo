@@ -358,3 +358,150 @@ struct BuscadorDoChat: Buscador {
         }
     }
 }
+
+final class FichasFalsas: ArquivoDeFichas {
+    struct Estado {
+        var fichario: Fichario?
+        var gravacoes = 0
+        /// Se não nulo, lança erro na enésima gravação (1-indexada).
+        var falharNaGravacao: Int?
+        var leituraQuebrada = false
+    }
+
+    let estado: Mutex<Estado>
+    init(_ fichario: Fichario? = nil) { estado = Mutex(Estado(fichario: fichario)) }
+
+    var fichario: Fichario? { estado.withLock { $0.fichario } }
+    var gravacoes: Int { estado.withLock { $0.gravacoes } }
+
+    func carregar() throws -> Fichario? {
+        try estado.withLock {
+            if $0.leituraQuebrada { throw CocoaError(.fileReadCorruptFile) }
+            return $0.fichario
+        }
+    }
+
+    func salvar(_ fichario: Fichario) throws {
+        try estado.withLock {
+            $0.gravacoes += 1
+            if let qual = $0.falharNaGravacao, $0.gravacoes == qual {
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+            $0.fichario = try JSONDecoder().decode(Fichario.self, from: JSONEncoder().encode(fichario))
+        }
+    }
+}
+
+final class ProjetosFalsos: ArquivosDeProjetos {
+    struct Armazem {
+        var docs: [String: DocumentoFalso] = [:]
+        var fichas: [String: FichasFalsas] = [:]
+        var historicos: [String: HistoricoFalso] = [:]
+    }
+
+    let armazem = Mutex(Armazem())
+
+    func documento(_ repositorio: Repositorio) -> any ArquivoDeDocumento {
+        let chave = repositorio.description.lowercased()
+        return armazem.withLock {
+            if let existente = $0.docs[chave] { return existente }
+            let novo = DocumentoFalso(ModeloInicial.projeto(repositorio))
+            $0.docs[chave] = novo
+            return novo
+        }
+    }
+
+    func fichas(_ repositorio: Repositorio) -> any ArquivoDeFichas {
+        let chave = repositorio.description.lowercased()
+        return armazem.withLock {
+            if let existente = $0.fichas[chave] { return existente }
+            let novo = FichasFalsas()
+            $0.fichas[chave] = novo
+            return novo
+        }
+    }
+
+    func historico(_ repositorio: Repositorio) -> any Historico {
+        let chave = repositorio.description.lowercased()
+        return armazem.withLock {
+            if let existente = $0.historicos[chave] { return existente }
+            let novo = HistoricoFalso()
+            $0.historicos[chave] = novo
+            return novo
+        }
+    }
+
+    func documentoFalso(de repositorio: Repositorio) -> DocumentoFalso {
+        documento(repositorio) as! DocumentoFalso
+    }
+
+    func fichasFalsas(de repositorio: Repositorio) -> FichasFalsas {
+        fichas(repositorio) as! FichasFalsas
+    }
+
+    func historicoFalso(de repositorio: Repositorio) -> HistoricoFalso {
+        historico(repositorio) as! HistoricoFalso
+    }
+}
+
+final class PendenciasFalsas: ArquivoDePendencias {
+    struct Estado {
+        var pendencias: Pendencias
+        var estragado = false
+        var gravacoes = 0
+    }
+
+    let estado: Mutex<Estado>
+    init(_ pendencias: Pendencias = Pendencias(), estragado: Bool = false) {
+        estado = Mutex(Estado(pendencias: pendencias, estragado: estragado))
+    }
+
+    var atual: Pendencias { estado.withLock { $0.pendencias } }
+    var gravacoes: Int { estado.withLock { $0.gravacoes } }
+
+    func carregar() throws -> Pendencias {
+        try estado.withLock {
+            if $0.estragado { throw CocoaError(.fileReadCorruptFile) }
+            return $0.pendencias
+        }
+    }
+
+    func salvar(_ pendencias: Pendencias) throws {
+        try estado.withLock {
+            if $0.estragado { throw CocoaError(.fileWriteOutOfSpace) }
+            $0.pendencias = try JSONDecoder().decode(Pendencias.self, from: JSONEncoder().encode(pendencias))
+            $0.gravacoes += 1
+        }
+    }
+}
+
+final class DiarioFalso: ArquivoDoDiario {
+    struct Estado {
+        var episodios: Episodios
+        var estragado = false
+        var gravacoes = 0
+    }
+
+    let estado: Mutex<Estado>
+    init(_ episodios: Episodios = Episodios(), estragado: Bool = false) {
+        estado = Mutex(Estado(episodios: episodios, estragado: estragado))
+    }
+
+    var atual: Episodios { estado.withLock { $0.episodios } }
+    var gravacoes: Int { estado.withLock { $0.gravacoes } }
+
+    func carregar() throws -> Episodios {
+        try estado.withLock {
+            if $0.estragado { throw CocoaError(.fileReadCorruptFile) }
+            return $0.episodios
+        }
+    }
+
+    func salvar(_ episodios: Episodios) throws {
+        try estado.withLock {
+            if $0.estragado { throw CocoaError(.fileWriteOutOfSpace) }
+            $0.episodios = try JSONDecoder().decode(Episodios.self, from: JSONEncoder().encode(episodios))
+            $0.gravacoes += 1
+        }
+    }
+}

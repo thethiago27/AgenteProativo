@@ -104,6 +104,8 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var anotacoes: [Perfil.Anotacao]?
     /// Opcional para abrir conversas de versões antigas.
     public var rotinas: [CartaoDeRotina]?
+    /// O que o assistente mudou no Livro de pendências nesta resposta. Opcional para abrir conversas antigas.
+    public var pendencias: [MudancaNaPendencia]?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id

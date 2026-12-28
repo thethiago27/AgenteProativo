@@ -121,7 +121,7 @@ private let tokensFalsos: [String] = [
             #expect(Set(tipos) == TipoDeTrecho.deTrabalho)
         }
         let pessoais = try await recuperador.buscar("pergunta", filtro: .pessoal, limite: 20).map(\.trecho.tipo)
-        #expect(Set(pessoais) == [.email, .evento])
+        #expect(Set(pessoais) == TipoDeTrecho.pessoais)
     }
 
     @Test func perguntaComDiaTrazAAgendaDoPeriodoEmOrdem() async throws {

@@ -46,6 +46,16 @@ public struct Configuracao: Sendable {
             public var de: String?
             public var ate: String?
             public var chamadasPorDia: Int?
+            /// Cron de 5 campos do resumo da manhã. Padrão: "30 8 * * 1-5".
+            public var manha: String?
+            /// Cron de 5 campos do fechamento do dia. Padrão: "0 18 * * 1-5".
+            public var fimDoDia: String?
+            /// Cron de 5 campos da revisão da semana. Padrão: "0 17 * * 5".
+            public var semana: String?
+            /// Quantos minutos antes de uma reunião a preparação roda. Padrão: 60.
+            public var antecedenciaEmMinutos: Int?
+            /// Quantas preparações de reunião rodam por dia. Padrão: 4.
+            public var preparacoesPorDia: Int?
         }
 
         public struct Rotinas: Codable, Sendable {
@@ -94,6 +104,15 @@ public struct Configuracao: Sendable {
         }
     }
 
+    /// Ajustes do acompanhamento de pendências.
+    public struct AjustesDePendencias: Codable, Hashable, Sendable {
+        public var seguimentoEmDias: Int?
+
+        public init(seguimentoEmDias: Int? = nil) {
+            self.seguimentoEmDias = seguimentoEmDias
+        }
+    }
+
     public var repositorios: [Repositorio] = []
     /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
     public var adaptador: Adaptador?
@@ -110,6 +129,8 @@ public struct Configuracao: Sendable {
     public var assistente: AjustesDoAssistente? = AjustesDoAssistente()
     /// Sem este bloco, a memória e a personalidade se atualizam com os valores de fábrica (ligadas, alma a cada 24h).
     public var personalidade: AjustesDaPersonalidade?
+    /// Sem este bloco, um e-mail sem resposta vira seguimento depois de 3 dias úteis.
+    public var pendencias: AjustesDePendencias?
     /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
     var executavelDoCodex: String?
 
@@ -198,6 +219,7 @@ public struct Configuracao: Sendable {
     // MARK: Montagem
 
     public var github: ClienteGitHub { ClienteGitHub(token: CofreDeToken.github) }
+    public var prsNoGitHub: PRsNoGitHub { PRsNoGitHub(github: github) }
     public var fonte: FonteGitHub { FonteGitHub(github: github, repositorios: repositorios) }
     public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas")) }
     public var memoria: MemoriaEmArquivo { MemoriaEmArquivo(arquivo: Self.pasta.appendingPathComponent("estado.json")) }
@@ -374,6 +396,29 @@ public struct Configuracao: Sendable {
         )
     }
 
+    public var seguimentoEmDias: Int { max(1, pendencias?.seguimentoEmDias ?? 3) }
+
+    /// Nulo quando falta o `acessoAoMac`. Lança quando um cron dos Momentos no `config.json` é inválido.
+    public func ajustesDosMomentos() throws -> AjustesDosMomentos? {
+        guard let assistente, sandbox else { return nil }
+        let iniciativa = assistente.iniciativa
+        func lerCron(_ valor: String?, nome: String, padrao: ExpressaoCron) throws -> ExpressaoCron {
+            guard let valor else { return padrao }
+            do {
+                return try ExpressaoCron(valor)
+            } catch {
+                throw ConfiguracaoInvalida(motivo: "assistente.iniciativa.\(nome): \(error)")
+            }
+        }
+        return AjustesDosMomentos(
+            manha: try lerCron(iniciativa?.manha, nome: "manha", padrao: AjustesDosMomentos.manhaPadrao),
+            fimDoDia: try lerCron(iniciativa?.fimDoDia, nome: "fimDoDia", padrao: AjustesDosMomentos.fimDoDiaPadrao),
+            semana: try lerCron(iniciativa?.semana, nome: "semana", padrao: AjustesDosMomentos.semanaPadrao),
+            antecedenciaEmMinutos: iniciativa?.antecedenciaEmMinutos ?? 60,
+            preparacoesPorDia: iniciativa?.preparacoesPorDia ?? 4
+        )
+    }
+
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.
     public var revisor: RevisorGemini {
         RevisorGemini(
@@ -401,7 +446,7 @@ public struct Configuracao: Sendable {
 extension Configuracao: Decodable {
     private enum CodingKeys: String, CodingKey {
         case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente,
-             personalidade
+             personalidade, pendencias
     }
 
     /// O que faltar no arquivo fica como veio de fábrica.
@@ -419,6 +464,7 @@ extension Configuracao: Decodable {
         dominiosLiberados = try ler(.dominiosLiberados, dominiosLiberados)
         conhecimento = try campos.decodeIfPresent(AjustesDoConhecimento.self, forKey: .conhecimento)
         personalidade = try campos.decodeIfPresent(AjustesDaPersonalidade.self, forKey: .personalidade)
+        pendencias = try campos.decodeIfPresent(AjustesDePendencias.self, forKey: .pendencias)
         let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
         executavelDoCodex = equipe?.codex
         subagentes = equipe?.ligado == false ? nil : equipe

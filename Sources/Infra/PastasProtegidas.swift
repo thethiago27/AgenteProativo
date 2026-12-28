@@ -17,7 +17,15 @@ enum PastasProtegidas {
         doApp + "/conhecimento/consolidador.json",
     ]
 
-    static let lista = [doApp] + daAlmaEMemoria + [
+    /// Os arquivos das camadas novas da memória (pendências, diário, memórias de projeto e procedência).
+    static let daMemoriaQueEvolui = [
+        doApp + "/conhecimento/pendencias.json",
+        doApp + "/conhecimento/diario.json",
+        doApp + "/conhecimento/projetos",
+        doApp + "/conhecimento/MEMORIA.procedencia.json",
+    ]
+
+    static let lista = [doApp] + daAlmaEMemoria + daMemoriaQueEvolui + [
         "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
         "~/.kube", "~/Library/Keychains",
         // Com o home gravável, o sandbox deixaria de esconder estas sozinho.

@@ -519,4 +519,261 @@ private struct Mundo: Sendable {
     @Test func comecarETerminarNaMesmaHoraEUmErro() {
         #expect(throws: AjustesDaIniciativa.Invalido.self) { try AjustesDaIniciativa(de: "08:00", ate: "08:00") }
     }
+
+    // MARK: Momentos (Task 11.4) e Preferências (Task 11.5)
+
+    /// Task 11.4 — Momentos: Material vazio, contagens, `nada_novo` recusado, ordem da passada, Teto do plano, Episódio do dia, Itens para revisar, Padrão que não volta e intenção fixa no revisor.
+    @Test func momentosMaterialVazioContagensNadaNovoTetoEpisodioERevisor() async throws {
+        // Segunda-feira 28/12/2026 às 08h00 de São Paulo.
+        let manha8h = segundaAs13.addingTimeInterval(-5 * 3_600)
+        relogio.instante.withLock { $0 = manha8h }
+
+        let episodiosGuardados = Caixa<[Episodio]>([])
+        let pendenciasFalsas = PendenciasFalsas()
+        let livro = Livro(arquivo: pendenciasFalsas, agora: { [relogio] in relogio.agora })
+        let revisor = RevisorFalso(.success(.seguro))
+        let leitor = LeitorFalso(["https://exemplo.com/doc": .pagina(Pagina(titulo: "Doc", texto: "ok"))])
+        let navegador = Navegador(busca: nil, leitor: leitor, revisor: revisor)
+
+        let arquivo = IniciativaFalsa(ligada: false)
+        let mundoLocal = Caixa<(
+            compromissos: [Compromisso], pendencias: Pendencias, episodios: Episodios,
+            objetivos: [Objetivo], pedidos: [PedidoDaPessoa], revisar: Int
+        )>(([], Pendencias(), Episodios(), [], [], 3))
+
+        let motor = MotorDeConversaFalso([
+            // 1. Manhã com Material cheio: `nada_novo` é recusado; abre página para testar intenção fixa no revisor; termina com `avisar`.
+            { ferramentas, _ in
+                await self.anotar { try await ferramentas.nadaNovo("nada") }
+                _ = try? await ferramentas.abrirPagina("https://exemplo.com/doc")
+                _ = try await ferramentas.avisar("Resumo da manhã", "Você tem 1 reunião, 1 PR pendente e 1 entrega hoje.")
+            },
+            // 2. Fim do dia: termina com `avisar` -> guarda Episódio do dia.
+            { ferramentas, _ in
+                _ = try await ferramentas.avisar("Fechamento", "Entregamos tudo hoje [1].")
+            },
+            // 3. Revisão da semana: recebe Padrão e Itens para revisar; Padrão entra em `padroesSugeridos` e não volta.
+            { ferramentas, _ in
+                _ = try await ferramentas.avisar("Semana", "Revisão semanal pronta.")
+            },
+        ])
+
+        let agora: @Sendable () -> Date = { [relogio] in relogio.agora }
+        let ini = Iniciativa(
+            arquivo: arquivo,
+            ajustes: try AjustesDaIniciativa(chamadasPorDia: 3),
+            ajustesDosMomentos: AjustesDosMomentos(),
+            fontes: FontesDoPanorama(
+                agenda: { _ in mundoLocal.valor.withLock { $0.compromissos } },
+                emails: { _ in [] },
+                estado: { Estado() },
+                arquivos: { _ in [] },
+                rotinas: { [] },
+                pendencias: { try await livro.ler() },
+                episodios: { mundoLocal.valor.withLock { $0.episodios } },
+                objetivos: { mundoLocal.valor.withLock { $0.objetivos } },
+                pedidos: { mundoLocal.valor.withLock { $0.pedidos } },
+                itensParaRevisar: { mundoLocal.valor.withLock { $0.revisar } },
+                guardarEpisodio: { ep in episodiosGuardados.valor.withLock { $0.append(ep) } }
+            ),
+            preparador: Preparador(
+                motor: motor, consultas: Consultas(buscador: BuscadorDoChat(), estadoDoAgente: { Estado() }), navegador: navegador,
+                porteiro: Porteiro(politica: PoliticaDoAssistente(casa: "/Users/voce", protegidas: ["~/.ssh"]), aprovador: aprovador, revisor: revisor),
+                pasta: URL(fileURLWithPath: "/tmp"), prazo: .seconds(5)
+            ),
+            agendador: Agendador(arquivo: rotinas, notificar: { _, _ in true }, agora: agora, fuso: { saoPaulo }),
+            agora: agora, fuso: { saoPaulo }
+        )
+
+        // Liga o resumo da manhã às 8h00 -> às 8h35 com Material vazio gasta a ocorrência SEM abrir o Claude.
+        try await ini.ligar(.manha, true)
+        relogio.instante.withLock { $0 = manha8h.addingTimeInterval(35 * 60) }
+        await passar(ini)
+        #expect(motor.abertas == 0)
+        #expect(arquivo.memoria.momentos[.manha]?.ultimaOcorrencia != nil)
+        #expect(arquivo.memoria.momentos[.manha]?.motivo != nil)
+
+        // No dia seguinte (terça às 8h35) com agenda, PR e entrega hoje -> contagens exatas, `nada_novo` recusado, conversa Trancada, intenção fixa.
+        let terca8h35 = manha8h.addingTimeInterval(86_400 + 35 * 60)
+        relogio.instante.withLock { $0 = terca8h35 }
+        let reuniaoTerca = Compromisso(
+            titulo: "Alinhamento", inicio: terca8h35.addingTimeInterval(3_600), fim: terca8h35.addingTimeInterval(7_200), participantes: ["Ana"]
+        )
+        mundoLocal.valor.withLock { $0.compromissos = [reuniaoTerca] }
+        _ = try await livro.abrir(Pendencia(
+            tipo: .revisao, titulo: "PR #12", desde: terca8h35, procedencia: Procedencia(origem: .vigia(chave: "pr:12"), registrado: terca8h35)
+        ))
+        _ = try await livro.abrir(Pendencia(
+            tipo: .prazo, titulo: "Entrega final", prazo: terca8h35.addingTimeInterval(2 * 3_600), desde: terca8h35, pessoal: true,
+            procedencia: Procedencia(origem: .voce, registrado: terca8h35)
+        ))
+
+        await passar(ini)
+        #expect(motor.abertas == 1)
+        #expect(motor.recebidas[0].contains("1 reunião, 1 PR pendente e 1 entrega hoje"))
+        #expect(lidas.first?.contains("Use `avisar`") == true)
+        #expect(avisos.count == 1 && avisos[0].leuPessoal == true)
+        #expect(arquivo.memoria.chamadas(noDiaDe: terca8h35, fuso: saoPaulo) == 0) // Momento fora de chamadasPorDia
+        // Intenção fixa do Momento foi ao revisor.
+        #expect(revisor.revisoes.first?.intencao == [Iniciativa.intencao(de: .manha)])
+
+        // Fechamento do dia na terça às 18h05 -> guarda Episódio do dia (Pessoal porque tem compromisso).
+        try await ini.ligar(.fimDoDia, true)
+        relogio.instante.withLock { $0 = terca8h35.addingTimeInterval(9.5 * 3_600) } // ~18h05
+        await passar(ini)
+        #expect(episodiosGuardados.valor.withLock { $0.count == 1 && $0[0].tipo == .dia && $0[0].pessoal })
+
+        // Revisão da semana na sexta às 17h05 com 1 Padrão repetido e 3 Itens para revisar.
+        try await ini.ligar(.semana, true)
+        let sexta17h05 = manha8h.addingTimeInterval(4 * 86_400 + 9 * 3_600 + 300) // sexta 17h05
+        relogio.instante.withLock { $0 = sexta17h05 }
+        mundoLocal.valor.withLock {
+            $0.objetivos = [Objetivo(texto: "Lançar versão nova", projeto: "acme/api")]
+            $0.pedidos = [
+                PedidoDaPessoa(texto: "Resuma meus emails urgentes da equipe", quando: sexta17h05.addingTimeInterval(-14 * 86_400)),
+                PedidoDaPessoa(texto: "Resuma meus emails urgentes da equipe", quando: sexta17h05.addingTimeInterval(-7 * 86_400)),
+                PedidoDaPessoa(texto: "Resuma meus emails urgentes da equipe", quando: sexta17h05.addingTimeInterval(-1 * 86_400)),
+            ]
+        }
+        await passar(ini)
+        #expect(motor.recebidas.last?.contains("3 itens para revisar") == true)
+        #expect(motor.recebidas.last?.contains("Resuma meus emails urgentes da equipe") == true)
+        #expect(!arquivo.memoria.padroesSugeridos.isEmpty)
+
+        // Na semana seguinte, o Padrão já sugerido não volta no Material.
+        let sextaSeguinte = sexta17h05.addingTimeInterval(7 * 86_400)
+        relogio.instante.withLock { $0 = sextaSeguinte }
+        motor.roteiro([{ ferramentas, _ in _ = try await ferramentas.avisar("Semana 2", "ok") }])
+        await passar(ini)
+        #expect(motor.recebidas.last?.contains("Resuma meus emails urgentes da equipe") == false)
+    }
+
+    /// Task 11.4 (Teto do plano em Momento e preparação de reunião com silêncio de série).
+    @Test func momentoComTetoDoPlanoEPreparacaoDeReuniao() async throws {
+        let segunda8h = segundaAs13.addingTimeInterval(-5 * 3_600)
+        relogio.instante.withLock { $0 = segunda8h }
+
+        let arquivo = IniciativaFalsa(ligada: false)
+        let reuniao1 = Compromisso(
+            titulo: "Daily", inicio: segunda8h.addingTimeInterval(2 * 3_600), fim: segunda8h.addingTimeInterval(2.5 * 3_600), participantes: ["Ana"]
+        )
+        let compromissos = Caixa([reuniao1])
+        let motor = MotorDeConversaFalso([
+            { ferramentas, _ in _ = try await ferramentas.avisar("Resumo", "ok") },
+            { ferramentas, _ in _ = try await ferramentas.avisar("Prep Daily", "ok") },
+        ])
+        motor.recusar(ErroDoMotor.limiteDoPlano(ate: segunda8h.addingTimeInterval(60 * 60)))
+
+        let ini = Iniciativa(
+            arquivo: arquivo,
+            ajustes: try AjustesDaIniciativa(),
+            fontes: FontesDoPanorama(
+                agenda: { _ in compromissos.valor.withLock { $0 } },
+                emails: { _ in [] }, estado: { Estado() }, arquivos: { _ in [] }, rotinas: { [] }
+            ),
+            preparador: Preparador(
+                motor: motor, consultas: Consultas(buscador: BuscadorDoChat(), estadoDoAgente: { Estado() }), navegador: nil,
+                porteiro: Porteiro(politica: PoliticaDoAssistente(casa: "/Users/voce", protegidas: []), aprovador: aprovador, revisor: RevisorFalso()),
+                pasta: URL(fileURLWithPath: "/tmp"), prazo: .seconds(5)
+            ),
+            agora: { [relogio] in relogio.agora }, fuso: { saoPaulo }
+        )
+        try await ini.ligar(.manha, true)
+        try await ini.ligar(.reuniao, true)
+
+        // Às 8h35, plano no teto: ocorrência da manhã NÃO é gasta.
+        relogio.instante.withLock { $0 = segunda8h.addingTimeInterval(35 * 60) }
+        await passar(ini)
+        #expect(arquivo.memoria.momentos[.manha]?.ultimaOcorrencia == nil)
+        #expect(avisos.isEmpty)
+
+        // Às 9h05 (dentro da Tolerância de 3h), plano renova: manhã roda ANTES da preparação de reunião (ordem da passada).
+        motor.recusar(nil)
+        relogio.instante.withLock { $0 = segunda8h.addingTimeInterval(65 * 60) } // 9h05, 55 min antes da Daily das 10h
+        await passar(ini)
+        #expect(avisos.count == 1 && avisos[0].titulo == "Resumo")
+        #expect(arquivo.memoria.momentos[.manha]?.ultimaOcorrencia != nil)
+
+        // Passada seguinte às 9h06 -> agora prepara a Daily das 10h.
+        relogio.instante.withLock { $0 = segunda8h.addingTimeInterval(66 * 60) }
+        let conv1 = await passar(ini)
+        #expect(avisos.count == 2 && avisos[1].titulo == "Prep Daily")
+        try await ini.dispensar(conv1)
+
+        // Segunda Daily no dia seguinte, também recusada -> série "daily" fica silenciada por 30 dias.
+        try await ini.ligar(.manha, false)
+        let reuniao2 = Compromisso(
+            titulo: "Daily", inicio: reuniao1.inicio.addingTimeInterval(86_400), fim: reuniao1.fim.addingTimeInterval(86_400), participantes: ["Ana"]
+        )
+        compromissos.valor.withLock { $0 = [reuniao2] }
+        relogio.instante.withLock { $0 = reuniao2.inicio.addingTimeInterval(-30 * 60) }
+        motor.roteiro([{ ferramentas, _ in _ = try await ferramentas.avisar("Prep Daily 2", "ok") }])
+        let conv2 = await passar(ini)
+        #expect(avisos.count == 3 && avisos[2].titulo == "Prep Daily 2")
+        try await ini.avaliar(conv2, util: false)
+        #expect(arquivo.memoria.seriesSilenciadas["daily"] != nil)
+    }
+
+    /// Task 11.5 — Preferências na Iniciativa: Pendência do Vigia e Seguimento uma vez no Panorama, Assunto ausente/desconhecido -> outro, bloco no prompt e dispensados só na livre.
+    @Test func preferenciasPendenciaSeguimentoEAssuntoNaChamadaLivre() async throws {
+        let pendenciasFalsas = PendenciasFalsas()
+        let livro = Livro(arquivo: pendenciasFalsas, agora: { [relogio] in relogio.agora })
+        _ = try await livro.abrir(Pendencia(
+            tipo: .meDevem, titulo: "Orçamento da Acme", desde: segundaAs13.addingTimeInterval(-5 * 86_400),
+            pessoal: true, procedencia: Procedencia(origem: .vigia(chave: "email:acme@1"), registrado: segundaAs13)
+        ))
+
+        let arquivo = IniciativaFalsa(ligada: true)
+        // Planta 3 recusas recentes do assunto `pesquisa` de manhã (9h), para silenciar `pesquisa` sem evitar a faixa da tarde (13h).
+        var mem = arquivo.memoria
+        let as9h = segundaAs13.addingTimeInterval(-4 * 3_600)
+        for dia in 1...3 {
+            mem.chamou(Chamada(
+                conversa: UUID(), titulo: "Pesquisa \(dia)", resumo: "r\(dia)",
+                quando: as9h.addingTimeInterval(-TimeInterval(dia * 86_400)),
+                dispensada: true, momento: .livre, assunto: .pesquisa
+            ))
+        }
+        // Uma recusa de Momento com o título "Alerta Novo" NÃO deve barrar uma Chamada livre com o mesmo título.
+        mem.chamou(Chamada(
+            conversa: UUID(), titulo: "Alerta Novo", resumo: "momento",
+            quando: as9h.addingTimeInterval(-86_400),
+            dispensada: true, momento: .manha, assunto: .agenda
+        ))
+        try arquivo.salvar(mem)
+
+        let motor = MotorDeConversaFalso([
+            { ferramentas, _ in
+                _ = try await ferramentas.avisar("Alerta Novo", "Orçamento esperando há 5 dias.", assunto: "inventado")
+            },
+        ])
+        let ini = Iniciativa(
+            arquivo: arquivo,
+            ajustes: try AjustesDaIniciativa(chamadasPorDia: 3),
+            seguimentoEmDias: 3,
+            fontes: FontesDoPanorama(
+                agenda: { _ in [] }, emails: { _ in [] }, estado: { Estado() }, arquivos: { _ in [] }, rotinas: { [] },
+                pendencias: { try await livro.ler() }
+            ),
+            preparador: Preparador(
+                motor: motor, consultas: Consultas(buscador: BuscadorDoChat(), estadoDoAgente: { Estado() }), navegador: nil,
+                porteiro: Porteiro(politica: PoliticaDoAssistente(casa: "/Users/voce", protegidas: []), aprovador: aprovador, revisor: RevisorFalso()),
+                pasta: URL(fileURLWithPath: "/tmp"), prazo: .seconds(5)
+            ),
+            agora: { [relogio] in relogio.agora }, fuso: { saoPaulo }
+        )
+
+        await passar(ini)
+        #expect(motor.abertas == 1)
+        #expect(motor.instrucoes[0].contains("<preferencias>") && motor.instrucoes[0].contains("pesquisa"))
+        #expect(motor.recebidas[0].contains("Orçamento da Acme"))
+        // Assunto desconhecido vira `.outro`, e o título dispensado de um Momento não barrou a Chamada livre.
+        #expect(avisos.count == 1 && avisos[0].leuPessoal == true)
+        #expect(arquivo.memoria.chamadas.last?.assunto == .outro)
+
+        // Na passada seguinte (depois do intervalo), a mesma pendência e seguimento já são conhecidos: motor nem abre.
+        relogio.avancar(35 * 60)
+        await passar(ini)
+        #expect(motor.abertas == 1)
+    }
 }

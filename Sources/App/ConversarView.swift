@@ -36,6 +36,9 @@ struct ConversarView: View {
             }
         } detail: {
             VStack(spacing: 0) {
+                if let chat = conversas.chat, let chamada = painel.chamada(de: chat.id) {
+                    faixaDaChamada(chamada)
+                }
                 if conversas.chat?.leuPessoal == true {
                     faixa("Esta conversa leu e-mail ou agenda: o Claude não propõe mais tarefas nela, e os links ficam desligados.", icone: "lock")
                 }
@@ -84,6 +87,31 @@ struct ConversarView: View {
         .background(.orange.opacity(0.12))
     }
 
+    private func faixaDaChamada(_ chamada: Chamada) -> some View {
+        HStack(spacing: 8) {
+            Label("\((chamada.momento ?? .livre).rotulo) — isto ajudou?", systemImage: "lightbulb").font(.callout)
+            Spacer()
+            Button {
+                painel.avaliarChamada(chamada.conversa, util: true)
+            } label: {
+                Label("Útil", systemImage: chamada.avaliacao == true ? "hand.thumbsup.fill" : "hand.thumbsup")
+            }
+            .buttonStyle(.bordered)
+            .tint(chamada.avaliacao == true ? .accentColor : nil)
+            Button {
+                painel.avaliarChamada(chamada.conversa, util: false)
+            } label: {
+                Label("Não ajudou", systemImage: chamada.avaliacao == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+            }
+            .buttonStyle(.bordered)
+            .tint(chamada.avaliacao == false ? .orange : nil)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.quaternary.opacity(0.35))
+    }
+
     @ViewBuilder private var mensagens: some View {
         if let chat = conversas.chat {
             ScrollView {
@@ -127,6 +155,7 @@ struct ConversarView: View {
         case .vendoAgente: "Vendo o que o agente fez"
         case .propondo: "Montando a tarefa"
         case .agendando: "Criando a rotina"
+        case .pendencias: "Consultando pendências"
         case .noMac(let texto): texto
         case .naWeb(let site): site.map { "Abrindo \($0)" } ?? "Pesquisando na internet"
         case .esperandoVoce: "Esperando você aprovar"
@@ -190,6 +219,9 @@ private struct MensagemView: View {
                 ForEach(mensagem.anotacoes ?? []) { anotacao in
                     AnotacaoView(anotacao: anotacao) { conversas.desfazer(anotacao) }
                 }
+                ForEach(mensagem.pendencias ?? []) { mudanca in
+                    MudancaNaPendenciaView(mudanca: mudanca) { conversas.desfazer(mudanca) }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -238,6 +270,42 @@ private struct AnotacaoView: View {
         }
         .font(.caption)
         .help(anotacao.antes.map { "Antes: \($0)" } ?? "Tópico novo na memória")
+    }
+}
+
+/// Nota inline de uma pendência aberta ou alterada na conversa, com Desfazer.
+private struct MudancaNaPendenciaView: View {
+    let mudanca: MudancaNaPendencia
+    let desfazer: () -> Void
+
+    private var frase: String {
+        if mudanca.antes == nil {
+            return "Anotei a pendência: \(mudanca.depois.titulo)"
+        }
+        switch mudanca.depois.situacao {
+        case .feita: return "Marquei como feita: \(mudanca.depois.titulo)"
+        case .descartada: return "Descartei a pendência: \(mudanca.depois.titulo)"
+        case .aberta where mudanca.depois.esperarAte != nil:
+            let data = mudanca.depois.esperarAte!.formatted(date: .numeric, time: .omitted)
+            return "Adiei a pendência até \(data): \(mudanca.depois.titulo)"
+        default: return "Atualizei a pendência: \(mudanca.depois.titulo)"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "checklist").foregroundStyle(.secondary)
+            Text(frase)
+                .strikethrough(mudanca.desfeita)
+                .foregroundStyle(.secondary)
+            if mudanca.desfeita {
+                Text("· Desfeito").foregroundStyle(.tertiary)
+            } else {
+                Text("·").foregroundStyle(.secondary)
+                Button("Desfazer", action: desfazer).buttonStyle(.link)
+            }
+        }
+        .font(.caption)
     }
 }
 

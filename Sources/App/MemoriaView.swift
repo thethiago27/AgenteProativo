@@ -49,7 +49,7 @@ struct MemoriaView: View {
     let acervo: Acervo
 
     /// O que você escreveu vem primeiro, e o pessoal por último.
-    private static let ordem: [TipoDeTrecho] = [.memoria, .regra, .estilo, .conversa, .solucao, .doc, .email, .evento]
+    private static let ordem: [TipoDeTrecho] = [.memoria, .regra, .estilo, .episodio, .conversa, .solucao, .doc, .email, .evento, .episodioPessoal]
 
     var body: some View {
         Form {
@@ -147,6 +147,8 @@ private extension TipoDeTrecho {
         case .doc: "Documentação"
         case .email: "E-mails"
         case .evento: "Agenda"
+        case .episodio: "Diário"
+        case .episodioPessoal: "Diário pessoal"
         }
     }
 
@@ -160,6 +162,8 @@ private extension TipoDeTrecho {
         case .doc: "doc.text"
         case .email: "envelope"
         case .evento: "calendar"
+        case .episodio: "book.closed"
+        case .episodioPessoal: "book.closed.fill"
         }
     }
 }

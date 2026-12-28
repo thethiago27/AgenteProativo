@@ -18,20 +18,40 @@ struct BuscaCodexTests {
     /// Aqui o modelo nunca responde depois da busca: se o app esperasse o resumo, o prazo estouraria.
     @Test func aListaChegaSemEsperarOResumoESoAConsultaSai() async throws {
         try await BancadaDoCodex.usar([Self.pesquisar("swift 7 preso")]) { (bancada) async throws in
-            #expect(try await buscar("novidades do swift 7", bancada) == Self.lista)
-            let diario = try bancada.diario()
-            let pedido = try #require(diario.first?["tudo"].comoTexto)
-            #expect(pedido.contains("novidades do swift 7") && pedido.contains("web__run"))
-            #expect(diario.filter { $0["busca"] != .nulo }.count == 1)
-            // Nem a pasta, nem o usuário, nem o fuso, nem um marcador da memória/alma.
+            // Grava marcadores nas camadas da memória ANTES da busca para conferir que nada sai para a OpenAI.
             let marcadorMemoria = "MARCADOR_MEMORIA_CODEX_9911"
             let marcadorAlma = "MARCADOR_ALMA_CODEX_8822"
-            let conhecimento = bancada.casa.appendingPathComponent("Library/Application Support/AgenteProativo/conhecimento")
+            let marcadorPendencia = "MARCADOR_PENDENCIA_CODEX_7733"
+            let marcadorEpisodio = "MARCADOR_EPISODIO_CODEX_6644"
+            let marcadorProjeto = "MARCADOR_PROJETO_CODEX_5555"
+            let marcadorPreferencia = "MARCADOR_PREFERENCIA_CODEX_4466"
+            let appSuporte = bancada.casa.appendingPathComponent("Library/Application Support/AgenteProativo")
+            let conhecimento = appSuporte.appendingPathComponent("conhecimento")
             try MemoriaEmMarkdown(pasta: conhecimento).salvar(DocumentoMarkdown("## Fatos\n- \(marcadorMemoria)\n"))
             try AlmaEmArquivo(pasta: conhecimento).salvar(DocumentoMarkdown("## Jeito de falar\n- \(marcadorAlma)\n"))
-            for linha in diario {
+            var pendencias = Pendencias()
+            pendencias.abrir(Pendencia(tipo: .euDevo, titulo: marcadorPendencia, desde: .now, pessoal: true, procedencia: Procedencia(origem: .voce, registrado: .now)))
+            try PendenciasEmArquivo(arquivo: conhecimento.appendingPathComponent("pendencias.json")).salvar(pendencias)
+            var diario = Episodios()
+            diario.registrar([Episodio(tipo: .decisao, quando: .now, titulo: marcadorEpisodio, resumo: marcadorEpisodio, pessoal: true, procedencia: Procedencia(origem: .voce, registrado: .now))])
+            try DiarioEmArquivo(arquivo: conhecimento.appendingPathComponent("diario.json")).salvar(diario)
+            let projetos = ProjetosEmMarkdown(pasta: conhecimento.appendingPathComponent("projetos"), historico: conhecimento.appendingPathComponent("historico"))
+            try projetos.documento(Repositorio("dono/repo")!).salvar(DocumentoMarkdown("## Decisões\n- \(marcadorProjeto)\n"))
+            var iniMem = MemoriaDaIniciativa()
+            iniMem.chamou(Chamada(conversa: UUID(), titulo: marcadorPreferencia, resumo: marcadorPreferencia, quando: .now, dispensada: true, assunto: .pesquisa))
+            try IniciativaEmArquivo(arquivo: appSuporte.appendingPathComponent("iniciativa.json")).salvar(iniMem)
+
+            #expect(try await buscar("novidades do swift 7", bancada) == Self.lista)
+            let diarioCodex = try bancada.diario()
+            let pedido = try #require(diarioCodex.first?["tudo"].comoTexto)
+            #expect(pedido.contains("novidades do swift 7") && pedido.contains("web__run"))
+            #expect(diarioCodex.filter { $0["busca"] != .nulo }.count == 1)
+            for linha in diarioCodex {
                 let saiu = (linha["tudo"].comoTexto ?? "") + (linha["busca"].comoTexto ?? "")
-                for dado in [bancada.casa.lastPathComponent, NSHomeDirectory(), NSUserName(), TimeZone.current.identifier, marcadorMemoria, marcadorAlma] {
+                for dado in [
+                    bancada.casa.lastPathComponent, NSHomeDirectory(), NSUserName(), TimeZone.current.identifier,
+                    marcadorMemoria, marcadorAlma, marcadorPendencia, marcadorEpisodio, marcadorProjeto, marcadorPreferencia,
+                ] {
                     #expect(!saiu.contains(dado), "saiu \(dado)")
                 }
             }

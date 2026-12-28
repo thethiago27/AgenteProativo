@@ -17,6 +17,26 @@ struct ContaDoGmail: Identifiable, Hashable {
     var erro: String?
 }
 
+/// Um Tópico que pede revisão na aba Memória › Revisar, ligado ao arquivo de origem (`MEMORIA.md` ou um projeto).
+struct ItemDeRevisaoNaTela: Identifiable, Hashable {
+    enum Onde: Hashable {
+        case memoria
+        case projeto(Repositorio)
+
+        var rotulo: String {
+            switch self {
+            case .memoria: "MEMORIA.md"
+            case .projeto(let repo): repo.description
+            }
+        }
+    }
+
+    let onde: Onde
+    let item: ItemParaRevisar
+
+    var id: String { "\(onde.rotulo)\n\(item.id)" }
+}
+
 /// Liga o agente à interface e mantém o ciclo rodando. Vive enquanto o app estiver aberto.
 @MainActor @Observable
 final class Painel {
@@ -57,6 +77,25 @@ final class Painel {
     private(set) var versoesDaAlma: [VersaoGuardada] = []
     let caderno: Caderno
     let personalidade = Personalidade(arquivo: ConhecimentoLocal.alma, historico: ConhecimentoLocal.historico)
+    let livro = Livro(arquivo: ConhecimentoLocal.pendencias)
+    let diario = Diario(arquivo: ConhecimentoLocal.diario)
+    /// Pendências (conhecimento/pendencias.json) e estado do Vigia.
+    private(set) var pendencias = Pendencias()
+    private(set) var erroDasPendencias: String?
+    private(set) var conferindoPendencias = false
+    private(set) var falhasDoVigia: [String: String] = [:]
+    /// Diário de Episódios (conhecimento/diario.json).
+    private(set) var episodios = Episodios()
+    private(set) var erroDoDiario: String?
+    /// Memórias de projeto (`conhecimento/projetos/<dono>/<repo>.md`).
+    private(set) var projetosConhecidos: [Repositorio] = []
+    private(set) var documentosDosProjetos: [Repositorio: DocumentoMarkdown] = [:]
+    private(set) var registrosDosProjetos: [Repositorio: [RegistroDeMudanca]] = [:]
+    private(set) var procedenciasDosProjetos: [Repositorio: [FichaDeTopico]] = [:]
+    private(set) var erroDosProjetos: String?
+    /// Procedências do MEMORIA.md e itens que pedem revisão em todas as camadas.
+    private(set) var procedenciasDaMemoria: [FichaDeTopico] = []
+    private(set) var itensParaRevisar: [ItemDeRevisaoNaTela] = []
     /// O que o assistente faz no Mac sem perguntar, porque você já aprovou algo igual. Nulo com o assistente desligado.
     private(set) var porteiro: Porteiro?
     private(set) var liberadas: [Aprovacao] = []
@@ -67,8 +106,9 @@ final class Painel {
     /// A rotina que está usando o Claude agora.
     private(set) var rodando: Rotina.ID?
     private(set) var iniciativa = Iniciativa.Retrato()
-    /// Nulos com o assistente desligado, ou com um horário errado no config.json.
+    /// Nulos com o assistente desligado, ou com um horário/cron errado no config.json.
     private(set) var ajustesDaIniciativa: AjustesDaIniciativa?
+    private(set) var ajustesDosMomentos: AjustesDosMomentos?
     private(set) var erroDaIniciativa: String?
 
     private var tarefasPorDia = Limites().tarefasPorDia
@@ -82,6 +122,10 @@ final class Painel {
     private var lapidador: Lapidador?
     private var arquivoDoConsolidador: ConsolidadorEmArquivo?
     private var consolidando: Task<Void, Never>?
+    private var cadernoDeProjetos: CadernoDeProjetos?
+    private var memoriaOperacional: MemoriaOperacional?
+    private var vigia: Vigia?
+    private var diarioLido = false
     /// Nulo com o assistente desligado.
     private var agendador: Agendador?
     private var iniciador: Iniciativa?
@@ -123,6 +167,7 @@ final class Painel {
         let descartarLeituras = Mutex<(@Sendable () async -> Void)?>(nil)
         let caderno = Caderno(
             arquivo: ConhecimentoLocal.memoria, historico: ConhecimentoLocal.historico,
+            fichas: ConhecimentoLocal.fichasDaMemoria,
             aoApagarTudo: {
                 let acao = descartarLeituras.withLock { $0 }
                 await acao?()
@@ -139,11 +184,22 @@ final class Painel {
         NSApplication.shared.setActivationPolicy(.accessory)
         Task { [caderno] in for await novo in caderno.mudancas { self.receberMemoria(novo) } }
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
+        Task { [livro] in for await novas in livro.mudancas { self.pendencias = novas } }
+        Task { [diario] in for await novos in diario.mudancas { self.receberDiario(novos) } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
         Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
+        conversas.aoEscolher = { [weak self] id in
+            guard let id else { return }
+            self?.registrarAbertura(de: id)
+        }
+        conversas.aoEnviar = { [weak self] id in
+            self?.registrarResposta(em: id)
+        }
         conexoes.aoMudar = { [weak self] in self?.religar() }
         lerMemoria()
         lerAlma()
+        lerPendencias()
+        lerDiario()
         religar()
     }
 
@@ -233,8 +289,8 @@ final class Painel {
                         let conversa = try await atendente.avisar(aviso, de: rotina)
                         return await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa)
                     }
-                    await self.tomarIniciativa(atendente)
-                    return quando
+                    let proximaDaIniciativa = await self.tomarIniciativa(atendente)
+                    return min(quando, proximaDaIniciativa ?? .distantFuture)
                 }
             },
         ]
@@ -263,7 +319,33 @@ final class Painel {
         mexerNaIniciativa { try await $0.ligar(sim) }
     }
 
+    func ligarMomento(_ momento: Momento, _ sim: Bool) {
+        mexerNaIniciativa { try await $0.ligar(momento, sim) }
+    }
+
     func dispensar(_ conversa: Chat.ID) { mexerNaIniciativa { try await $0.dispensar(conversa) } }
+
+    func avaliarChamada(_ conversa: Chat.ID, util: Bool) {
+        mexerNaIniciativa { try await $0.avaliar(conversa, util: util) }
+    }
+
+    func esquecerAprendizado() {
+        mexerNaIniciativa { try await $0.esquecerAprendizado() }
+    }
+
+    func chamada(de conversa: Chat.ID) -> Chamada? {
+        iniciativa.memoria.chamadas.first { $0.conversa == conversa }
+    }
+
+    private func registrarAbertura(de conversa: Chat.ID) {
+        guard let chamada = chamada(de: conversa), chamada.aberta == nil else { return }
+        mexerNaIniciativa { try await $0.abriu(conversa) }
+    }
+
+    private func registrarResposta(em conversa: Chat.ID) {
+        guard let chamada = chamada(de: conversa), chamada.respondida == nil else { return }
+        mexerNaIniciativa { try await $0.respondeu(conversa) }
+    }
 
     private func mexerNaIniciativa(_ operacao: @escaping @Sendable (Iniciativa) async throws -> Void) {
         guard let iniciador else { return }
@@ -279,28 +361,79 @@ final class Painel {
     }
 
     /// Com a indexação rodando, fica para a próxima volta do ciclo, em até um minuto: esperar por ela aqui seguraria as rotinas.
-    private func tomarIniciativa(_ atendente: Atendente) async {
-        guard let iniciador, indexado, !indexando else { return }
-        await iniciador.passar { [avisos] aviso in
+    private func tomarIniciativa(_ atendente: Atendente) async -> Date? {
+        guard let iniciador else { return nil }
+        guard indexado, !indexando else { return Date().addingTimeInterval(60) }
+        return await iniciador.passar { [avisos] aviso in
             let conversa = try await atendente.chamar(aviso)
             return (conversa, await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa, sugestao: true))
         }
     }
 
-    private func prepararIniciativa(_ configuracao: Configuracao, _ preparador: Preparador, _ agendador: Agendador, _ agente: Agente) {
+    private func prepararIniciativa(
+        _ configuracao: Configuracao, _ preparador: Preparador, _ agendador: Agendador, _ agente: Agente,
+        _ atendente: Atendente, _ cadernoDeProjetos: CadernoDeProjetos
+    ) {
         do {
-            guard let ajustes = try configuracao.ajustesDaIniciativa() else { return }
+            guard let ajustes = try configuracao.ajustesDaIniciativa(),
+                  let momentos = try configuracao.ajustesDosMomentos()
+            else { return }
             let excluidas = pastasExcluidas ?? []
+            let caderno = caderno
+            let livro = livro
+            let diario = diario
             let iniciador = Iniciativa(
-                arquivo: configuracao.arquivoDaIniciativa, ajustes: ajustes,
+                arquivo: configuracao.arquivoDaIniciativa,
+                ajustes: ajustes,
+                ajustesDosMomentos: momentos,
+                seguimentoEmDias: configuracao.seguimentoEmDias,
                 fontes: FontesDoPanorama(
                     agenda: { AgendaDoMac.acesso() == .liberado ? try await self.lerAgenda($0) : [] },
                     emails: { try await ConhecimentoLocal(pastasExcluidas: excluidas).indice.recentes(desde: $0, tipos: [.email], limite: 300) },
-                    estado: { await agente.estado }, arquivos: { try ArquivosNovos().desde($0) }, rotinas: { try await agendador.ler() }
+                    estado: { await agente.estado },
+                    arquivos: { try ArquivosNovos().desde($0) },
+                    rotinas: { try await agendador.ler() },
+                    pendencias: { try await livro.ler() },
+                    episodios: { try await diario.ler() },
+                    objetivos: {
+                        var lista: [Objetivo] = []
+                        if let mem = try? await caderno.atual() {
+                            let fichas = (try? await caderno.procedencias()) ?? []
+                            for topico in mem.topicos(da: "Objetivos") where !topico.texto.isEmpty {
+                                let proc = fichas.first { $0.secao == topico.secao && $0.texto == topico.texto }?.procedencia
+                                lista.append(Objetivo(texto: topico.texto, projeto: nil, procedencia: proc))
+                            }
+                        }
+                        for repo in await cadernoDeProjetos.conhecidos() {
+                            guard let doc = try? await cadernoDeProjetos.atual(repo) else { continue }
+                            let fichas = (try? await cadernoDeProjetos.procedencias(de: repo)) ?? []
+                            for topico in doc.topicos(da: "Objetivos") where !topico.texto.isEmpty {
+                                let proc = fichas.first { $0.secao == topico.secao && $0.texto == topico.texto }?.procedencia
+                                lista.append(Objetivo(texto: topico.texto, projeto: repo.description, procedencia: proc))
+                            }
+                        }
+                        return lista
+                    },
+                    pedidos: {
+                        await atendente.conversas().compactMap { chat in
+                            chat.mensagens.first(where: { $0.autor == .voce }).map { PedidoDaPessoa(texto: $0.texto, quando: $0.quando) }
+                        }
+                    },
+                    itensParaRevisar: {
+                        let hoje = Date()
+                        var total = (try? await caderno.paraRevisar(hoje: hoje).count) ?? 0
+                        for repo in await cadernoDeProjetos.conhecidos() {
+                            total += (try? await cadernoDeProjetos.paraRevisar(de: repo, hoje: hoje).count) ?? 0
+                        }
+                        return total
+                    },
+                    projetosConhecidos: { await cadernoDeProjetos.conhecidos() },
+                    guardarEpisodio: { episodio in _ = try? await diario.registrar([episodio]) }
                 ),
                 preparador: preparador, agendador: agendador
             )
             ajustesDaIniciativa = ajustes
+            ajustesDosMomentos = momentos
             self.iniciador = iniciador
             companhia.append(Task { for await novo in iniciador.mudancas { iniciativa = novo } })
             Task {
@@ -308,6 +441,246 @@ final class Painel {
             }
         } catch {
             erroDaIniciativa = "\(error)"
+        }
+    }
+
+    // MARK: Pendências, Diário, Projetos e Revisão
+
+    var temVigia: Bool { vigia != nil }
+
+    func lerPendencias() {
+        Task { [livro] in
+            do {
+                _ = try await livro.ler()
+                erroDasPendencias = nil
+            } catch {
+                erroDasPendencias = "Não consegui abrir pendencias.json: \(error)"
+            }
+        }
+    }
+
+    func acompanharPendencias(_ sim: Bool) {
+        Task { [livro] in
+            do {
+                try await livro.acompanhar(sim)
+                erroDasPendencias = nil
+                if sim { await conferirPendencias() }
+            } catch {
+                erroDasPendencias = "\(error)"
+            }
+        }
+    }
+
+    func conferirPendenciasAgora() {
+        Task { await conferirPendencias() }
+    }
+
+    private func conferirPendencias() async {
+        guard let vigia, !conferindoPendencias else { return }
+        conferindoPendencias = true
+        let balanco = await vigia.conferir()
+        conferindoPendencias = false
+        if let erroLivro = balanco.falhas["livro"] {
+            erroDasPendencias = erroLivro
+        } else {
+            erroDasPendencias = nil
+        }
+        falhasDoVigia = balanco.falhas.filter { $0.key != "livro" }
+    }
+
+    func aplicarAcaoNaPendencia(_ acao: AcaoNaPendencia, em id: Pendencia.ID) {
+        Task { [livro] in
+            do {
+                _ = try await livro.aplicar(acao, em: id)
+                erroDasPendencias = nil
+            } catch {
+                erroDasPendencias = "\(error)"
+            }
+        }
+    }
+
+    func lerDiario() {
+        Task { [diario] in
+            do {
+                _ = try await diario.ler()
+                erroDoDiario = nil
+            } catch {
+                erroDoDiario = "Não consegui abrir diario.json: \(error)"
+            }
+        }
+    }
+
+    func corrigirEpisodio(_ id: Episodio.ID, titulo: String, resumo: String) {
+        Task { [diario] in
+            do {
+                _ = try await diario.corrigir(id, titulo: titulo, resumo: resumo)
+                erroDoDiario = nil
+            } catch {
+                erroDoDiario = "\(error)"
+            }
+        }
+    }
+
+    func esquecerEpisodio(_ id: Episodio.ID) {
+        Task { [diario] in
+            do {
+                _ = try await diario.esquecer(id)
+                erroDoDiario = nil
+            } catch {
+                erroDoDiario = "\(error)"
+            }
+        }
+    }
+
+    private func receberDiario(_ novos: Episodios) {
+        let mudou = diarioLido && novos != episodios
+        episodios = novos
+        diarioLido = true
+        if mudou { Task { await indexar() } }
+    }
+
+    func caminhoDoProjeto(_ repositorio: Repositorio) -> URL? {
+        cadernoDeProjetos?.caminho(de: repositorio)
+    }
+
+    func lerProjetos() {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            let conhecidos = await cadernoDeProjetos.conhecidos()
+            projetosConhecidos = conhecidos
+            for repo in conhecidos { await carregarProjeto(repo, de: cadernoDeProjetos) }
+            await atualizarRevisaoEProcedencias()
+        }
+    }
+
+    func lerProjeto(_ repositorio: Repositorio) {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            await carregarProjeto(repositorio, de: cadernoDeProjetos)
+            await atualizarRevisaoEProcedencias()
+        }
+    }
+
+    private func carregarProjeto(_ repositorio: Repositorio, de cadernoDeProjetos: CadernoDeProjetos) async {
+        do {
+            documentosDosProjetos[repositorio] = try await cadernoDeProjetos.ler(repositorio)
+            registrosDosProjetos[repositorio] = await cadernoDeProjetos.registrosRecentes(de: repositorio)
+            procedenciasDosProjetos[repositorio] = (try? await cadernoDeProjetos.procedencias(de: repositorio)) ?? []
+            erroDosProjetos = nil
+        } catch {
+            erroDosProjetos = "\(repositorio): \(error)"
+        }
+    }
+
+    func salvarProjeto(_ texto: String, em repositorio: Repositorio, seAindaFor esperado: String?) async throws {
+        guard let cadernoDeProjetos else { return }
+        do {
+            documentosDosProjetos[repositorio] = try await cadernoDeProjetos.salvarTexto(texto, em: repositorio, seAindaFor: esperado)
+            registrosDosProjetos[repositorio] = await cadernoDeProjetos.registrosRecentes(de: repositorio)
+            procedenciasDosProjetos[repositorio] = (try? await cadernoDeProjetos.procedencias(de: repositorio)) ?? []
+            erroDosProjetos = nil
+            await atualizarRevisaoEProcedencias()
+        } catch is ConflitoDeArquivo {
+            throw ConflitoDeArquivo()
+        } catch {
+            erroDosProjetos = "\(error)"
+            throw error
+        }
+    }
+
+    func desfazerRegistroDoProjeto(_ registro: RegistroDeMudanca, em repositorio: Repositorio) async -> DocumentoMarkdown.ResultadoDoDesfazer? {
+        guard let cadernoDeProjetos else { return nil }
+        do {
+            let resultado = try await cadernoDeProjetos.desfazer(registro: registro, em: repositorio)
+            await carregarProjeto(repositorio, de: cadernoDeProjetos)
+            await atualizarRevisaoEProcedencias()
+            return resultado
+        } catch {
+            erroDosProjetos = "\(error)"
+            return nil
+        }
+    }
+
+    func atualizarRevisaoEProcedencias() async {
+        let hoje = Date()
+        procedenciasDaMemoria = (try? await caderno.procedencias()) ?? []
+        var lista: [ItemDeRevisaoNaTela] = ((try? await caderno.paraRevisar(hoje: hoje)) ?? []).map {
+            ItemDeRevisaoNaTela(onde: .memoria, item: $0)
+        }
+        if let cadernoDeProjetos {
+            let conhecidos = await cadernoDeProjetos.conhecidos()
+            projetosConhecidos = conhecidos
+            for repo in conhecidos {
+                let itens = (try? await cadernoDeProjetos.paraRevisar(de: repo, hoje: hoje)) ?? []
+                lista += itens.map { ItemDeRevisaoNaTela(onde: .projeto(repo), item: $0) }
+            }
+        }
+        itensParaRevisar = lista
+    }
+
+    func confirmarItem(_ item: ItemDeRevisaoNaTela) {
+        mexerNaRevisao(item) { ref in
+            switch item.onde {
+            case .memoria: try await self.caderno.confirmar(ref)
+            case .projeto(let repo): try await self.cadernoDeProjetos?.confirmar(ref, em: repo)
+            }
+        }
+    }
+
+    func corrigirItem(_ item: ItemDeRevisaoNaTela, para texto: String) {
+        mexerNaRevisao(item) { ref in
+            switch item.onde {
+            case .memoria: try await self.caderno.corrigir(ref, para: texto)
+            case .projeto(let repo): try await self.cadernoDeProjetos?.corrigir(ref, para: texto, em: repo)
+            }
+        }
+    }
+
+    func esquecerItem(_ item: ItemDeRevisaoNaTela) {
+        mexerNaRevisao(item) { ref in
+            switch item.onde {
+            case .memoria: try await self.caderno.esquecer(ref)
+            case .projeto(let repo): try await self.cadernoDeProjetos?.esquecer(ref, em: repo)
+            }
+        }
+    }
+
+    func aceitarSugestao(_ sugestao: SugestaoGuardada.ID, em item: ItemDeRevisaoNaTela) {
+        mexerNaRevisao(item) { ref in
+            switch item.onde {
+            case .memoria: try await self.caderno.aceitar(sugestao, em: ref)
+            case .projeto(let repo): try await self.cadernoDeProjetos?.aceitar(sugestao, em: ref, de: repo)
+            }
+        }
+    }
+
+    func recusarSugestao(_ sugestao: SugestaoGuardada.ID, em item: ItemDeRevisaoNaTela) {
+        mexerNaRevisao(item) { ref in
+            switch item.onde {
+            case .memoria: try await self.caderno.recusar(sugestao, em: ref)
+            case .projeto(let repo): try await self.cadernoDeProjetos?.recusar(sugestao, em: ref, de: repo)
+            }
+        }
+    }
+
+    private func mexerNaRevisao(_ item: ItemDeRevisaoNaTela, _ operacao: @escaping @MainActor (ReferenciaDeTopico) async throws -> Void) {
+        let ref = ReferenciaDeTopico(item.item)
+        Task {
+            do {
+                try await operacao(ref)
+                erroDaMemoria = nil
+                erroDosProjetos = nil
+                if case .projeto(let repo) = item.onde, let cadernoDeProjetos {
+                    await carregarProjeto(repo, de: cadernoDeProjetos)
+                }
+                await atualizarHistoricoDaMemoria()
+                await atualizarRevisaoEProcedencias()
+            } catch {
+                switch item.onde {
+                case .memoria: erroDaMemoria = "\(error)"
+                case .projeto: erroDosProjetos = "\(error)"
+                }
+            }
         }
     }
 
@@ -470,6 +843,7 @@ final class Painel {
     private func atualizarHistoricoDaMemoria() async {
         registrosDaMemoria = await caderno.registrosRecentes()
         falhaDoConsolidador = (try? arquivoDoConsolidador?.carregar())?.ultimaFalha
+        await atualizarRevisaoEProcedencias()
     }
 
     private func atualizarHistoricoDaAlma() async {
@@ -664,8 +1038,9 @@ final class Painel {
         (agente, aprovacoes, motor, codex) = (nil, nil, nil, nil)
         // O atendente fica: o próximo herda dele as leituras.
         (consolidador, lapidador, motorDaPersonalidade) = (nil, nil, nil)
-        (porteiro, agendador, iniciador, ajustesDaIniciativa) = (nil, nil, nil, nil)
-        (liberadas, rotinas, pedidos) = ([], [], [])
+        (cadernoDeProjetos, memoriaOperacional, vigia) = (nil, nil, nil)
+        (porteiro, agendador, iniciador, ajustesDaIniciativa, ajustesDosMomentos) = (nil, nil, nil, nil, nil)
+        (liberadas, rotinas, pedidos, falhasDoVigia) = ([], [], [], [:])
         (erroDasPermissoes, erroDasRotinas, erroDaIniciativa) = (nil, nil, nil)
     }
 
@@ -694,21 +1069,42 @@ final class Painel {
             let motor = configuracao.motor
             let codex = configuracao.codex
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
+            let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+            let cadernoDeProjetos = CadernoDeProjetos(
+                arquivos: ConhecimentoLocal.projetos,
+                conhecidos: { [repos = configuracao.repositorios] in
+                    repos + (await ProjetosLocais(excluidas: excluidas).repositorios())
+                }
+            )
+            let memoriaOperacional = MemoriaOperacional(projetos: cadernoDeProjetos)
+            self.cadernoDeProjetos = cadernoDeProjetos
+            self.memoriaOperacional = memoriaOperacional
+            companhia.append(Task {
+                for await repo in cadernoDeProjetos.mudancas {
+                    await self.carregarProjeto(repo, de: cadernoDeProjetos)
+                    await self.atualizarRevisaoEProcedencias()
+                    await self.indexar()
+                }
+            })
+            Task { self.lerProjetos() }
+
             let agente = try Agente(
                 fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorApple()), motor: motor,
                 oficina: configuracao.oficina, aprovador: aprovacoes, memoria: configuracao.memoria,
                 limites: configuracao.limites,
-                buscador: BuscaSobDemanda(pastasExcluidas: configuracao.conhecimento?.pastasExcluidas ?? []),
+                buscador: BuscaSobDemanda(pastasExcluidas: excluidas),
                 subagentes: configuracao.equipe(claude: motor, codex: codex),
                 // Só o trabalho: o PR pode ser público.
                 perfil: { [caderno] in await caderno.texto(para: .tarefa) },
-                aoMudar: { estado in Task { @MainActor in self.receber(estado) } }
+                projeto: { [cadernoDeProjetos] repo in await cadernoDeProjetos.texto(paraTarefa: repo) },
+                aoMudar: { estado in Task { @MainActor in self.receber(estado) } },
+                aoTerminar: { [memoriaOperacional] registro, recusas in await memoriaOperacional.terminou(registro, recusas: recusas) },
+                aoDesfazer: { [memoriaOperacional] registro in await memoriaOperacional.desfeito(registro) }
             )
             self.motor = motor
             self.codex = codex
             self.aprovacoes = aprovacoes
             self.agente = agente
-            let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
             let mac = configuracao.acessoAoMac(aprovador: aprovacoes)
             if let porteiro = mac?.porteiro {
                 self.porteiro = porteiro
@@ -732,7 +1128,7 @@ final class Painel {
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
-                caderno: caderno, personalidade: personalidade, aprendiz: AprendizApple(), mac: mac,
+                caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizApple(), mac: mac,
                 navegador: configuracao.navegador(codex: daBusca), agendador: agendador,
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200), leituras: await anterior?.leiturasGuardadas ?? [:],
@@ -750,6 +1146,10 @@ final class Painel {
                 conversas: { await atendente.conversas() },
                 leituras: { await atendente.leituras(de: $0) },
                 descartarLeituras: { await atendente.descartarLeituras($0) },
+                livro: livro,
+                diario: diario,
+                projetos: cadernoDeProjetos,
+                projetosConhecidos: { await cadernoDeProjetos.conhecidos() },
                 habilitado: { [configuracao] in configuracao.atualizarMemoria }
             )
             lapidador = Lapidador(
@@ -762,11 +1162,38 @@ final class Painel {
             if anterior == nil { Task { await self.consolidar() } }
 
             if let agendador, let mac {
+                let prsNoGitHub = configuracao.prsNoGitHub
+                let repos = configuracao.repositorios
+                let vigia = Vigia(
+                    livro: livro,
+                    fontes: FontesDoVigia(
+                        emails: { try await ConhecimentoLocal(pastasExcluidas: excluidas).indice.recentes(desde: $0, tipos: [.email], limite: 3_000) },
+                        agenda: { AgendaDoMac.acesso() == .liberado ? try await self.lerAgenda($0) : [] },
+                        estado: { await agente.estado },
+                        prs: { try await prsNoGitHub.estados($0) },
+                        revisoes: { try await prsNoGitHub.revisoesPedidas(em: repos) }
+                    ),
+                    seguimentoEmDias: configuracao.seguimentoEmDias,
+                    aoDesfechoDePR: { [memoriaOperacional, agente] estadoPR in
+                        let registro = await agente.estado.historico.first { $0.id == estadoPR.registro }
+                        await memoriaOperacional.desfecho(estadoPR, de: registro)
+                    }
+                )
+                self.vigia = vigia
+                companhia.append(Task {
+                    while !Task.isCancelled {
+                        while !self.indexado, !Task.isCancelled { try? await Task.sleep(for: .seconds(5)) }
+                        guard !Task.isCancelled else { return }
+                        await self.conferirPendencias()
+                        try? await Task.sleep(for: .seconds(30 * 60))
+                    }
+                })
+
                 let preparador = Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: daBusca, comTeto: true),
                     porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
                 )
-                prepararIniciativa(configuracao, preparador, agendador, agente)
+                prepararIniciativa(configuracao, preparador, agendador, agente, atendente, cadernoDeProjetos)
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
             }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.

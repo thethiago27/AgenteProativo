@@ -146,12 +146,27 @@ import Testing
     @Test func memoriaEAlmaNaoVaoParaOGemini() async throws {
         let marcadorMemoria = "MARCADOR_SECRETO_MEMORIA_98765"
         let marcadorAlma = "MARCADOR_SECRETO_ALMA_54321"
+        let marcadorPendencia = "MARCADOR_SECRETO_PENDENCIA_11111"
+        let marcadorEpisodio = "MARCADOR_SECRETO_EPISODIO_22222"
+        let marcadorProjeto = "MARCADOR_SECRETO_PROJETO_33333"
+        let marcadorPreferencia = "MARCADOR_SECRETO_PREF_44444"
         let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("priv-gemini-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: pasta) }
         let memArquivo = MemoriaEmMarkdown(pasta: pasta)
         let almaArquivo = AlmaEmArquivo(pasta: pasta)
         try memArquivo.salvar(DocumentoMarkdown("## Fatos\n- \(marcadorMemoria)\n"))
         try almaArquivo.salvar(DocumentoMarkdown("## Jeito de falar\n- \(marcadorAlma)\n"))
+        var pendencias = Pendencias()
+        pendencias.abrir(Pendencia(tipo: .euDevo, titulo: marcadorPendencia, desde: .now, pessoal: true, procedencia: Procedencia(origem: .voce, registrado: .now)))
+        try PendenciasEmArquivo(arquivo: pasta.appendingPathComponent("pendencias.json")).salvar(pendencias)
+        var diario = Episodios()
+        diario.registrar([Episodio(tipo: .decisao, quando: .now, titulo: marcadorEpisodio, resumo: marcadorEpisodio, pessoal: true, procedencia: Procedencia(origem: .voce, registrado: .now))])
+        try DiarioEmArquivo(arquivo: pasta.appendingPathComponent("diario.json")).salvar(diario)
+        let projetos = ProjetosEmMarkdown(pasta: pasta.appendingPathComponent("projetos"), historico: pasta.appendingPathComponent("historico"))
+        try projetos.documento(Repositorio("dono/repo")!).salvar(DocumentoMarkdown("## Decisões\n- \(marcadorProjeto)\n"))
+        var iniMem = MemoriaDaIniciativa()
+        iniMem.chamou(Chamada(conversa: UUID(), titulo: marcadorPreferencia, resumo: marcadorPreferencia, quando: .now, dispensada: true, assunto: .pesquisa))
+        try IniciativaEmArquivo(arquivo: pasta.appendingPathComponent("iniciativa.json")).salvar(iniMem)
 
         let corpos = Mutex<[String]>([])
         let revisor = RevisorGemini(chave: { "chave-de-teste" }) { pedido in
@@ -169,7 +184,9 @@ import Testing
         let enviados = corpos.withLock { $0 }
         #expect(!enviados.isEmpty)
         for corpo in enviados {
-            #expect(!corpo.contains(marcadorMemoria) && !corpo.contains(marcadorAlma))
+            for marcador in [marcadorMemoria, marcadorAlma, marcadorPendencia, marcadorEpisodio, marcadorProjeto, marcadorPreferencia] {
+                #expect(!corpo.contains(marcador), "vazou \(marcador)")
+            }
         }
     }
 }

@@ -2,12 +2,12 @@ import Foundation
 
 /// O que um trecho é. Define como ele é citado e, mais adiante, quem pode vê-lo.
 public enum TipoDeTrecho: String, Codable, Sendable, CaseIterable {
-    case memoria, regra, conversa, solucao, doc, estilo, email, evento
+    case memoria, regra, conversa, solucao, doc, estilo, email, evento, episodio, episodioPessoal
 
     /// O que você escreveu de propósito. Vale mais que uma conversa e tem vaga garantida na busca.
     public static let registrados: Set<TipoDeTrecho> = [.memoria, .regra, .estilo]
     /// Sua vida fora do código, em boa parte escrita por terceiros. Só aparece para quem pede.
-    public static let pessoais: Set<TipoDeTrecho> = [.email, .evento]
+    public static let pessoais: Set<TipoDeTrecho> = [.email, .evento, .episodioPessoal]
     /// O que uma busca enxerga quando não diz o que quer.
     public static let deTrabalho = Set(allCases).subtracting(pessoais)
 }

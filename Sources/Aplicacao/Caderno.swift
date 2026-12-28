@@ -7,6 +7,7 @@ import Foundation
 /// mexe nele com o app aberto. A mudança é por tópico, então o que ela escreveu não se perde.
 public actor Caderno {
     private let editor: EditorDeDocumento
+    private let agora: @Sendable () -> Date
     private let aoApagarTudo: (@Sendable () async -> Void)?
 
     /// O documento a cada mudança.
@@ -15,10 +16,12 @@ public actor Caderno {
 
     /// `aoApagarTudo` descarta o que depende da memória que foi apagada, como as Leituras guardadas.
     public init(
-        arquivo: any ArquivoDeDocumento, historico: (any Historico)? = nil, agora: @escaping @Sendable () -> Date = { .now },
+        arquivo: any ArquivoDeDocumento, historico: (any Historico)? = nil, fichas: (any ArquivoDeFichas)? = nil,
+        agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
         aoApagarTudo: (@Sendable () async -> Void)? = nil
     ) {
-        editor = EditorDeDocumento(arquivo: arquivo, historico: historico, qual: .memoria, agora: agora)
+        editor = EditorDeDocumento(arquivo: arquivo, historico: historico, fichas: fichas, qual: .memoria, agora: agora, fuso: fuso)
+        self.agora = agora
         self.aoApagarTudo = aoApagarTudo
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -29,10 +32,13 @@ public actor Caderno {
     /// A última falha ao guardar o histórico. Não impede a gravação.
     public var falhaNoHistorico: String? { editor.falhaNoHistorico }
 
-    /// Lê do disco e avisa quem acompanha.
+    /// A última falha ao ler ou gravar a Procedência.
+    public var falhaNasFichas: String? { editor.falhaNasFichas }
+
+    /// Lê do disco, reconcilia a Procedência e avisa quem acompanha.
     @discardableResult
     public func ler() throws -> DocumentoMarkdown {
-        let documento = try editor.arquivo.carregar()
+        let (documento, _) = try editor.lerEReconciliar()
         avisar.yield(documento)
         return documento
     }
@@ -45,6 +51,35 @@ public actor Caderno {
         guard let documento = try? editor.arquivo.carregar() else { return nil }
         let texto = documento.texto(para: destino)
         return texto.isEmpty ? nil : texto
+    }
+
+    // MARK: Procedência e Revisão
+
+    public func procedencias() throws -> [FichaDeTopico] { try editor.procedencias() }
+
+    public func paraRevisar(hoje: Date) throws -> [ItemParaRevisar] { try editor.paraRevisar(hoje: hoje) }
+
+    public func confirmar(_ topico: ReferenciaDeTopico) throws {
+        _ = try editor.confirmar(topico)
+    }
+
+    public func corrigir(_ topico: ReferenciaDeTopico, para texto: String) throws {
+        let (documento, mudou) = try editor.corrigir(topico, para: texto)
+        if mudou { avisar.yield(documento) }
+    }
+
+    public func esquecer(_ topico: ReferenciaDeTopico) throws {
+        let (documento, mudou) = try editor.esquecer(topico)
+        if mudou { avisar.yield(documento) }
+    }
+
+    public func aceitar(_ sugestao: SugestaoGuardada.ID, em topico: ReferenciaDeTopico) throws {
+        let (documento, mudou) = try editor.aceitar(sugestao, em: topico)
+        if mudou { avisar.yield(documento) }
+    }
+
+    public func recusar(_ sugestao: SugestaoGuardada.ID, em topico: ReferenciaDeTopico) throws {
+        _ = try editor.recusar(sugestao, em: topico)
     }
 
     // MARK: Janela
@@ -142,6 +177,16 @@ public actor Caderno {
         return resultados
     }
 
+    /// Aplica mudanças com Procedência, transformando Leitura sobre Confiança alta em Sugestão guardada.
+    @discardableResult
+    public func aplicar(
+        _ mudancas: [MudancaComProcedencia], de quem: AutorDaMudanca, conversas: [UUID] = [], resumo: String? = nil
+    ) throws -> ResultadoDaAplicacao {
+        let (documento, resultado) = try editor.aplicar(mudancas, de: quem, conversas: conversas, resumo: resumo)
+        if !resultado.aplicadas.isEmpty { avisar.yield(documento) }
+        return resultado
+    }
+
     /// O `memoria perfil aceitar`: troca só os tópicos da seção "Trabalho, das suas notas".
     public func trocarNotas(por topicos: [String]) throws {
         let limpos = topicos.map { Segredos.ocultar(DocumentoMarkdown.emUmaLinha($0)) }
@@ -155,6 +200,7 @@ public actor Caderno {
     public func apagarTudo() async throws {
         let modelo = DocumentoMarkdown(ModeloInicial.memoria)
         try editor.arquivo.salvar(modelo)
+        editor.tentarNasFichas { try editor.fichas?.salvar(Fichario(criadoEm: agora())) }
         editor.tentarNoHistorico { try editor.historico?.apagarVersoes(de: .memoria) }
         await aoApagarTudo?()
         avisar.yield(modelo)

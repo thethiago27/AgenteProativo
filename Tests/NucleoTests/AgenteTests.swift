@@ -342,6 +342,186 @@ import Testing
         #expect(!json.contains("subagentes") && !json.contains("equipe"))
         #expect(try JSONDecoder().decode(Estado.self, from: Data(json.utf8)) == antigo)
     }
+
+    /// Task 8.3 — Property 20: a memória operacional fica no lugar e no tamanho (Req 13.8, 13.10).
+    @Test func aMemoriaOperacionalFicaNoLugarENoTamanho() async throws {
+        let repo = Repositorio("acme/api")!
+        try await verificarPropriedadeAsync("Property 20: memória operacional no lugar e no tamanho", iteracoes: 50) { g in
+            let falsos = ProjetosFalsos()
+            var doc = DocumentoMarkdown(ModeloInicial.projeto(repo))
+            _ = doc.aplicar(.acrescentar(secao: "Objetivos", texto: "Objetivo fixo \(g.semente)"))
+            _ = doc.aplicar(.acrescentar(secao: "Arquitetura", texto: "Arquitetura fixa \(g.semente)"))
+            _ = doc.aplicar(.acrescentar(secao: "Decisões", texto: "Decisão fixa \(g.semente)"))
+            try falsos.documentoFalso(de: repo).salvar(doc)
+
+            let objetivosAntes = doc.topicos(da: "Objetivos")
+            let arqAntes = doc.topicos(da: "Arquitetura")
+            let decAntes = doc.topicos(da: "Decisões")
+
+            let caderno = CadernoDeProjetos(arquivos: falsos, conhecidos: { [repo] }, agora: { [relogio] in relogio.agora })
+            let op = MemoriaOperacional(projetos: caderno, agora: { [relogio] in relogio.agora })
+
+            let escritas = g.inteiro(em: 22...28)
+            for i in 0..<escritas {
+                relogio.avancar(60)
+                let quando = relogio.agora
+                let sit: Situacao = g.escolher([.publicado, .falhou, .semMudanca])
+                let textoLicao = "Aprendizado \(i) da semente \(g.semente)"
+                let reg = Registro(
+                    id: g.uuidDaSemente(), quando: quando,
+                    evento: Evento(id: "e\(i)", assunto: "a\(i)", repositorio: repo, tipo: .pedido, titulo: "T\(i)", detalhe: "", url: "", autorConfiavel: true),
+                    situacao: sit, detalhe: "Resumo.\nLição: \(textoLicao)"
+                )
+                let recusas = g.logico(chance: 0.4) ? ["rm arquivo \(i)"] : []
+                await op.terminou(reg, recusas: recusas)
+            }
+
+            let depois = falsos.documentoFalso(de: repo).documento
+            #expect(depois.topicos(da: "Objetivos") == objetivosAntes, "semente \(g.semente)")
+            #expect(depois.topicos(da: "Arquitetura") == arqAntes, "semente \(g.semente)")
+            #expect(depois.topicos(da: "Decisões") == decAntes, "semente \(g.semente)")
+            for secao in ModeloInicial.secoesOperacionais {
+                #expect(depois.topicos(da: secao).count <= Operacional.maximoPorSecao, "semente \(g.semente): \(secao) passou de 20")
+            }
+
+            // Autor `.operacional` nunca consegue tocar Objetivos/Arquitetura/Decisões diretamente.
+            let tentativa = MudancaComProcedencia(
+                mudanca: .acrescentar(secao: "Objetivos", texto: "Intruso"),
+                procedencia: Procedencia(origem: .agente(tarefa: UUID()), registrado: relogio.agora)
+            )
+            let res = try await caderno.aplicar([tentativa], em: repo, de: .operacional)
+            #expect(res.aplicadas.isEmpty, "semente \(g.semente)")
+            #expect(falsos.documentoFalso(de: repo).documento.topicos(da: "Objetivos") == objetivosAntes, "semente \(g.semente)")
+        }
+    }
+
+    /// Task 8.4 — Property 19: cada tarefa vê só o seu projeto, até 8.000 caracteres e Tópicos inteiros (Req 12.11, 12.12).
+    @Test func cadaTarefaVeSoOSeuProjeto() async throws {
+        let repos = [Repositorio("acme/alfa")!, Repositorio("acme/beta")!, Repositorio("acme/gama")!]
+        try await verificarPropriedadeAsync("Property 19: cada tarefa vê só o seu projeto") { g in
+            let falsos = ProjetosFalsos()
+            var marcadores: [Repositorio: String] = [:]
+            for repo in repos {
+                let marca = "MARCA_\(repo.nome.uppercased())_\(g.semente)"
+                marcadores[repo] = marca
+                var doc = DocumentoMarkdown(ModeloInicial.projeto(repo))
+                let qtd = g.inteiro(em: 2...30)
+                for i in 0..<qtd {
+                    _ = doc.aplicar(.acrescentar(secao: "Decisões", texto: "\(marca) item \(i) " + String(repeating: "x", count: g.inteiro(em: 40...350))))
+                }
+                try falsos.documentoFalso(de: repo).salvar(doc)
+            }
+            let caderno = CadernoDeProjetos(arquivos: falsos, conhecidos: { repos }, agora: { [relogio] in relogio.agora })
+            let alvo = g.escolher(repos)
+            let textoProjeto = await caderno.texto(paraTarefa: alvo)
+            let texto = try #require(textoProjeto)
+            #expect(texto.count <= CadernoDeProjetos.maximoParaTarefa, "semente \(g.semente): passou de 8.000")
+
+            let ev = Evento(id: "ev1", assunto: "a1", repositorio: alvo, tipo: .pedido, titulo: "Ajuste", detalhe: "Corrigir", url: "", autorConfiavel: true)
+            let prompt = Instrucoes.montar(para: ev, projeto: texto)
+            #expect(prompt.contains(marcadores[alvo]!), "semente \(g.semente): faltou marcador do projeto")
+            for outro in repos where outro != alvo {
+                #expect(!prompt.contains(marcadores[outro]!), "semente \(g.semente): vazou marcador de \(outro)")
+            }
+            // Nenhum tópico cortado pela metade: cada linha "- " presente existe intacta no documento original.
+            let originais = Set(falsos.documentoFalso(de: alvo).documento.todosOsTopicos.map(\.texto))
+            for linha in texto.components(separatedBy: "\n") where linha.hasPrefix("- ") {
+                #expect(originais.contains(String(linha.dropFirst(2))), "semente \(g.semente): tópico cortado: \(linha)")
+            }
+        }
+    }
+
+    /// Task 8.5 — MemoriaOperacional e Agente: Lição, duas recusas uma vez, Desfazer, PR aceito/fechado e prompt isolado (Req 13.1–13.7, 17.4).
+    @Test func memoriaOperacionalEAgenteIntegrados() async throws {
+        let falsos = ProjetosFalsos()
+        let caderno = CadernoDeProjetos(arquivos: falsos, conhecidos: { [repositorio] }, agora: { [relogio] in relogio.agora })
+        let op = MemoriaOperacional(projetos: caderno, agora: { [relogio] in relogio.agora })
+
+        let promptRecebido = Caixa("")
+        let motor = MotorFalso(
+            acao: { autorizar in
+                _ = await autorizar(.comando("rm -rf build"))
+                _ = await autorizar(.comando("curl https://x.com"))
+                return "Corrigi o cache.\nLição: Sempre limpar o cache antes de rodar o suite."
+            },
+            recebeu: { tarefa in promptRecebido.valor.withLock { $0 = tarefa.instrucoes } }
+        )
+
+        let ag = try Agente(
+            fonte: FonteFalsa([evento("ci-99")]),
+            triador: TriadorFixo(),
+            motor: motor,
+            oficina: OficinaFalsa(),
+            aprovador: AprovadorFixo(resposta: .recusado),
+            memoria: MemoriaFalsa(),
+            politica: .init(aprovacoesParaConfiar: 3),
+            projeto: { repo in await caderno.texto(paraTarefa: repo) },
+            agora: { [relogio] in relogio.agora },
+            aoTerminar: { reg, recusas in await op.terminou(reg, recusas: recusas) },
+            aoDesfazer: { reg in await op.desfeito(reg) }
+        )
+        try await ag.ciclo()
+
+        let textoPrompt = promptRecebido.valor.withLock { $0 }
+        #expect(textoPrompt.contains("Lição:"))
+        #expect(!textoPrompt.contains("<pendencias>") && !textoPrompt.contains("<preferencias>") && !textoPrompt.contains("<episodios>"))
+
+        let doc = falsos.documentoFalso(de: repositorio).documento
+        #expect(doc.topicos(da: "Funcionou").contains { $0.texto.contains("Sempre limpar o cache") })
+        #expect(doc.topicos(da: "Precisou de você").count == 1)
+
+        // Tarefa que falhou envia a Lição para Falhou.
+        let regFalhou = Registro(
+            id: UUID(), quando: relogio.agora, evento: evento("ci-98"), situacao: .falhou,
+            detalhe: "Não compilou.\nLição: Conferir versão do SDK antes de compilar."
+        )
+        await op.terminou(regFalhou, recusas: [])
+        #expect(falsos.documentoFalso(de: repositorio).documento.topicos(da: "Falhou").contains { $0.texto.contains("Conferir versão do SDK") })
+
+        // Tarefa publicada com sucesso -> Lição vai para Funcionou com Confiança média; PR aceito sobe para alta.
+        let regId = UUID()
+        let regOk = Registro(
+            id: regId, quando: relogio.agora, evento: evento("ci-100"), situacao: .publicado,
+            detalhe: "Pronto.\nLição: Usar --disable-sandbox nos testes.",
+            pullRequest: PullRequest(numero: 10, url: "https://github.com/dono/projeto/pull/10", branch: "agente/ok")
+        )
+        await op.terminou(regOk, recusas: [])
+        let fichasAntes = try await caderno.procedencias(de: repositorio)
+        #expect(fichasAntes.first { $0.texto.contains("--disable-sandbox") }?.procedencia.confianca == .media)
+
+        let estadoAceito = EstadoDoPR(
+            registro: regId, repositorio: repositorio, numero: 10, titulo: "ci-100",
+            url: "https://github.com/dono/projeto/pull/10", criadoEm: relogio.agora, situacao: .aceito
+        )
+        await op.desfecho(estadoAceito, de: regOk)
+        let fichasDepois = try await caderno.procedencias(de: repositorio)
+        #expect(fichasDepois.first { $0.texto.contains("--disable-sandbox") }?.procedencia.confianca == .alta)
+
+        // PR fechado sem aceitar -> vai para Falhou; mas se já foi desfeito, não duplica.
+        let regFechado = Registro(
+            id: UUID(), quando: relogio.agora, evento: evento("ci-101"), situacao: .publicado, detalhe: "ok",
+            pullRequest: PullRequest(numero: 11, url: "https://github.com/dono/projeto/pull/11", branch: "agente/f")
+        )
+        await op.desfecho(EstadoDoPR(
+            registro: regFechado.id, repositorio: repositorio, numero: 11, titulo: "ci-101",
+            url: "https://github.com/dono/projeto/pull/11", criadoEm: relogio.agora, situacao: .fechado
+        ), de: regFechado)
+        #expect(falsos.documentoFalso(de: repositorio).documento.topicos(da: "Falhou").contains { $0.texto.contains("fechado sem aceitar") })
+
+        var regDesfeito = Registro(
+            id: UUID(), quando: relogio.agora, evento: evento("ci-102"), situacao: .desfeito, detalhe: "ok",
+            pullRequest: PullRequest(numero: 12, url: "https://github.com/dono/projeto/pull/12", branch: "agente/d")
+        )
+        await op.desfeito(regDesfeito)
+        let falhouAposDesfeito = falsos.documentoFalso(de: repositorio).documento.topicos(da: "Falhou")
+        #expect(falhouAposDesfeito.contains { $0.texto.contains("você desfez") })
+        regDesfeito.situacao = .desfeito
+        await op.desfecho(EstadoDoPR(
+            registro: regDesfeito.id, repositorio: repositorio, numero: 12, titulo: "ci-102",
+            url: "https://github.com/dono/projeto/pull/12", criadoEm: relogio.agora, situacao: .fechado
+        ), de: regDesfeito)
+        #expect(falsos.documentoFalso(de: repositorio).documento.topicos(da: "Falhou") == falhouAposDesfeito)
+    }
 }
 
 /// Sem texto, a busca falha.

@@ -262,4 +262,107 @@ import Testing
         #expect(await consolidador.rodar() == .desligado)
         #expect(!chamou.valor.withLock { $0 })
     }
+
+    /// Task 9.2 & Task 10 — Consolidador ampliado: Pendências (abrir e concluir), Episódio, Memória de projeto (máximo 3 citados e condensação > 15.000) (Req 3.1–3.3, 11.3, 12.4–12.10).
+    @Test func consolidadorAmpliadoGravaPendenciasEpisodiosEProjetos() async throws {
+        let arquivoMemoria = DocumentoFalso(ModeloInicial.memoria)
+        let fichas = FichasFalsas()
+        let caderno = Caderno(arquivo: arquivoMemoria, fichas: fichas, agora: { [relogio] in relogio.agora }, fuso: { saoPaulo })
+        let estado = ConsolidadorFalso()
+
+        let livro = Livro(arquivo: PendenciasFalsas(), agora: { [relogio] in relogio.agora })
+        let existente = try #require(try await livro.abrir(Pendencia(
+            tipo: .euDevo, titulo: "Enviar relatório", desde: relogio.agora.addingTimeInterval(-86_400),
+            procedencia: Procedencia(origem: .voce, registrado: relogio.agora)
+        )))
+
+        let diario = Diario(arquivo: DiarioFalso(), agora: { [relogio] in relogio.agora }, fuso: { saoPaulo })
+
+        let r1 = Repositorio("acme/alfa")!
+        let r2 = Repositorio("acme/beta")!
+        let r3 = Repositorio("acme/gama")!
+        let r4 = Repositorio("acme/delta")!
+        let projetosFalsos = ProjetosFalsos()
+        // Faz r1 passar de 15.000 caracteres para testar o pedido de condensação.
+        var docR1 = DocumentoMarkdown(ModeloInicial.projeto(r1))
+        for i in 1...120 {
+            _ = docR1.aplicar(.acrescentar(secao: "Decisões", texto: "Decisão antiga \(i): " + String(repeating: "a", count: 120)))
+        }
+        #expect(docR1.texto.count > Consolidador.limiarParaCondensarProjeto)
+        try projetosFalsos.documentoFalso(de: r1).salvar(docR1)
+        let cadernoProjetos = CadernoDeProjetos(arquivos: projetosFalsos, conhecidos: { [r1, r2, r3, r4] }, agora: { [relogio] in relogio.agora })
+
+        let conversa = chat(mensagens: [
+            Mensagem(
+                autor: .voce,
+                texto: "Já enviei o relatório hoje. No acme/alfa decidimos usar SQLite local. Também falamos de acme/beta, acme/gama e acme/delta. Combinamos com a Ana de receber o orçamento até 2027-01-10.",
+                quando: relogio.agora
+            ),
+            Mensagem(autor: .claude, texto: "Combinado!", quando: relogio.agora.addingTimeInterval(5)),
+        ])
+
+        let promptRecebido = Caixa("")
+        let jsonResposta = #"""
+            {
+              "mudancas": [{"acao":"acrescentar","secao":"Como se comunica","texto":"Prefere mensagens curtas sobre o orçamento","fonte":"pessoa"}],
+              "projetos": [
+                {"projeto":"acme/alfa","acao":"acrescentar","secao":"Decisões","texto":"Usar SQLite local no projeto","fonte":"pessoa"},
+                {"projeto":"acme/delta","acao":"acrescentar","secao":"Decisões","texto":"Não deveria entrar porque delta foi o 4º projeto","fonte":"pessoa"}
+              ],
+              "pendencias": [
+                {"acao":"concluir","id":"P1","motivo":"relatório enviado","fonte":"pessoa"},
+                {"acao":"abrir","tipo":"meDevem","titulo":"Orçamento da Ana","detalhe":"Combinamos receber o orçamento","pessoas":["Ana"],"prazo":"2027-01-10","fonte":"pessoa"}
+              ],
+              "episodios": [
+                {"tipo":"decisao","quando":"2026-12-28","titulo":"SQLite local em acme/alfa","resumo":"Decidimos usar SQLite local.","pessoas":["Ana"],"projeto":"acme/alfa","decisoes":["Usar SQLite local"],"fonte":"pessoa"}
+              ]
+            }
+            """#
+
+        let consolidador = Consolidador(
+            motor: MotorFalso(acao: { _ in jsonResposta }, recebeu: { t in promptRecebido.valor.withLock { $0 = t.instrucoes } }),
+            caderno: caderno, arquivo: estado, pasta: URL(fileURLWithPath: "/tmp"),
+            conversas: { [conversa] }, livro: livro, diario: diario, projetos: cadernoProjetos,
+            agora: { [relogio] in relogio.agora }, fuso: { saoPaulo }
+        )
+
+        let resultado = await consolidador.rodar()
+        #expect(resultado == .concluida(mudancas: 1, conversas: [conversa.id]))
+
+        let prompt = promptRecebido.valor.withLock { $0 }
+        // Pendência aberta foi numerada como P1 no prompt.
+        #expect(prompt.contains("[P1]") && prompt.contains("Enviar relatório"))
+        // Quatro projetos citados: só os 3 primeiros vão ao prompt, e o de > 15.000 pede para juntar tópicos.
+        #expect(prompt.contains("acme/alfa") && prompt.contains("acme/beta") && prompt.contains("acme/gama"))
+        #expect(!prompt.contains("### Projeto: acme/delta"))
+        #expect(prompt.contains("passou de 15000 caracteres: junte tópicos parecidos"))
+
+        // Mudança na seção nova "Como se comunica" entrou.
+        #expect(arquivoMemoria.documento.topicos(da: "Como se comunica").map(\.texto) == ["Prefere mensagens curtas sobre o orçamento"])
+        // Projeto acme/alfa atualizado; acme/delta descartado.
+        #expect(projetosFalsos.documentoFalso(de: r1).documento.topicos(da: "Decisões").contains { $0.texto == "Usar SQLite local no projeto" })
+        #expect(!projetosFalsos.documentoFalso(de: r4).documento.temTopicos)
+
+        // Pendência P1 concluída e nova pendência aberta.
+        let pendenciasDepois = try await livro.ler().itens
+        #expect(pendenciasDepois.first { $0.id == existente.id }?.situacao == .feita)
+        #expect(pendenciasDepois.contains { $0.titulo == "Orçamento da Ana" && $0.situacao == .aberta })
+
+        // Episódio guardado no Diário.
+        let episodios = try await diario.ler().itens
+        #expect(episodios.count == 1 && episodios[0].titulo == "SQLite local em acme/alfa" && !episodios[0].pessoal)
+
+        // Tarefa de acme/alfa vê a decisão e a Lição entra em Funcionou (Checkpoint Task 10).
+        let op = MemoriaOperacional(projetos: cadernoProjetos, agora: { [relogio] in relogio.agora })
+        let reg = Registro(
+            quando: relogio.agora,
+            evento: Evento(id: "t1", assunto: "t1", repositorio: r1, tipo: .pedido, titulo: "Migrar", detalhe: "", url: "", autorConfiavel: true),
+            situacao: .publicado, detalhe: "Pronto.\nLição: Rodar migrações antes dos testes."
+        )
+        await op.terminou(reg, recusas: [])
+        #expect(projetosFalsos.documentoFalso(de: r1).documento.topicos(da: "Funcionou").map(\.texto) == ["Rodar migrações antes dos testes."])
+        let textoTarefa = try #require(await cadernoProjetos.texto(paraTarefa: r1))
+        #expect(textoTarefa.count <= CadernoDeProjetos.maximoParaTarefa)
+        #expect(await cadernoProjetos.texto(paraTarefa: r4) == nil)
+    }
 }

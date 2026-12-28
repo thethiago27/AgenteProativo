@@ -81,6 +81,20 @@ public struct ProjetosLocais: Sendable {
         projeto.hasPrefix("/") ? await escopo(de: URL(fileURLWithPath: projeto)) : projeto.lowercased()
     }
 
+    /// Repositórios `dono/repo` achados nas pastas de trabalho conhecidas no Mac.
+    public func repositorios() async -> [Repositorio] {
+        var vistos: Set<String> = []
+        var lista: [Repositorio] = []
+        for projeto in doClaude {
+            guard let trabalho = projeto.trabalho, !ignorada(trabalho.path) else { continue }
+            let nome = await escopo(de: trabalho)
+            if let repo = Repositorio(nome), vistos.insert(repo.description.lowercased()).inserted {
+                lista.append(repo)
+            }
+        }
+        return lista
+    }
+
     static func repositorio(de endereco: String) -> Repositorio? {
         var texto = endereco.trimmingCharacters(in: .whitespacesAndNewlines)
         if texto.hasSuffix("/") { texto.removeLast() }

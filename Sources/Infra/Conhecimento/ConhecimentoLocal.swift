@@ -18,6 +18,16 @@ public struct ConhecimentoLocal: Sendable {
     public static var alma: AlmaEmArquivo { AlmaEmArquivo(pasta: pasta) }
     /// Versões anteriores e registros de mudança do MEMORIA.md e do SOUL.md.
     public static var historico: HistoricoEmArquivo { HistoricoEmArquivo(pasta: pasta.appendingPathComponent("historico")) }
+    /// A Procedência de cada Tópico do MEMORIA.md (`MEMORIA.procedencia.json`).
+    public static var fichasDaMemoria: FichasEmArquivo { FichasEmArquivo.aoLado(de: memoria.arquivo) }
+    /// Pendências acompanhadas pelo Vigia, pelo Consolidador e pela pessoa (`pendencias.json`).
+    public static var pendencias: PendenciasEmArquivo { PendenciasEmArquivo(arquivo: pasta.appendingPathComponent("pendencias.json")) }
+    /// Diário de Episódios (`diario.json`).
+    public static var diario: DiarioEmArquivo { DiarioEmArquivo(arquivo: pasta.appendingPathComponent("diario.json")) }
+    /// Memórias de projeto (`projetos/<dono>/<repo>.md`) com Procedência e Histórico próprios.
+    public static var projetos: ProjetosEmMarkdown {
+        ProjetosEmMarkdown(pasta: pasta.appendingPathComponent("projetos"), historico: pasta.appendingPathComponent("historico"))
+    }
     /// Marcas de consolidação e data da última revisão da personalidade.
     public static var estadoDoConsolidador: URL { pasta.appendingPathComponent("consolidador.json") }
     /// O que `memoria perfil` destilou e você ainda não aceitou.
@@ -52,7 +62,12 @@ public struct ConhecimentoLocal: Sendable {
         }
         let agente = FonteDoAgente(memoria: MemoriaEmArquivo(arquivo: Configuracao.pasta.appendingPathComponent("estado.json")))
         indexador = Indexador(
-            fontes: [FonteDeNotas(projetos: projetos, memoria: Self.memoria), claude, codex, kiro, repositorios, agente] + fontesDoApp,
+            fontes: [
+                FonteDeNotas(projetos: projetos, memoria: Self.memoria),
+                FonteDoDiario(arquivo: Self.diario),
+                FonteDeProjetos(pasta: Self.projetos.pasta),
+                claude, codex, kiro, repositorios, agente,
+            ] + fontesDoApp,
             indice: indice, codificador: codificador, pastasEsquecidas: projetos.excluidasPeloUsuario
         )
         recuperador = Recuperador(indice: indice, codificador: codificador, padrao: comModelo ? .hibrido : .palavras)

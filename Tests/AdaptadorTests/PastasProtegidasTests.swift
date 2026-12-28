@@ -16,6 +16,7 @@ import Testing
     @Test(arguments: [
         "config.json", "estado.json", "aprovacoes.json", "rotinas.json", "iniciativa.json", "chats/x.json", "conhecimento/indice.db",
         "conhecimento/MEMORIA.md", "conhecimento/SOUL.md", "conhecimento/historico/SOUL/v1.md", "conhecimento/consolidador.json",
+        "conhecimento/pendencias.json", "conhecimento/diario.json", "conhecimento/projetos/dono/repo.md", "conhecimento/MEMORIA.procedencia.json",
         "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "personalidade.log", "codex.log", "adaptador/package.json",
         "modelos/e5-small/x", "bin/memoria", "novo.json", ".rotinas.json.123", "",
     ])
@@ -33,6 +34,20 @@ import Testing
             PastasProtegidas.doApp + "/conhecimento/SOUL.md",
             PastasProtegidas.doApp + "/conhecimento/historico",
             PastasProtegidas.doApp + "/conhecimento/consolidador.json",
+        ]
+        for caminho in esperados {
+            #expect(PastasProtegidas.lista.contains(caminho), "faltou na lista protegida: \(caminho)")
+            #expect(PastasProtegidas.semEscrita.contains(caminho), "faltou na lista semEscrita: \(caminho)")
+        }
+    }
+
+    /// Req 17.1: os quatro caminhos novos de pendências, diário, memórias de projeto e procedência estão explícitos nas listas protegidas.
+    @Test func memoriaQueEvoluiEstaExplicitamenteNasDuasListasProtegidas() {
+        let esperados = [
+            PastasProtegidas.doApp + "/conhecimento/pendencias.json",
+            PastasProtegidas.doApp + "/conhecimento/diario.json",
+            PastasProtegidas.doApp + "/conhecimento/projetos",
+            PastasProtegidas.doApp + "/conhecimento/MEMORIA.procedencia.json",
         ]
         for caminho in esperados {
             #expect(PastasProtegidas.lista.contains(caminho), "faltou na lista protegida: \(caminho)")

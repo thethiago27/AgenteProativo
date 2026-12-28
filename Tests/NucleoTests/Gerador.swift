@@ -259,3 +259,750 @@ struct Gerador {
         ])
     }
 }
+
+// MARK: Procedência e Fichario
+
+/// O que a pessoa fez num arquivo com um editor de texto: Tópicos acrescentados, trocados, apagados e movidos de seção.
+/// Cada Tópico de `antes` entra em no máximo um passo, e todo texto novo é diferente de qualquer outro do documento.
+struct EdicaoDeFora {
+    enum Passo: Hashable {
+        case acrescentou(secao: String, texto: String)
+        case trocou(secao: String, de: String, para: String)
+        case apagou(secao: String, texto: String)
+        case moveu(texto: String, de: String, para: String)
+    }
+
+    let antes: DocumentoMarkdown
+    let depois: DocumentoMarkdown
+    let passos: [Passo]
+}
+
+/// O final "Isso veio de X, registrado em dd/MM/aaaa." de um Tópico que veio de uma Leitura. O dia sempre existe.
+struct FinalDeProcedenciaGerado: Hashable {
+    let deOnde: String
+    let ano: Int
+    let mes: Int
+    let dia: Int
+
+    var texto: String { "Isso veio de \(deOnde), registrado em " + String(format: "%02d/%02d/%04d", dia, mes, ano) + "." }
+
+    /// O início do dia no fuso, que é a data que a migração dá ao Tópico.
+    func inicioDoDia(em fuso: TimeZone) -> Date {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = fuso
+        return calendario.startOfDay(for: calendario.date(from: DateComponents(year: ano, month: mes, day: dia))!)
+    }
+}
+
+/// Um documento em que alguns Tópicos terminam com o final de procedência. Os outros não terminam, e alguns deles falam
+/// "Isso veio de" no meio do texto, sem ser o final.
+struct DocumentoComFinaisDeProcedencia {
+    let documento: DocumentoMarkdown
+    /// O texto do Tópico, com o final, e o final que ele tem.
+    let finais: [String: FinalDeProcedenciaGerado]
+}
+
+extension Gerador {
+    private static let origensDeLeitura = [
+        "um e-mail de Ana", "a agenda", "uma página de swift.org", "uma leitura", "um e-mail de Ana, Bia e Carlos", "e-mail sobre Orçamento",
+    ]
+
+    private static let secoesDeFora = ["Notas livres", "Ideias", "Referências", "Viagens", "Saúde"]
+
+    /// Um UUID que sai da semente, para a propriedade rodar de novo com o mesmo resultado.
+    mutating func uuidDaSemente() -> UUID {
+        var bytes: [UInt8] = []
+        for _ in 0..<2 {
+            let valor = rng.next()
+            for deslocamento in stride(from: 0, to: 64, by: 8) { bytes.append(UInt8(truncatingIfNeeded: valor >> UInt64(deslocamento))) }
+        }
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+    }
+
+    mutating func origemDaInformacao() -> OrigemDaInformacao {
+        switch inteiro(em: 0...6) {
+        case 0: .voce
+        case 1: .conversa((0..<inteiro(em: 1...3)).map { _ in uuidDaSemente() })
+        case 2: .leitura(deOnde: escolher(Self.origensDeLeitura))
+        case 3: .agente(tarefa: uuidDaSemente())
+        case 4: .vigia(chave: "pr:https://github.com/dono/repo/pull/\(inteiro(em: 1...999))")
+        case 5: .momento(escolher(Momento.allCases))
+        default: .semRegistro
+        }
+    }
+
+    /// Uma Procedência coerente: as datas vêm em ordem, até `agora` e com segundos inteiros, e a Data de revisão sai da política,
+    /// a partir da data mais nova. A Confiança é a da origem, ou alta quando a pessoa confirmou.
+    mutating func procedenciaGerada(secao: String, agora: Date, origem: OrigemDaInformacao? = nil) -> Procedencia {
+        let origem = origem ?? origemDaInformacao()
+        let registrado = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(400 * 86_400))))
+        var mudado: Date?
+        if logico(chance: 0.3) { mudado = registrado.addingTimeInterval(TimeInterval(inteiro(em: 0...Int(agora.timeIntervalSince(registrado))))) }
+        var confirmado: Date?
+        var confianca = origem.confiancaPadrao
+        if logico(chance: 0.25) {
+            let desde = mudado ?? registrado
+            confirmado = desde.addingTimeInterval(TimeInterval(inteiro(em: 0...Int(agora.timeIntervalSince(desde)))))
+            confianca = .alta
+        }
+        return Procedencia(
+            origem: origem, registrado: registrado, mudado: mudado, confirmado: confirmado, confianca: confianca,
+            reverEm: PoliticaDeRevisao.data(confianca: confianca, secao: secao, desde: confirmado ?? mudado ?? registrado)
+        )
+    }
+
+    mutating func sugestaoGuardadaGerada(agora: Date) -> SugestaoGuardada {
+        let deOnde = escolher(Self.origensDeLeitura)
+        let apagar = logico(chance: 0.35)
+        let texto = "\(frase()) s\(inteiro(em: 1000...9999)) Isso veio de \(deOnde), registrado em 27/12/2026."
+        return SugestaoGuardada(
+            id: uuidDaSemente(), acao: apagar ? .apagar : .trocar, texto: apagar ? nil : texto, deOnde: deOnde,
+            quando: agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(60 * 86_400))))
+        )
+    }
+
+    /// Um Fichario com exatamente uma ficha por Tópico do documento, na ordem que vier. Só uma ficha de Confiança alta tem
+    /// Sugestões guardadas, que é o único lugar onde elas nascem.
+    mutating func fichario(coerenteCom documento: DocumentoMarkdown, agora: Date, comSugestoes: Bool = true) -> Fichario {
+        var vistos: Set<String> = []
+        var fichas: [FichaDeTopico] = []
+        for topico in documento.todosOsTopicos where !topico.texto.isEmpty {
+            guard vistos.insert(topico.secao + "\n" + topico.texto).inserted else { continue }
+            let procedencia = procedenciaGerada(secao: topico.secao, agora: agora)
+            var sugestoes: [SugestaoGuardada] = []
+            if comSugestoes, procedencia.confianca == .alta, logico(chance: 0.35) {
+                sugestoes = (0..<inteiro(em: 1...3)).map { _ in sugestaoGuardadaGerada(agora: agora) }
+            }
+            fichas.append(FichaDeTopico(secao: topico.secao, texto: topico.texto, procedencia: procedencia, sugestoes: sugestoes))
+        }
+        fichas.shuffle(using: &rng)
+        return Fichario(criadoEm: agora.addingTimeInterval(-TimeInterval(inteiro(em: (400 * 86_400)...(500 * 86_400)))), fichas: fichas)
+    }
+
+    /// A pessoa acrescenta, troca, apaga e move Tópicos entre seções. Um Tópico movido tem o mesmo texto de antes.
+    mutating func edicaoDeFora(em documento: DocumentoMarkdown, passos quantidade: ClosedRange<Int> = 1...8) -> EdicaoDeFora {
+        var depois = documento
+        var passos: [EdicaoDeFora.Passo] = []
+        var intocados = documento.todosOsTopicos.filter { !$0.texto.isEmpty }.shuffled(using: &rng)
+
+        /// Uma seção que já existe, na maioria das vezes, ou uma que ainda não existe.
+        func escolherSecao(_ g: inout Gerador, entre existentes: [String], aceitando: (String) -> Bool = { _ in true }) -> String? {
+            let novas = (ModeloInicial.secoesDaMemoria + Self.secoesDeFora).filter { nome in
+                !existentes.contains { DocumentoMarkdown.iguais($0, nome) } && aceitando(nome)
+            }
+            let atuais = existentes.filter(aceitando)
+            if !atuais.isEmpty, novas.isEmpty || g.logico(chance: 0.8) { return g.escolher(atuais) }
+            return novas.isEmpty ? nil : g.escolher(novas)
+        }
+
+        for passo in 0..<inteiro(em: quantidade) {
+            let sufixo = "\(passo)_\(inteiro(em: 1000...9999))"
+            switch intocados.isEmpty ? 0 : inteiro(em: 0...3) {
+            case 0:
+                guard let secao = escolherSecao(&self, entre: depois.secoes()) else { continue }
+                let texto = "De fora \(frase()) f\(sufixo)"
+                if let resultado = depois.aplicar(.acrescentar(secao: secao, texto: texto)) {
+                    passos.append(.acrescentou(secao: resultado.secao, texto: texto))
+                }
+            case 1:
+                let alvo = intocados.removeLast()
+                let texto = "Editado \(frase()) e\(sufixo)"
+                if depois.aplicar(.trocar(secao: alvo.secao, alvo: alvo.texto, texto: texto)) != nil {
+                    passos.append(.trocou(secao: alvo.secao, de: alvo.texto, para: texto))
+                }
+            case 2:
+                let alvo = intocados.removeLast()
+                if depois.aplicar(.apagar(secao: alvo.secao, alvo: alvo.texto)) != nil {
+                    passos.append(.apagou(secao: alvo.secao, texto: alvo.texto))
+                }
+            default:
+                let alvo = intocados.removeLast()
+                let destino = escolherSecao(&self, entre: depois.secoes()) { nome in
+                    !DocumentoMarkdown.iguais(nome, alvo.secao)
+                        && !depois.topicos(da: nome).contains { DocumentoMarkdown.iguais($0.texto, alvo.texto) }
+                }
+                guard let destino, depois.aplicar(.apagar(secao: alvo.secao, alvo: alvo.texto)) != nil else { continue }
+                if let resultado = depois.aplicar(.acrescentar(secao: destino, texto: alvo.texto)) {
+                    passos.append(.moveu(texto: alvo.texto, de: alvo.secao, para: resultado.secao))
+                } else {
+                    passos.append(.apagou(secao: alvo.secao, texto: alvo.texto))
+                }
+            }
+        }
+        return EdicaoDeFora(antes: documento, depois: depois, passos: passos)
+    }
+
+    mutating func finalDeProcedenciaGerado() -> FinalDeProcedenciaGerado {
+        FinalDeProcedenciaGerado(deOnde: escolher(Self.origensDeLeitura), ano: inteiro(em: 2024...2026), mes: inteiro(em: 1...12), dia: inteiro(em: 1...28))
+    }
+
+    /// Cada Tópico termina com o final de procedência com a chance `chance`. Dos que ficam sem ele, alguns falam "Isso veio de" no
+    /// meio do texto, e um deles até repete um final inteiro antes de seguir escrevendo: nenhum desses vem de uma Leitura.
+    mutating func documentoComFinaisDeProcedencia(chance: Double = 0.4) -> DocumentoComFinaisDeProcedencia {
+        var documento = documentoMarkdown(maxTopicosPorSecao: 5, comSecoesVazias: false)
+        var finais: [String: FinalDeProcedenciaGerado] = [:]
+        for topico in documento.todosOsTopicos where !topico.texto.isEmpty {
+            if logico(chance: chance) {
+                let final = finalDeProcedenciaGerado()
+                let novo = topico.texto + " " + final.texto
+                if documento.aplicar(.trocar(secao: topico.secao, alvo: topico.texto, texto: novo)) != nil { finais[novo] = final }
+            } else if logico(chance: 0.15) {
+                documento.aplicar(.trocar(secao: topico.secao, alvo: topico.texto, texto: topico.texto + " Isso veio de Cuiabá e gosto de café"))
+            } else if logico(chance: 0.1) {
+                let falso = " Isso veio de \(escolher(Self.origensDeLeitura)), registrado em 03/04/2025. Depois mudei de ideia"
+                documento.aplicar(.trocar(secao: topico.secao, alvo: topico.texto, texto: topico.texto + falso))
+            }
+        }
+        return DocumentoComFinaisDeProcedencia(documento: documento, finais: finais)
+    }
+}
+
+// MARK: Pedidos com Padrões plantados
+
+/// Um pedido que se repete e que o `DetectorDePadroes` precisa achar.
+struct PadraoPlantado {
+    enum Repeticao: Hashable {
+        /// Num mesmo dia da semana, de 0, domingo, a 6, como no cron.
+        case semanal(dia: Int)
+        /// Em dias úteis seguidos: nenhum dia da semana reúne a maioria dos dias.
+        case diasUteis
+    }
+
+    let repeticao: Repeticao
+    /// A hora em que cai mais da metade dos pedidos do grupo, então não há empate.
+    let hora: Int
+    /// Todos os pedidos do grupo, por data e depois por texto, a ordem do detector. Num Padrão semanal, alguns caem em outros
+    /// dias da semana, mas em menos dias que os do Padrão.
+    let pedidos: [PedidoDaPessoa]
+    /// Em quantos dias diferentes, no fuso do gerador.
+    let dias: Int
+
+    var vezes: Int { pedidos.count }
+    /// O primeiro pedido dá a chave e o exemplo.
+    var exemplo: String { pedidos[0].texto }
+    var chave: String { Termos.de(exemplo).joined(separator: " ") }
+    /// O que o detector deve sugerir.
+    var cron: String {
+        switch repeticao {
+        case .semanal(let dia): "0 \(hora) * * \(dia)"
+        case .diasUteis: "0 \(hora) * * 1-5"
+        }
+    }
+}
+
+/// O que `pedidosComPadroes` devolve.
+struct PedidosPlantados {
+    let agora: Date
+    let fuso: TimeZone
+    /// Tudo o que a pessoa pediu, em ordem qualquer.
+    let pedidos: [PedidoDaPessoa]
+    /// O que o detector precisa achar, e nada além disto, quando não há rotina nem Padrão já sugerido.
+    let padroes: [PadraoPlantado]
+    /// Pedidos parecidos que não podem virar Padrão, cada grupo com o motivo.
+    let distratores: [(motivo: String, pedidos: [PedidoDaPessoa])]
+}
+
+extension Gerador {
+    /// Primeiras mensagens de conversas de até 120 dias atrás, com até 3 Padrões plantados no meio de grupos que ficam um passo
+    /// abaixo do mínimo e de pedidos soltos. Os horários vão de 6h a 22h no `fuso`, e `agora` é a data de referência.
+    ///
+    /// Os pedidos de um grupo têm 4 palavras em comum e até 2 a mais, entre 4 possíveis, então o Jaccard entre dois deles vai de
+    /// 0,5 a 1. Grupos diferentes só repartem o verbo, e nenhum se parece com outro.
+    ///
+    /// Os Padrões plantados são de dois tipos:
+    /// - semanal: de 3 dias até todos os da janela de 60 dias, no mesmo dia da semana, com alguns pedidos em outros dias da
+    ///   semana, mas em menos dias;
+    /// - de dias úteis: de 3 a 15 dias úteis seguidos, o que nunca dá a um dia da semana a maioria dos dias.
+    ///
+    /// Nos dois, alguns dias têm 2 pedidos, e mais da metade dos pedidos cai na mesma hora. Às vezes o primeiro pedido tem outro no
+    /// mesmo instante, com texto diferente, e só a ordem por texto decide qual dá a chave.
+    ///
+    /// Em `distratores` ficam os grupos que não podem virar Padrão: só 2 pedidos; 3 ou mais em 1 ou 2 dias; só de antes dos 60
+    /// dias; 2 dentro dos 60 dias e o resto fora; fim de semana com até 2 dias úteis; só sinais, como "??"; e pedidos com 3
+    /// palavras em comum de 7, Jaccard de 3/7.
+    mutating func pedidosComPadroes(agora: Date, fuso: TimeZone) -> PedidosPlantados {
+        var plantador = PlantadorDePedidos(agora: agora, fuso: fuso, gerador: self)
+        let plantados = plantador.plantar()
+        // O sorteio segue de onde o plantador parou.
+        self = plantador.gerador
+        return plantados
+    }
+
+    static let verbosDosPedidos = [
+        "resuma", "liste", "confira", "prepare", "mostre", "organize", "compare", "separe", "monte", "traga", "busque", "calcule",
+        "priorize", "atualize", "verifique", "acompanhe", "destaque", "classifique", "ordene", "analise",
+    ]
+
+    /// Cada palavra dá um termo só, diferente do das outras, e nenhuma é palavra vazia do `Termos`.
+    static let palavrasDosPedidos = [
+        "emails", "pendências", "notícias", "tarefas", "contas", "faturas", "cotações", "clima", "treinos", "metas", "prazos",
+        "convites", "mensagens", "chamados", "tickets", "commits", "branches", "deploys", "alertas", "métricas", "vendas", "estoque",
+        "playlist", "receitas", "podcasts", "artigos", "newsletters", "lançamentos", "reservas", "gastos", "investimentos",
+        "boletins", "escalas", "plantões", "entregas", "fornecedores", "contratos", "documentos", "planilhas", "backups", "logs",
+        "builds", "issues", "sprints", "demandas", "indicadores", "feriados", "aniversários", "passagens", "hospedagens", "exames",
+        "consultas", "mensalidades", "assinaturas", "seguros", "impostos", "extratos", "recibos", "rascunhos", "anotações", "ideias",
+        "leituras", "vídeos", "fotos", "downloads", "atualizações", "permissões", "acessos", "equipes", "contatos", "propostas",
+        "licenças", "domínios", "certificados", "servidores", "filas", "novos", "urgentes", "importantes", "semanais", "recentes",
+        "abertos", "atrasados", "críticos", "pendentes", "vencidos", "diários", "mensais", "principais", "relevantes", "internos",
+        "externos", "bloqueados", "prioritários", "antigos", "finalizados", "ativos", "ociosos", "duplicados", "futuros", "pessoais",
+        "públicos", "privados", "locais", "remotos", "manuais", "hoje", "agora", "cedo", "resumido", "detalhado", "curto", "completo",
+        "direto", "organizado", "ordenado", "tranquilo", "cuidadosamente", "brevemente", "melhor", "primeiro", "depois", "antes",
+        "ainda", "sempre",
+    ]
+}
+
+/// Escreve os grupos de `pedidosComPadroes`. As palavras saem de uma reserva e não se repetem entre os grupos, menos o verbo.
+private struct PlantadorDePedidos {
+    /// As palavras de um pedido: um verbo, 3 que aparecem sempre e 4 que entram em até 2 por vez.
+    struct Nucleo {
+        let verbo: String
+        let fixas: [String]
+        let variaveis: [String]
+    }
+
+    let agora: Date
+    let fuso: TimeZone
+    let calendario: Calendar
+    /// Os dias de 1 a 58 atrás, do mais novo para o mais velho: dentro dos 60 dias, com folga dos dois lados.
+    let janela: [Date]
+    /// Os dias de 62 a 120 atrás: fora dos 60 dias, com folga.
+    let antes: [Date]
+    var gerador: Gerador
+    private var reserva: [String]
+
+    init(agora: Date, fuso: TimeZone, gerador: Gerador) {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = fuso
+        let hoje = calendario.startOfDay(for: agora)
+        let dias = (1...120).map { calendario.date(byAdding: .day, value: -$0, to: hoje)! }
+        var gerador = gerador
+        self.reserva = Gerador.palavrasDosPedidos.shuffled(using: &gerador.rng)
+        self.gerador = gerador
+        self.agora = agora
+        self.fuso = fuso
+        self.calendario = calendario
+        janela = Array(dias[..<58])
+        antes = Array(dias[61...])
+    }
+
+    mutating func plantar() -> PedidosPlantados {
+        var padroes: [PadraoPlantado] = []
+        for _ in 0..<gerador.inteiro(em: 0...3) {
+            padroes.append(gerador.logico() ? plantarSemanal() : plantarDiasUteis())
+        }
+        let distratores = plantarDistratores()
+        let soltos = plantarSoltos()
+        let todos = padroes.flatMap(\.pedidos) + distratores.flatMap(\.pedidos) + soltos
+        return PedidosPlantados(
+            agora: agora, fuso: fuso, pedidos: todos.shuffled(using: &gerador.rng), padroes: padroes, distratores: distratores
+        )
+    }
+
+    // MARK: Pedidos
+
+    /// De 0, domingo, a 6, como no cron.
+    private func diaDaSemana(_ dia: Date) -> Int { calendario.component(.weekday, from: dia) - 1 }
+
+    private func soUteis(_ dias: [Date]) -> [Date] { dias.filter { (1...5).contains(diaDaSemana($0)) } }
+
+    private func diasDiferentes(_ pedidos: [PedidoDaPessoa]) -> Int { Set(pedidos.map { calendario.startOfDay(for: $0.quando) }).count }
+
+    private mutating func palavra() -> String {
+        precondition(!reserva.isEmpty, "Acabaram as palavras do gerador de pedidos.")
+        return reserva.removeLast()
+    }
+
+    private mutating func novoNucleo(variaveis: Int = 4) -> Nucleo {
+        Nucleo(
+            verbo: gerador.escolher(Gerador.verbosDosPedidos), fixas: (0..<3).map { _ in palavra() },
+            variaveis: (0..<variaveis).map { _ in palavra() }
+        )
+    }
+
+    /// O pedido de cada vez: as palavras fixas, algumas das variáveis e palavras vazias do `Termos` no meio, com ou sem acento e
+    /// ponto final. A conta confere que os termos do texto são os previstos.
+    private mutating func redigir(_ nucleo: Nucleo) -> String {
+        let extras = Array(nucleo.variaveis.shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 0...2)))
+        var partes = [nucleo.verbo]
+        if gerador.logico() { partes.append(gerador.escolher(["os", "as", "meus", "minhas"])) }
+        partes += [nucleo.fixas[0], nucleo.fixas[1], gerador.escolher(["de", "dos", "das", "para", "sobre"]), nucleo.fixas[2]] + extras
+
+        var texto = partes.joined(separator: " ")
+        texto = texto.prefix(1).uppercased() + texto.dropFirst()
+        if gerador.logico(chance: 0.25) { texto = texto.folding(options: .diacriticInsensitive, locale: nil) }
+        texto += gerador.escolher(["", "", ".", "!", "?"])
+
+        let previstos = Set(([nucleo.verbo] + nucleo.fixas + extras).flatMap { Termos.de($0) })
+        precondition(
+            previstos.count == 1 + nucleo.fixas.count + extras.count && Set(Termos.de(texto)) == previstos,
+            "Os termos de \"\(texto)\" não são os previstos: \(previstos.sorted())."
+        )
+        return texto
+    }
+
+    private mutating func instante(_ dia: Date, hora: Int? = nil) -> Date {
+        let hora = hora ?? gerador.inteiro(em: 6...22)
+        return calendario.date(bySettingHour: hora, minute: gerador.inteiro(em: 0...59), second: gerador.inteiro(em: 0...59), of: dia)!
+    }
+
+    /// Um pedido por item de `dias`: um dia que aparece duas vezes tem dois pedidos.
+    private mutating func escrever(_ nucleo: Nucleo, em dias: [Date], horas: [Int]? = nil) -> [PedidoDaPessoa] {
+        var pedidos: [PedidoDaPessoa] = []
+        for (posicao, dia) in dias.enumerated() {
+            pedidos.append(PedidoDaPessoa(texto: redigir(nucleo), quando: instante(dia, hora: horas?[posicao])))
+        }
+        return pedidos
+    }
+
+    /// `quantos` horas, em ordem sorteada, com mais da metade em `hora`: não há empate.
+    private mutating func horas(_ quantos: Int, maisComum hora: Int) -> [Int] {
+        let nela = quantos / 2 + 1 + gerador.inteiro(em: 0...(quantos - quantos / 2 - 1))
+        let outras = (6...22).filter { $0 != hora }
+        var horas = Array(repeating: hora, count: nela) + (nela..<quantos).map { _ in gerador.escolher(outras) }
+        horas.shuffle(using: &gerador.rng)
+        return horas
+    }
+
+    /// Em alguns dias, a pessoa pediu duas vezes.
+    private mutating func repetindo(_ dias: [Date]) -> [Date] {
+        var todos: [Date] = []
+        for dia in dias { todos += gerador.logico(chance: 0.2) ? [dia, dia] : [dia] }
+        return todos
+    }
+
+    /// Às vezes o primeiro pedido ganha outro no mesmo instante, com outro texto. Só vale quando ele cai na hora mais comum, e a
+    /// hora continua sem empate.
+    private mutating func plantado(_ repeticao: PadraoPlantado.Repeticao, hora: Int, _ nucleo: Nucleo, _ pedidos: [PedidoDaPessoa]) -> PadraoPlantado {
+        var todos = pedidos
+        if let primeiro = pedidos.min(by: { $0.quando < $1.quando }), calendario.component(.hour, from: primeiro.quando) == hora,
+           gerador.logico(chance: 0.5) {
+            todos.append(PedidoDaPessoa(texto: redigir(nucleo), quando: primeiro.quando))
+        }
+        let ordenados = todos.sorted { ($0.quando, $0.texto) < ($1.quando, $1.texto) }
+        return PadraoPlantado(repeticao: repeticao, hora: hora, pedidos: ordenados, dias: diasDiferentes(ordenados))
+    }
+
+    // MARK: Padrões
+
+    private mutating func plantarSemanal() -> PadraoPlantado {
+        let nucleo = novoNucleo()
+        let dia = gerador.inteiro(em: 0...6)
+        let doDia = janela.filter { diaDaSemana($0) == dia }
+        let escolhidos = Array(doDia.shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 3...doDia.count)))
+
+        // Mais alguns em outros dias da semana, e em menos dias que os do Padrão.
+        let foraDoDia = janela.filter { diaDaSemana($0) != dia }.shuffled(using: &gerador.rng)
+        let todos = repetindo(escolhidos) + foraDoDia.prefix(gerador.inteiro(em: 0...(escolhidos.count - 1)))
+        let hora = gerador.inteiro(em: 6...22)
+        return plantado(.semanal(dia: dia), hora: hora, nucleo, escrever(nucleo, em: todos, horas: horas(todos.count, maisComum: hora)))
+    }
+
+    private mutating func plantarDiasUteis() -> PadraoPlantado {
+        let nucleo = novoNucleo()
+        let uteis = soUteis(janela)
+        let quantos = gerador.inteiro(em: 3...15)
+        let primeiro = gerador.inteiro(em: 0...(uteis.count - quantos))
+
+        let todos = repetindo(Array(uteis[primeiro..<(primeiro + quantos)]))
+        let hora = gerador.inteiro(em: 6...22)
+        return plantado(.diasUteis, hora: hora, nucleo, escrever(nucleo, em: todos, horas: horas(todos.count, maisComum: hora)))
+    }
+
+    // MARK: O que não é Padrão
+
+    private mutating func plantarDistratores() -> [(motivo: String, pedidos: [PedidoDaPessoa])] {
+        var grupos: [(motivo: String, pedidos: [PedidoDaPessoa])] = []
+
+        if gerador.logico() {
+            let nucleo = novoNucleo()
+            let dois = Array(janela.shuffled(using: &gerador.rng).prefix(2))
+            grupos.append(("só 2 pedidos", escrever(nucleo, em: dois)))
+        }
+        if gerador.logico() {
+            // Três pedidos ou mais, em 1 ou 2 dias.
+            let nucleo = novoNucleo()
+            let (um, outro) = (gerador.escolher(janela), gerador.escolher(janela))
+            let emDoisDias = gerador.logico()
+            let dias = (0..<gerador.inteiro(em: 3...6)).map { emDoisDias && $0 % 2 == 1 ? outro : um }
+            grupos.append(("em \(Set(dias).count) dia(s) só", escrever(nucleo, em: dias)))
+        }
+        if gerador.logico() {
+            // Num mesmo dia da semana e em dias diferentes, mas só de antes dos 60 dias.
+            let nucleo = novoNucleo()
+            let dia = gerador.inteiro(em: 0...6)
+            let velhos = antes.filter { diaDaSemana($0) == dia }.shuffled(using: &gerador.rng)
+            grupos.append(("só de antes dos 60 dias", escrever(nucleo, em: Array(velhos.prefix(gerador.inteiro(em: 3...6))))))
+        }
+        if gerador.logico() {
+            let nucleo = novoNucleo()
+            let recentes = Array(janela.shuffled(using: &gerador.rng).prefix(2))
+            let velhos = Array(antes.shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 2...4)))
+            grupos.append(("2 dentro dos 60 dias e o resto fora", escrever(nucleo, em: recentes + velhos)))
+        }
+        if gerador.logico() {
+            // Sábados e domingos, e até 2 dias úteis de dias da semana diferentes: nenhum dia da semana chega a 3 dias.
+            let nucleo = novoNucleo()
+            let (sabados, domingos) = gerador.escolher([(2, 1), (1, 2), (2, 2)])
+            var dias = Array(janela.filter { diaDaSemana($0) == 6 }.shuffled(using: &gerador.rng).prefix(sabados))
+            dias += Array(janela.filter { diaDaSemana($0) == 0 }.shuffled(using: &gerador.rng).prefix(domingos))
+            for util in (1...5).shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 0...2)) {
+                dias.append(gerador.escolher(janela.filter { diaDaSemana($0) == util }))
+            }
+            grupos.append(("fim de semana e até 2 dias úteis", escrever(nucleo, em: dias)))
+        }
+        if gerador.logico() {
+            // Sem nenhuma palavra que valha comparar.
+            var sinais: [PedidoDaPessoa] = []
+            for dia in soUteis(janela).shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 3...6)) {
+                sinais.append(PedidoDaPessoa(texto: gerador.escolher(["??", "!!", "...", "👍"]), quando: instante(dia)))
+            }
+            grupos.append(("sem termos", sinais))
+        }
+        if gerador.logico() {
+            // Em comum, o verbo e 2 palavras, e em cada pedido 2 diferentes: o Jaccard é 3/7.
+            let verbo = gerador.escolher(Gerador.verbosDosPedidos)
+            let comuns = [palavra(), palavra()]
+            var parecidos: [PedidoDaPessoa] = []
+            for dia in soUteis(janela).shuffled(using: &gerador.rng).prefix(gerador.inteiro(em: 3...4)) {
+                let texto = ([verbo] + comuns + [palavra(), palavra()]).joined(separator: " ")
+                parecidos.append(PedidoDaPessoa(texto: texto, quando: instante(dia)))
+            }
+            grupos.append(("parecidos de menos", parecidos))
+        }
+        return grupos
+    }
+
+    /// Pedidos que aparecem uma vez só, dentro e fora dos 60 dias.
+    private mutating func plantarSoltos() -> [PedidoDaPessoa] {
+        var soltos: [PedidoDaPessoa] = []
+        for _ in 0..<gerador.inteiro(em: 0...8) {
+            let nucleo = Nucleo(verbo: gerador.escolher(Gerador.verbosDosPedidos), fixas: [palavra(), palavra(), palavra()], variaveis: [])
+            soltos += escrever(nucleo, em: [gerador.escolher(janela + antes)])
+        }
+        return soltos
+    }
+}
+
+// MARK: Pendências, e-mails, compromissos, Episódios, Chamadas e Lições
+
+extension Gerador {
+    private static let nomesDePessoas = ["Ana Souza", "Bruno Lima", "Carla Dias", "Diego Rocha", "Eva Costa", "Fábio Melo", "Gabi Nunes"]
+    private static let projetosExemplo = ["acme/api", "acme/web", "thiago/agente", "time/mobile"]
+
+    mutating func urlCompleta() -> String {
+        let host = escolher(["zoom.us", "docs.exemplo.com", "github.com", "meet.google.com"])
+        return "https://\(host)/caminho/\(inteiro(em: 100...9999))?token=segredo\(inteiro(em: 10...99))"
+    }
+
+    mutating func pendenciaGerada(agora: Date, situacao: Pendencia.Situacao? = nil, chave: String? = nil) -> Pendencia {
+        let tipo = escolher(Pendencia.Tipo.allCases)
+        let sit = situacao ?? escolher([Pendencia.Situacao.sugerida, .aberta, .feita, .descartada])
+        let desde = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(150 * 86_400))))
+        let proc = procedenciaGerada(secao: "Objetivos", agora: agora)
+        let concluida: Date? = sit == .feita
+            ? agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(130 * 86_400))))
+            : nil
+        let esperarAte: Date? = sit == .aberta && logico(chance: 0.35)
+            ? agora.addingTimeInterval(TimeInterval(inteiro(em: (-3 * 86_400)...(10 * 86_400))))
+            : nil
+        let prazo: Date? = logico(chance: 0.55)
+            ? agora.addingTimeInterval(TimeInterval(inteiro(em: (-5 * 86_400)...(20 * 86_400))))
+            : nil
+        let qtdPessoas = inteiro(em: 0...3)
+        let pessoas = Array(Self.nomesDePessoas.shuffled(using: &rng).prefix(qtdPessoas))
+        return Pendencia(
+            id: uuidDaSemente(),
+            tipo: tipo,
+            titulo: "\(frase(palavras: 2...5)) p\(inteiro(em: 10...999))",
+            detalhe: logico(chance: 0.7) ? frase(palavras: 3...8) : "",
+            pessoas: pessoas,
+            projeto: logico(chance: 0.4) ? escolher(Self.projetosExemplo) : nil,
+            prazo: prazo,
+            desde: desde,
+            situacao: sit,
+            esperarAte: esperarAte,
+            concluida: concluida,
+            motivo: (sit == .feita || sit == .descartada) && logico(chance: 0.5) ? frase(palavras: 2...4) : nil,
+            chave: chave,
+            pessoal: logico(chance: 0.5),
+            procedencia: proc,
+            cobrada: logico(chance: 0.2) ? agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(10 * 86_400)))) : nil
+        )
+    }
+
+    mutating func acoesNaPendencia(agora: Date, quantidade: ClosedRange<Int> = 1...12) -> [AcaoNaPendencia] {
+        (0..<inteiro(em: quantidade)).map { passo in
+            switch inteiro(em: 0...5) {
+            case 0: .confirmar
+            case 1: .concluir(motivo: logico() ? "feito \(passo)" : nil)
+            case 2: .adiar(ate: agora.addingTimeInterval(TimeInterval(inteiro(em: (-2 * 86_400)...(10 * 86_400)))))
+            case 3: .descartar(motivo: logico() ? "não precisa \(passo)" : nil)
+            case 4: .reabrir
+            default: .editar(
+                titulo: "Editada \(frase(palavras: 2...4)) \(passo)",
+                detalhe: frase(palavras: 2...6),
+                prazo: logico() ? agora.addingTimeInterval(TimeInterval(inteiro(em: 0...(15 * 86_400)))) : nil
+            )
+            }
+        }
+    }
+
+    /// Gera trechos de e-mail do índice para várias conversas, inclusive mensagens fatiadas em dois trechos.
+    mutating func trechosDeEmail(agora: Date, conversas quantidade: ClosedRange<Int> = 1...8) -> [Trecho] {
+        var trechos: [Trecho] = []
+        let frasesComPedido = [
+            "Você poderia confirmar o prazo?", "Por favor me envie o orçamento atualizado.",
+            "Aguardo retorno sobre o contrato.", "Could you please check the release notes?",
+            "Quando puder, me avise se está tudo certo.",
+        ]
+        let frasesSemPedido = [
+            "Obrigado pela ajuda de ontem.", "Combinado, fica para terça.",
+            "Recebido, valeu.", "Thanks for the update, all good here.",
+            "Segue o resumo da reunião conforme combinado.",
+        ]
+
+        for indice in 0..<inteiro(em: quantidade) {
+            let origem = "gmail:voce@exemplo.com/thread\(indice)_\(inteiro(em: 100...999))"
+            let assunto = "Assunto \(frase(palavras: 2...4)) #\(indice)"
+            let qtdMensagens = inteiro(em: 1...5)
+            // Datas crescentes até `agora` (entre 0 e 45 dias atrás).
+            var datas = (0..<qtdMensagens).map { _ in
+                agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(45 * 86_400))))
+            }.sorted()
+            // Evita empate exato de segundo na mesma conversa.
+            for i in 1..<datas.count where datas[i] <= datas[i - 1] {
+                datas[i] = datas[i - 1].addingTimeInterval(60)
+            }
+            let outro = escolher(Self.nomesDePessoas)
+            for (m, data) in datas.enumerated() {
+                let daPessoa = logico()
+                let temPedido = logico()
+                let corpo = temPedido ? escolher(frasesComPedido) : escolher(frasesSemPedido)
+                let remetente = daPessoa ? "Você <voce@exemplo.com>" : "\(outro) <\(outro.lowercased().replacingOccurrences(of: " ", with: "."))@acme.com>"
+                let texto = "De: \(remetente)\nPara: time@acme.com\n\n\(corpo)"
+                let etiqueta = daPessoa ? "e-mail enviado" : "e-mail"
+                trechos.append(Trecho(
+                    tipo: .email, titulo: assunto, texto: texto, escopo: Escopo.pessoal,
+                    etiquetas: [etiqueta], data: data, origem: origem
+                ))
+                // Às vezes a mensagem foi fatiada em um segundo trecho sem cabeçalho.
+                if logico(chance: 0.3) {
+                    trechos.append(Trecho(
+                        tipo: .email, titulo: assunto, texto: "Continuação da mensagem \(m): texto adicional sem cabeçalho.",
+                        escopo: Escopo.pessoal, etiquetas: [etiqueta], data: data, origem: origem
+                    ))
+                }
+            }
+        }
+        return trechos
+    }
+
+    mutating func compromissosGerados(base: Date, fuso: TimeZone, quantidade: ClosedRange<Int> = 1...12) -> [Compromisso] {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = fuso
+        let inicioDia = calendario.startOfDay(for: base)
+        let titulosComuns = [
+            "Daily", "Reunião com a Acme", "Entrega do relatório", "Prazo de pagamento",
+            "Almoço com Ana", "Apresentação trimestral", "Revisão de arquitetura", "Planejamento",
+        ]
+        return (0..<inteiro(em: quantidade)).map { indice in
+            let diaOffset = inteiro(em: (-1)...10)
+            let hora = inteiro(em: 5...22)
+            let minuto = escolher([0, 15, 30, 45])
+            let dia = calendario.date(byAdding: .day, value: diaOffset, to: inicioDia)!
+            let inicio = calendario.date(bySettingHour: hora, minute: minuto, second: 0, of: dia)!
+            let duracao = TimeInterval(escolher([30, 45, 60, 90, 120]) * 60)
+            let diaInteiro = logico(chance: 0.15)
+            let participantes = logico(chance: 0.7)
+                ? Array(Self.nomesDePessoas.shuffled(using: &rng).prefix(inteiro(em: 1...3)))
+                : []
+            return Compromisso(
+                titulo: "\(escolher(titulosComuns)) \(logico(chance: 0.4) ? "#\(indice)" : "")".trimmingCharacters(in: .whitespaces),
+                inicio: inicio,
+                fim: inicio.addingTimeInterval(diaInteiro ? 86_400 : duracao),
+                diaInteiro: diaInteiro,
+                notas: logico(chance: 0.3) ? frase(palavras: 3...6) : "",
+                participantes: participantes
+            )
+        }
+    }
+
+    mutating func episodioGerado(agora: Date, pessoal: Bool? = nil) -> Episodio {
+        let ehPessoal = pessoal ?? logico()
+        let quando = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(420 * 86_400))))
+        let proc = procedenciaGerada(secao: "Fatos", agora: agora)
+        return Episodio(
+            id: uuidDaSemente(),
+            tipo: escolher(Episodio.Tipo.allCases),
+            quando: quando,
+            titulo: "\(frase(palavras: 2...5)) ep\(inteiro(em: 10...999))",
+            resumo: frase(palavras: 5...14),
+            pessoas: Array(Self.nomesDePessoas.shuffled(using: &rng).prefix(inteiro(em: 0...4))),
+            projeto: logico(chance: 0.5) ? escolher(Self.projetosExemplo) : nil,
+            decisoes: (0..<inteiro(em: 0...3)).map { _ in frase(palavras: 3...7) },
+            pessoal: ehPessoal,
+            procedencia: proc,
+            conversas: logico(chance: 0.6) ? [uuidDaSemente()] : []
+        )
+    }
+
+    mutating func chamadasComReacoes(agora: Date, quantidade: ClosedRange<Int> = 0...30) -> [Chamada] {
+        (0..<inteiro(em: quantidade)).map { indice in
+            let quando = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(75 * 86_400))))
+            let momento: Momento? = logico(chance: 0.6) ? .livre : escolher(Momento.allCases)
+            let assunto: Assunto? = logico(chance: 0.85) ? escolher(Assunto.allCases) : nil
+            var dispensada = false
+            var aberta: Date?
+            var respondida: Date?
+            var avaliacao: Bool?
+            switch inteiro(em: 0...6) {
+            case 0: avaliacao = true; aberta = quando.addingTimeInterval(60)
+            case 1: avaliacao = false; aberta = quando.addingTimeInterval(60)
+            case 2: dispensada = true
+            case 3: respondida = quando.addingTimeInterval(120); aberta = quando.addingTimeInterval(60)
+            case 4: aberta = quando.addingTimeInterval(60)
+            case 5: break // ignorada se >= 24h
+            default:
+                // Combinação: aberta + dispensada ou aberta + não ajudou
+                aberta = quando.addingTimeInterval(60)
+                if logico() { avaliacao = false } else { dispensada = true }
+            }
+            return Chamada(
+                conversa: uuidDaSemente(),
+                titulo: "Chamada \(indice) \(frase(palavras: 2...3))",
+                resumo: frase(palavras: 4...10),
+                quando: quando,
+                dispensada: dispensada,
+                momento: momento,
+                assunto: assunto,
+                aberta: aberta,
+                respondida: respondida,
+                avaliacao: avaliacao
+            )
+        }
+    }
+
+    mutating func resumoComOuSemLicao() -> (resumo: String, licaoEsperada: String?) {
+        var linhas = (0..<inteiro(em: 1...5)).map { _ in frase(palavras: 4...10) }
+        guard logico(chance: 0.7) else {
+            // Sem linha Lição válida (pode ter uma linha vazia "Lição:   ").
+            if logico(chance: 0.35) { linhas.append(escolher(["Lição:   ", "licao:", "- Lição:   "])) }
+            return (linhas.joined(separator: "\n"), nil)
+        }
+        let rotulos = ["Lição:", "LIÇÃO:", "licao:", "Liçao:", "- Lição:", "**Lição:**"]
+        // Opcionalmente uma primeira lição que deve ser sobrescrita pela última.
+        if logico(chance: 0.4) {
+            linhas.append("\(escolher(rotulos)) Primeira tentativa \(frase(palavras: 3...6))")
+        }
+        var corpo = frase(palavras: 4...12, comSegredo: logico(chance: 0.35), comMarca: logico(chance: 0.25))
+        if logico(chance: 0.35) { corpo += " veja \(urlCompleta())" }
+        if logico(chance: 0.25) { corpo += " " + String(repeating: "x", count: inteiro(em: 280...420)) }
+        linhas.append("\(escolher(rotulos)) \(corpo)")
+        if logico(chance: 0.3) { linhas.append("Texto comum após a lição.") }
+        if logico(chance: 0.2) { linhas.append("Lição:   ") }
+        return (linhas.joined(separator: "\n"), corpo)
+    }
+}

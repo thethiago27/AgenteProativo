@@ -4,15 +4,50 @@ import AppKit
 import Dominio
 import SwiftUI
 
-/// A aba Memória: edita o `MEMORIA.md`, mostra a apresentação enquanto não há tópicos, exibe avisos de teto e o histórico com Desfazer.
+/// A aba Memória em camadas: Você (`MEMORIA.md`), Projetos, Diário e Revisar.
 struct MemoriaArquivoView: View {
+    private enum Camada: Hashable { case voce, projetos, diario, revisar }
+
     let painel: Painel
+    @State private var camada = Camada.voce
     @State private var apagando = false
+    @State private var mostrandoProcedencias = false
     @State private var apresentacao: Apresentacao?
     /// Você terminou a apresentação: ela não volta sozinha, mesmo sem tópicos.
     @State private var terminou = false
 
+    private var rotuloRevisar: String {
+        let total = painel.itensParaRevisar.count
+        return total > 0 ? "Revisar (\(total))" : "Revisar"
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+            Picker("Camada da memória", selection: $camada) {
+                Text("Você").tag(Camada.voce)
+                Text("Projetos").tag(Camada.projetos)
+                Text("Diário").tag(Camada.diario)
+                Text(rotuloRevisar).tag(Camada.revisar)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+
+            switch camada {
+            case .voce: voceView
+            case .projetos: ProjetosView(painel: painel)
+            case .diario: DiarioView(painel: painel)
+            case .revisar: RevisarView(painel: painel)
+            }
+        }
+        .sheet(isPresented: $mostrandoProcedencias) {
+            ProcedenciaDeTudoSheet(titulo: "Procedência do MEMORIA.md", fichas: painel.procedenciasDaMemoria)
+        }
+    }
+
+    private var voceView: some View {
         Form {
             if let apresentacao {
                 ApresentacaoView(apresentacao: apresentacao) {
@@ -57,6 +92,7 @@ struct MemoriaArquivoView: View {
                 HStack {
                     explicacao("Fica em conhecimento/MEMORIA.md, que só você lê.")
                     Spacer()
+                    Button("Ver a procedência de tudo") { mostrandoProcedencias = true }
                     if apresentacao == nil { Button("Refazer apresentação") { apresentacao = Apresentacao(painel: painel) } }
                     Button("Apagar memória…", role: .destructive) { apagando = true }
                 }
@@ -277,6 +313,8 @@ private extension AutorDaMudanca {
         case .notas: "Das suas notas"
         case .desfazer: "Desfazer"
         case .versao: "Versão anterior"
+        case .revisao: "Revisão"
+        case .operacional: "Memória operacional"
         }
     }
 }

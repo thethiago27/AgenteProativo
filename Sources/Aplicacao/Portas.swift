@@ -115,6 +115,39 @@ public protocol MotorDeConversa: Sendable {
     func encerrar() async
 }
 
+/// O pedido que o Claude manda para `mudar_pendencia`.
+public struct PedidoDePendencia: Hashable, Sendable {
+    public enum Acao: String, Codable, Sendable { case abrir, concluir, adiar, descartar }
+
+    public let acao: Acao
+    /// Código curto (`P1`…) ou UUID, nas ações `concluir`, `adiar` e `descartar`.
+    public let id: String?
+    public let tipo: Pendencia.Tipo?
+    public let titulo: String?
+    public let detalhe: String?
+    public let prazo: Date?
+    public let pessoas: [String]
+    public let projeto: String?
+    public let ate: Date?
+    public let motivo: String?
+
+    public init(
+        acao: Acao, id: String? = nil, tipo: Pendencia.Tipo? = nil, titulo: String? = nil, detalhe: String? = nil,
+        prazo: Date? = nil, pessoas: [String] = [], projeto: String? = nil, ate: Date? = nil, motivo: String? = nil
+    ) {
+        self.acao = acao
+        self.id = id
+        self.tipo = tipo
+        self.titulo = titulo
+        self.detalhe = detalhe
+        self.prazo = prazo
+        self.pessoas = pessoas
+        self.projeto = projeto
+        self.ate = ate
+        self.motivo = motivo
+    }
+}
+
 /// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
 public protocol FerramentasDoChat: Sendable {
     /// O que esta conversa alcança além de consultar a memória, os e-mails, a agenda e o agente. Cada uma acrescenta ferramentas.
@@ -132,8 +165,13 @@ public protocol FerramentasDoChat: Sendable {
     func abrirPagina(_ endereco: String) async throws -> String
     /// Só com `.rotinas`.
     func criarRotina(_ pedido: PedidoDeRotina) async throws -> String
+    /// Só com `.pendencias`.
+    func verPendencias(pessoais: Bool) async throws -> String
+    /// Só com `.mudarPendencias`.
+    func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String
     /// Só com `.avisos`, como a de baixo.
     func avisar(_ titulo: String, _ mensagem: String) async throws -> String
+    func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String
     func nadaNovo(_ motivo: String) async throws -> String
 }
 
@@ -148,6 +186,10 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case paginas
     /// Agendar lembretes, alertas e pesquisas.
     case rotinas
+    /// Consultar o Livro de pendências (somente leitura).
+    case pendencias
+    /// Abrir, concluir, adiar ou descartar Pendências pelo chat.
+    case mudarPendencias
     /// Terminar com um aviso ou com nada. Só numa sessão que roda sozinha.
     case avisos
 }
@@ -164,7 +206,10 @@ extension FerramentasDoChat {
     public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
     public func abrirPagina(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
     public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
+    public func verPendencias(pessoais: Bool) async throws -> String { throw FerramentaIndisponivel() }
+    public func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String { throw FerramentaIndisponivel() }
     public func avisar(_ titulo: String, _ mensagem: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String { try await avisar(titulo, mensagem) }
     public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
 }
 

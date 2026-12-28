@@ -108,7 +108,7 @@ import Testing
     /// Uma memória colada pela pessoa chega a uns 30 mil caracteres, 7 mil deles de trabalho. Nada disso pode ser cortado.
     private static let memoriaGrande: DocumentoMarkdown = {
         var texto = ""
-        for (secao, topicos) in zip(ModeloInicial.secoesDaMemoria, [50, 50, 10, 12, 12, 40, 50, 35, 35]) {
+        for (secao, topicos) in zip(ModeloInicial.secoesDaMemoria, [50, 50, 10, 10, 12, 12, 40, 50, 35, 35]) {
             texto += "## \(secao)\n"
             for numero in 1...topicos { texto += "- \(secao) \(numero): " + String(repeating: "x", count: 80) + "\n" }
             texto += "\n"

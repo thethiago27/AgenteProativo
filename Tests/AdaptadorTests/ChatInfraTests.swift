@@ -30,6 +30,13 @@ import Testing
             anotar("\(pedido.tipo.rawValue) \(pedido.titulo)|\(pedido.objetivo)|\(pedido.cron)|\(pedido.umaVez)|\(pedido.fim.map { Rotina.quando($0, agora: $0.addingTimeInterval(-1), fuso: .gmt) } ?? "-")")
         }
         func avisar(_ titulo: String, _ mensagem: String) async throws -> String { anotar("aviso \(titulo)|\(mensagem)") }
+        func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String {
+            anotar("aviso \(titulo)|\(mensagem)|\(assunto ?? "-")")
+        }
+        func verPendencias(pessoais: Bool) async throws -> String { anotar("ver_pendencias \(pessoais)") }
+        func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String {
+            anotar("mudar \(pedido.acao.rawValue)|\(pedido.id ?? "-")|\(pedido.tipo?.rawValue ?? "-")|\(pedido.titulo ?? "-")|\(pedido.pessoas.joined(separator: ","))|\(pedido.prazo == nil ? "-" : "prazo")|\(pedido.ate == nil ? "-" : "ate")")
+        }
         func nadaNovo(_ motivo: String) async throws -> String { anotar("nada \(motivo)") }
     }
 
@@ -147,7 +154,7 @@ import Testing
         _ = await servidor.chamar("propor_tarefa", ["repositorio": "dono/site", "titulo": "t", "instrucoes": "i"])
         _ = await servidor.chamar("avisar", ["titulo": " Saiu ", "mensagem": "Saiu."])
         _ = await servidor.chamar("nada_novo", ["motivo": "nada"])
-        #expect(ferramentas.chamadas.withLock { $0 } == ["aviso Saiu|Saiu.", "nada nada"])
+        #expect(ferramentas.chamadas.withLock { $0 } == ["aviso Saiu|Saiu.|-", "nada nada"])
         // Numa conversa, as duas não existem.
         #expect(Set(ServidorDoChat(ferramentas: Ferramentas()).oferecidas.compactMap { $0["name"].comoTexto }).isDisjoint(with: ["avisar", "nada_novo"]))
     }
@@ -159,5 +166,43 @@ import Testing
         #expect(bash(["command": "ls", "dangerouslyDisableSandbox": true]) == .comandoForaDoSandbox("ls"))
         #expect(bash(["dangerouslyDisableSandbox": true]) == .outra(ferramenta: "Bash sem comando"))
         #expect(MotorACP.acao(de: ["_meta": ["claudeCode": ["toolName": "SandboxNetworkAccess"]], "rawInput": ["host": "example.com"]]) == .rede(host: "example.com"))
+    }
+
+    @Test func traduzPendenciasEAssuntoNoAvisar() async {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = .gmt
+        let ferramentas = Ferramentas([.pendencias, .mudarPendencias, .avisos])
+        let servidor = ServidorDoChat(ferramentas: ferramentas, calendario: calendario)
+        let nomes = Set(servidor.oferecidas.compactMap { $0["name"].comoTexto })
+        #expect(nomes.contains("ver_pendencias") && nomes.contains("mudar_pendencia"))
+        let avisoDecl = servidor.oferecidas.first { $0["name"].comoTexto == "avisar" }
+        let assuntos = avisoDecl?["inputSchema"]["properties"]["assunto"]["enum"].comoLista.compactMap(\.comoTexto) ?? []
+        #expect(assuntos == Assunto.allCases.map(\.rawValue))
+
+        func erro(_ nome: String, _ args: JSON) async -> Bool {
+            await servidor.responder("tools/call", ["name": .texto(nome), "arguments": args])["result"]["isError"] == .logico(true)
+        }
+        #expect(await !erro("ver_pendencias", ["pessoais": true]))
+        #expect(await !erro("mudar_pendencia", [
+            "acao": "abrir", "tipo": "meDevem", "titulo": "Orçamento", "pessoas": ["Ana"], "prazo": "2027-01-10",
+        ]))
+        #expect(await !erro("mudar_pendencia", ["acao": "adiar", "id": "P1", "ate": "2027-01-15"]))
+        #expect(await erro("mudar_pendencia", ["acao": "inventar"]))
+        #expect(await erro("mudar_pendencia", ["acao": "abrir", "tipo": "outro"]))
+        #expect(await erro("mudar_pendencia", ["acao": "abrir", "prazo": "amanha"]))
+        #expect(await !erro("avisar", ["titulo": "Oi", "mensagem": "Corpo", "assunto": "pendencia"]))
+
+        #expect(ferramentas.chamadas.withLock { $0 } == [
+            "ver_pendencias true",
+            "mudar abrir|-|meDevem|Orçamento|Ana|prazo|-",
+            "mudar adiar|P1|-|-||-|ate",
+            "aviso Oi|Corpo|pendencia",
+        ])
+
+        // Sem `.mudarPendencias`, o servidor recusa `mudar_pendencia` (como no Preparo).
+        let soLeitura = Ferramentas([.pendencias])
+        let resp = await ServidorDoChat(ferramentas: soLeitura).responder("tools/call", ["name": "mudar_pendencia", "arguments": ["acao": "abrir", "titulo": "x"]])
+        let falhou = resp["result"]["isError"] == .logico(true) || resp["error"]["code"].comoNumero != nil
+        #expect(falhou && soLeitura.chamadas.withLock { $0.isEmpty })
     }
 }

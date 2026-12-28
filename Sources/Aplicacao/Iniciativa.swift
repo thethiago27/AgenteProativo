@@ -8,23 +8,51 @@ public protocol ArquivoDaIniciativa: Sendable {
     func salvar(_ memoria: MemoriaDaIniciativa) throws
 }
 
-/// De tempos em tempos, olha o que mudou e pensa em como ajudar. Só te chama quando tem algo pronto.
+/// De tempos em tempos, olha o que mudou, roda os Momentos ligados e decide se chama a pessoa.
 ///
 /// Quem a acorda é o app, no mesmo ciclo dos alertas e das pesquisas: assim as duas nunca usam o Claude ao mesmo tempo.
 public actor Iniciativa {
     public struct Retrato: Hashable, Sendable {
         public var memoria = MemoriaDaIniciativa()
         public var pensando = false
+        public var preferencias: Preferencias = Preferencias.calcular([], desde: nil, agora: Date(timeIntervalSince1970: 0))
         public init() {}
     }
 
-    /// O que o revisor sabe do que você quer. É fixo: ninguém escreveu nada, e o que ele leu não pode ir junto.
+    /// O que o revisor sabe do que você quer. É fixo por Momento: ninguém escreveu nada, e o que ele leu não pode ir junto.
     static let intencao = "Olhe o que mudou no meu dia e prepare algo que me ajude, como uma pesquisa sobre um compromisso ou sobre o meu trabalho."
     /// Quanto esperar pelo plano quando ninguém diz quando ele renova.
     static let esperaPeloPlano: TimeInterval = 3_600
+    /// Quantas tentativas por ocorrência antes de desistir e gastar o horário.
+    static let tentativasPorOcorrencia = 2
+    /// Quanto tempo uma série de reuniões fica silenciada depois de duas recusas seguidas.
+    static let diasDeSilencioDeSerie: TimeInterval = 30 * 86_400
+
+    static let momentosComHorario: [Momento] = [.manha, .fimDoDia, .semana]
+
+    public static func intencao(de momento: Momento) -> String {
+        switch momento {
+        case .livre: Self.intencao
+        case .manha: "Monte o resumo da manhã com a agenda do dia, as pendências, os PRs esperando revisão e as entregas do agente."
+        case .reuniao: "Prepare a reunião que vai começar, reunindo decisões anteriores, e-mails relacionados e pendências."
+        case .fimDoDia: "Monte o fechamento do dia com entregas, decisões e pendências para amanhã."
+        case .semana: "Monte a revisão da semana com objetivos, horas em compromissos, pendências e padrões repetidos."
+        }
+    }
+
+    private static func assuntoFixo(de momento: Momento) -> Assunto? {
+        switch momento {
+        case .livre: nil
+        case .manha, .fimDoDia: .agenda
+        case .reuniao: .reuniao
+        case .semana: .objetivo
+        }
+    }
 
     private let arquivo: any ArquivoDaIniciativa
     private let ajustes: AjustesDaIniciativa
+    private let ajustesDosMomentos: AjustesDosMomentos
+    private let seguimentoEmDias: Int
     private let fontes: FontesDoPanorama
     private let preparador: Preparador
     /// Sem ele, ela não propõe rotinas.
@@ -42,11 +70,20 @@ public actor Iniciativa {
     private let avisar: AsyncStream<Retrato>.Continuation
 
     public init(
-        arquivo: any ArquivoDaIniciativa, ajustes: AjustesDaIniciativa, fontes: FontesDoPanorama, preparador: Preparador,
-        agendador: Agendador? = nil, agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        arquivo: any ArquivoDaIniciativa,
+        ajustes: AjustesDaIniciativa,
+        ajustesDosMomentos: AjustesDosMomentos = AjustesDosMomentos(),
+        seguimentoEmDias: Int = 3,
+        fontes: FontesDoPanorama,
+        preparador: Preparador,
+        agendador: Agendador? = nil,
+        agora: @escaping @Sendable () -> Date = { .now },
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
     ) {
         self.arquivo = arquivo
         self.ajustes = ajustes
+        self.ajustesDosMomentos = ajustesDosMomentos
+        self.seguimentoEmDias = max(1, seguimentoEmDias)
         self.fontes = fontes
         self.preparador = preparador
         self.agendador = agendador
@@ -66,9 +103,11 @@ public actor Iniciativa {
     }
 
     private func publicar() {
+        let atual = memoria ?? MemoriaDaIniciativa()
         var retrato = Retrato()
-        retrato.memoria = memoria ?? MemoriaDaIniciativa()
+        retrato.memoria = atual
         retrato.pensando = pensando
+        retrato.preferencias = Preferencias.calcular(atual.chamadas, desde: atual.aprendizadoDesde, agora: agora(), fuso: fuso())
         avisar.yield(retrato)
     }
 
@@ -84,8 +123,75 @@ public actor Iniciativa {
         adiadaAte = nil
     }
 
-    /// "Agora não": a mesma sugestão não volta, e as próximas passadas ficam sabendo.
-    public func dispensar(_ conversa: Chat.ID) throws { try gravar { $0.dispensar(conversa) } }
+    public func ligar(_ momento: Momento, _ sim: Bool) throws {
+        if momento == .livre { return try ligar(sim) }
+        let instante = agora()
+        try gravar { memoria in
+            var estado = memoria.momentos[momento] ?? EstadoDoMomento()
+            estado.ligado = sim
+            if sim {
+                estado.ligadoEm = instante
+                estado.tentativas = 0
+                estado.falha = nil
+                estado.motivo = nil
+            }
+            memoria.momentos[momento] = estado
+        }
+        adiadaAte = nil
+    }
+
+    /// "Agora não": na Chamada livre a mesma sugestão não volta; em preparações de reunião, 2 seguidas silenciam a série por 30 dias.
+    public func dispensar(_ conversa: Chat.ID) throws {
+        let instante = agora()
+        try gravar { memoria in
+            guard memoria.dispensar(conversa) else { return }
+            Self.verificarSilencioDeSerie(apos: conversa, em: &memoria, agora: instante)
+        }
+    }
+
+    public func abriu(_ conversa: Chat.ID) throws {
+        let instante = agora()
+        try gravar { _ = $0.abriu(conversa, em: instante) }
+    }
+
+    public func respondeu(_ conversa: Chat.ID) throws {
+        let instante = agora()
+        try gravar { _ = $0.respondeu(conversa, em: instante) }
+    }
+
+    public func avaliar(_ conversa: Chat.ID, util: Bool) throws {
+        let instante = agora()
+        try gravar { memoria in
+            guard memoria.avaliar(conversa, util: util) else { return }
+            if !util { Self.verificarSilencioDeSerie(apos: conversa, em: &memoria, agora: instante) }
+        }
+    }
+
+    public func esquecerAprendizado() throws {
+        let instante = agora()
+        try gravar { $0.aprendizadoDesde = instante }
+    }
+
+    public func preferencias() -> Preferencias {
+        let atual = memoria ?? MemoriaDaIniciativa()
+        return Preferencias.calcular(atual.chamadas, desde: atual.aprendizadoDesde, agora: agora(), fuso: fuso())
+    }
+
+    /// Se a pessoa respondeu Agora não ou Não ajudou a duas preparações seguidas do mesmo título, silencia a série por 30 dias.
+    private static func verificarSilencioDeSerie(apos conversa: Chat.ID, em memoria: inout MemoriaDaIniciativa, agora: Date) {
+        guard let chamada = memoria.chamadas.first(where: { $0.conversa == conversa }), chamada.momento == .reuniao else { return }
+        let serie = Preparacoes.serie(chamada.titulo)
+        let daSerie = memoria.chamadas
+            .filter { $0.momento == .reuniao && Preparacoes.serie($0.titulo) == serie }
+            .sorted { $0.quando > $1.quando }
+        guard daSerie.count >= 2 else { return }
+        let duasRecusas = daSerie.prefix(2).allSatisfy { item in
+            item.dispensada || item.avaliacao == false
+        }
+        if duasRecusas {
+            memoria.seriesSilenciadas[serie] = agora.addingTimeInterval(Self.diasDeSilencioDeSerie)
+        }
+    }
 
     private func gravar(_ mudanca: (inout MemoriaDaIniciativa) -> Void) throws {
         var nova = try ler()
@@ -104,21 +210,377 @@ public actor Iniciativa {
         publicar()
     }
 
-    // MARK: Pensar
+    // MARK: Passada
 
-    /// Não faz nada fora do horário, antes do intervalo, com o plano no teto, depois da última chamada do dia ou quando nada mudou.
-    ///
-    /// `entregar` cria a conversa e notifica. Devolve qual é, e falso quando a notificação não saiu. Lança quando nem a
-    /// conversa deu para gravar.
-    public func passar(entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)) async {
-        let agora = agora()
-        guard let antes = try? ler(), antes.ligada, ajustes.dentro(agora, fuso: fuso()), adiadaAte.map({ $0 <= agora }) != false,
-              antes.chamadas(noDiaDe: agora, fuso: fuso()) < ajustes.chamadasPorDia
+    /// Roda no máximo uma sessão nesta ordem: Momento com horário mais antigo devido, preparação de reunião, Chamada livre.
+    /// Devolve quando quer passar de novo (próximo Momento, próxima preparação ou fim do adiamento do plano).
+    @discardableResult
+    public func passar(entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)) async -> Date? {
+        let instante = agora()
+        let fusoAtual = fuso()
+        guard let antes = try? ler() else { return nil }
+
+        // 1. Momentos com horário (manhã, fim do dia, semana): o mais antigo devido roda primeiro.
+        if let devido = proximoMomentoComHorario(em: antes, agora: instante, fuso: fusoAtual) {
+            if adiadaAte.map({ $0 <= instante }) != false {
+                adiadaAte = nil
+                await executarMomento(devido.momento, ocorrencia: devido.horario, entregar: entregar)
+            }
+            return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
+        }
+
+        // 2. Preparação de reuniões.
+        if (memoria ?? antes).momentos[.reuniao]?.ligado == true, adiadaAte.map({ $0 <= instante }) != false {
+            adiadaAte = nil
+            let janelaBusca = DateInterval(start: instante, duration: ajustesDosMomentos.antecedencia + 86_400)
+            if let compromissos = try? await fontes.agenda(janelaBusca),
+               let reuniao = Preparacoes.proxima(
+                   compromissos, agora: instante, janela: ajustes, ajustes: ajustesDosMomentos,
+                   preparadas: (memoria ?? antes).preparadas, silenciadas: (memoria ?? antes).seriesSilenciadas, fuso: fusoAtual
+               ) {
+                await executarPreparacao(reuniao, entregar: entregar)
+                return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
+            }
+        }
+
+        // 3. Chamada livre.
+        await executarChamadaLivre(em: memoria ?? antes, agora: instante, fuso: fusoAtual, entregar: entregar)
+        return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
+    }
+
+    // MARK: Momentos com horário
+
+    private func cron(de momento: Momento) -> ExpressaoCron? {
+        switch momento {
+        case .manha: ajustesDosMomentos.manha
+        case .fimDoDia: ajustesDosMomentos.fimDoDia
+        case .semana: ajustesDosMomentos.semana
+        case .reuniao, .livre: nil
+        }
+    }
+
+    private func proximoMomentoComHorario(em memoria: MemoriaDaIniciativa, agora: Date, fuso: TimeZone) -> (momento: Momento, horario: Date)? {
+        var devidos: [(momento: Momento, horario: Date)] = []
+        for momento in Self.momentosComHorario {
+            guard let estado = memoria.momentos[momento], estado.ligado, let cron = cron(de: momento) else { continue }
+            let desde = max(estado.ligadoEm ?? .distantPast, estado.ultimaOcorrencia ?? .distantPast)
+            guard let ocorrencia = AgendaDosMomentos.devida(
+                cron, desde: desde, agora: agora, tolerancia: ajustesDosMomentos.tolerancia(momento), fuso: fuso
+            ) else { continue }
+            switch ocorrencia {
+            case .perdida(let horario):
+                anotar { mem in
+                    var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                    st.ultimaOcorrencia = horario
+                    st.tentativas = 0
+                    st.motivo = "Passou da tolerância."
+                    mem.momentos[momento] = st
+                }
+            case .rodar(let horario):
+                devidos.append((momento, horario))
+            }
+        }
+        return devidos.min { $0.horario < $1.horario }
+    }
+
+    private func executarMomento(
+        _ momento: Momento, ocorrencia: Date,
+        entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)
+    ) async {
+        let instante = agora()
+        let fusoAtual = fuso()
+        guard let antes = memoria else { return }
+        let material = await montarMaterial(momento, antes: antes, agora: instante, fuso: fusoAtual)
+        guard !Task.isCancelled else { return }
+
+        if material.vazio {
+            anotar { mem in
+                var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                st.ultimaOcorrencia = ocorrencia
+                st.tentativas = 0
+                st.motivo = material.motivoSeVazio ?? "Nada para avisar."
+                st.falha = nil
+                mem.momentos[momento] = st
+            }
+            return
+        }
+
+        pensando = true
+        publicar()
+        let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: instante, fuso: fusoAtual)
+        let resultado: Result<Desfecho, any Error>
+        do {
+            resultado = .success(try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual))
+        } catch {
+            resultado = .failure(error)
+        }
+        pensando = false
+
+        do {
+            switch try resultado.get() {
+            case .nada(let motivo):
+                anotar { mem in
+                    var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                    st.ultimaOcorrencia = ocorrencia
+                    st.tentativas = 0
+                    st.motivo = motivo
+                    st.falha = nil
+                    mem.momentos[momento] = st
+                    if !material.padroesIncluidos.isEmpty { mem.padroesSugeridos.formUnion(material.padroesIncluidos) }
+                }
+            case .aviso(let aviso):
+                guard memoria?.momentos[momento]?.ligado == true else { return publicar() }
+                let (conversa, notificou) = try await entregar(aviso)
+                let quando = agora()
+                anotar { mem in
+                    var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                    st.ultimaOcorrencia = ocorrencia
+                    st.tentativas = 0
+                    st.motivo = nil
+                    st.falha = notificou ? nil : "O resumo está na conversa, mas as notificações do app estão desligadas nos Ajustes do Sistema."
+                    mem.momentos[momento] = st
+                    mem.chamou(Chamada(
+                        conversa: conversa, titulo: aviso.titulo, resumo: aviso.resumo, quando: quando,
+                        momento: momento, assunto: aviso.assunto ?? Self.assuntoFixo(de: momento)
+                    ))
+                    if !material.padroesIncluidos.isEmpty { mem.padroesSugeridos.formUnion(material.padroesIncluidos) }
+                }
+                if momento == .fimDoDia {
+                    let episodio = Episodio(
+                        tipo: .dia, quando: quando, titulo: aviso.titulo, resumo: Citacoes.tirar(de: aviso.mensagem),
+                        pessoal: aviso.leuPessoal,
+                        procedencia: Procedencia(origem: .momento(.fimDoDia), registrado: quando, confianca: .media),
+                        conversas: [conversa]
+                    )
+                    await fontes.guardarEpisodio(episodio)
+                }
+            }
+        } catch is CancellationError {
+            publicar()
+        } catch ErroDoMotor.limiteDoPlano(let ate) {
+            let agora = agora()
+            let volta = ate.flatMap { $0 > agora ? $0 : nil } ?? agora.addingTimeInterval(Self.esperaPeloPlano)
+            adiadaAte = volta
+            anotar { mem in
+                var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                st.falha = "O plano está no teto. Volto \(Rotina.quando(volta, agora: agora, fuso: fusoAtual))."
+                mem.momentos[momento] = st
+            }
+        } catch is PesquisaSemCota {
+            anotar { mem in
+                var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                st.ultimaOcorrencia = ocorrencia
+                st.tentativas = 0
+                st.motivo = "A cota da pesquisa acabou."
+                st.falha = nil
+                mem.momentos[momento] = st
+            }
+        } catch {
+            anotar { mem in
+                var st = mem.momentos[momento] ?? EstadoDoMomento(ligado: true)
+                st.tentativas += 1
+                st.falha = "\(error)"
+                if st.tentativas >= Self.tentativasPorOcorrencia {
+                    st.ultimaOcorrencia = ocorrencia
+                    st.tentativas = 0
+                }
+                mem.momentos[momento] = st
+            }
+        }
+    }
+
+    private func executarPreparacao(
+        _ reuniao: Compromisso,
+        entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)
+    ) async {
+        let instante = agora()
+        let fusoAtual = fuso()
+        guard let antes = memoria else { return }
+        let marca = Preparacoes.marca(reuniao)
+
+        var falhas: [String] = []
+        let episodios: Episodios
+        do { episodios = try await fontes.episodios() } catch { episodios = Episodios(); falhas.append("diário indisponível") }
+        let pendencias: Pendencias
+        if let lerPendencias = fontes.pendencias {
+            do { pendencias = try await lerPendencias() } catch { pendencias = Pendencias(); falhas.append("pendências indisponíveis") }
+        } else {
+            pendencias = Pendencias()
+        }
+        let conhecidos = await fontes.projetosConhecidos()
+        let material = Materiais.reuniao(
+            reuniao, episodios: episodios, pendencias: pendencias, projetosConhecidos: conhecidos,
+            avisosDeFalha: falhas, agora: instante, fuso: fusoAtual
+        )
+
+        pensando = true
+        publicar()
+        let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: instante, fuso: fusoAtual)
+        let resultado: Result<Desfecho, any Error>
+        do {
+            resultado = .success(try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual))
+        } catch {
+            resultado = .failure(error)
+        }
+        pensando = false
+
+        do {
+            switch try resultado.get() {
+            case .nada(let motivo):
+                anotar { mem in
+                    mem.preparadas[marca] = instante
+                    var st = mem.momentos[.reuniao] ?? EstadoDoMomento(ligado: true)
+                    st.motivo = motivo
+                    st.falha = nil
+                    mem.momentos[.reuniao] = st
+                }
+            case .aviso(let aviso):
+                guard memoria?.momentos[.reuniao]?.ligado == true else { return publicar() }
+                let (conversa, notificou) = try await entregar(aviso)
+                let quando = agora()
+                anotar { mem in
+                    mem.preparadas[marca] = quando
+                    var st = mem.momentos[.reuniao] ?? EstadoDoMomento(ligado: true)
+                    st.motivo = nil
+                    st.falha = notificou ? nil : "A preparação está na conversa, mas as notificações estão desligadas."
+                    mem.momentos[.reuniao] = st
+                    // Guarda o título da reunião na Chamada para o silêncio da série por título funcionar.
+                    mem.chamou(Chamada(
+                        conversa: conversa, titulo: reuniao.titulo, resumo: aviso.resumo, quando: quando,
+                        momento: .reuniao, assunto: .reuniao
+                    ))
+                }
+            }
+        } catch is CancellationError {
+            publicar()
+        } catch ErroDoMotor.limiteDoPlano(let ate) {
+            let agora = agora()
+            let volta = ate.flatMap { $0 > agora ? $0 : nil } ?? agora.addingTimeInterval(Self.esperaPeloPlano)
+            adiadaAte = volta
+            anotar { mem in
+                var st = mem.momentos[.reuniao] ?? EstadoDoMomento(ligado: true)
+                st.falha = "O plano está no teto. Volto \(Rotina.quando(volta, agora: agora, fuso: fusoAtual))."
+                mem.momentos[.reuniao] = st
+            }
+        } catch {
+            anotar { mem in
+                mem.preparadas[marca] = instante
+                var st = mem.momentos[.reuniao] ?? EstadoDoMomento(ligado: true)
+                st.falha = "\(error)"
+                mem.momentos[.reuniao] = st
+            }
+        }
+    }
+
+    private func montarMaterial(_ momento: Momento, antes: MemoriaDaIniciativa, agora: Date, fuso: TimeZone) async -> Material {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = fuso
+        let inicioHoje = cal.startOfDay(for: agora)
+        let fimHoje = cal.date(byAdding: .day, value: 1, to: inicioHoje) ?? inicioHoje.addingTimeInterval(86_400)
+        var falhas: [String] = []
+
+        func ler<T>(_ nome: String, padrao: T, _ operacao: () async throws -> T) async -> (T, String?) {
+            do { return (try await operacao(), nil) } catch { return (padrao, "\(nome) indisponível") }
+        }
+        func guardar<T>(_ res: (T, String?)) -> T {
+            if let f = res.1 { falhas.append(f) }
+            return res.0
+        }
+
+        func lerPendencias() async -> (Pendencias, String?) {
+            guard let ler = fontes.pendencias else { return (Pendencias(), nil) }
+            do { return (try await ler(), nil) } catch { return (Pendencias(), "pendências indisponíveis") }
+        }
+
+        switch momento {
+        case .manha:
+            let compromissos = guardar(await ler("agenda", padrao: []) { try await fontes.agenda(DateInterval(start: inicioHoje, end: fimHoje)) })
+            let pendencias = guardar(await lerPendencias())
+            let registros = guardar(await ler("agente", padrao: []) { try await fontes.estado().historico })
+            let desde = antes.momentos[.manha]?.ultimaOcorrencia
+            return Materiais.manha(
+                compromissos: compromissos, pendencias: pendencias, registros: registros,
+                desde: desde, avisosDeFalha: falhas, agora: agora, fuso: fuso
+            )
+        case .fimDoDia:
+            let compromissos = guardar(await ler("agenda", padrao: []) { try await fontes.agenda(DateInterval(start: inicioHoje, end: fimHoje)) })
+            let pendencias = guardar(await lerPendencias())
+            let registros = guardar(await ler("agente", padrao: []) { try await fontes.estado().historico })
+            let episodios = guardar(await ler("diário", padrao: Episodios()) { try await fontes.episodios() }).itens
+            return Materiais.fimDoDia(
+                compromissos: compromissos, registros: registros, pendencias: pendencias,
+                episodios: episodios, avisosDeFalha: falhas, agora: agora, fuso: fuso
+            )
+        case .semana:
+            let semana = DateInterval(start: agora.addingTimeInterval(-7 * 86_400), end: agora)
+            let objetivos = guardar(await ler("objetivos", padrao: []) { try await fontes.objetivos() })
+            let pendencias = guardar(await lerPendencias())
+            let episodios = guardar(await ler("diário", padrao: Episodios()) { try await fontes.episodios() }).itens
+            let registros = guardar(await ler("agente", padrao: []) { try await fontes.estado().historico })
+            let compromissos = guardar(await ler("agenda", padrao: []) { try await fontes.agenda(semana) })
+            let pedidos = guardar(await ler("conversas", padrao: []) { try await fontes.pedidos() })
+            let rotinas = guardar(await ler("rotinas", padrao: []) { try await fontes.rotinas() })
+            let itensRevisar = guardar(await ler("revisão", padrao: 0) { try await fontes.itensParaRevisar() })
+            return Materiais.semana(
+                objetivos: objetivos, pendencias: pendencias, episodios: episodios, registros: registros,
+                compromissos: compromissos, pedidos: pedidos, rotinas: rotinas, jaSugeridos: antes.padroesSugeridos,
+                itensParaRevisar: itensRevisar, avisosDeFalha: falhas, agora: agora, fuso: fuso
+            )
+        case .reuniao, .livre:
+            return Material(momento: momento, texto: "", vazio: true)
+        }
+    }
+
+    private func rodarSessaoMomento(_ material: Material, preferencias: Preferencias, agora: Date, fuso: TimeZone) async throws -> Desfecho {
+        let momento = material.momento
+        var ajustes = Preparo.Ajustes(titulo: Self.titulo(de: momento), intencao: [Self.intencao(de: momento)])
+        ajustes.momento = momento
+        ajustes.assuntoFixo = Self.assuntoFixo(de: momento)
+        ajustes.temQueAvisar = (momento == .manha || momento == .fimDoDia) && !material.vazio
+        ajustes.leuPessoal = material.pessoal
+        ajustes.lerPendencias = fontes.pendencias
+        ajustes.agora = self.agora
+        ajustes.fuso = self.fuso
+        material.guardar(em: &ajustes.vestigios)
+        if let agendador {
+            ajustes.montar = { try await agendador.montar($0, suas: "Confirmei no app uma rotina que o assistente sugeriu.", origem: .sugestao, leuPessoal: $1) }
+        }
+        let pedido = Instrucoes.pedido(material, em: agora, fuso: fuso)
+        let textoPrefs = preferencias.paraOPrompt
+        return try await preparador.rodar(ajustes, pedido) { [rotinas = agendador != nil] in
+            Instrucoes.daMomento(momento, perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas, preferencias: textoPrefs)
+        }
+    }
+
+    private static func titulo(de momento: Momento) -> String {
+        switch momento {
+        case .livre: "Iniciativa"
+        case .manha: "Resumo da manhã"
+        case .reuniao: "Preparação de reunião"
+        case .fimDoDia: "Fechamento do dia"
+        case .semana: "Revisão da semana"
+        }
+    }
+
+    // MARK: Chamada livre
+
+    private func executarChamadaLivre(
+        em antes: MemoriaDaIniciativa, agora: Date, fuso: TimeZone,
+        entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)
+    ) async {
+        let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: agora, fuso: fuso)
+        let limite = prefs.limiteDoDia(base: ajustes.chamadasPorDia)
+        guard antes.ligada, ajustes.dentro(agora, fuso: fuso), adiadaAte.map({ $0 <= agora }) != false,
+              antes.chamadas(noDiaDe: agora, fuso: fuso) < limite
         else { return }
+        if prefs.evita(FaixaDoDia.de(agora, fuso: fuso)) { return }
         if let ultima = antes.ultima, (0..<ajustes.intervalo).contains(agora.timeIntervalSince(ultima)) { return }
         adiadaAte = nil
 
-        let panorama = await Panorama.olhar(fontes, conhecidas: antes.conhecidas, ultima: antes.ultima, agora: agora)
+        let panorama = await Panorama.olhar(
+            fontes, conhecidas: antes.conhecidas, ultima: antes.ultima, agora: agora,
+            seguimentoEmDias: seguimentoEmDias, fuso: fuso
+        )
         guard !Task.isCancelled else { return }
         guard panorama.temNovidade else {
             return anotar { memoria in
@@ -132,29 +594,38 @@ public actor Iniciativa {
         // Antes de abrir o Claude: se o app cair no meio, ele não recomeça assim que voltar.
         anotar { $0.ultima = agora }
         let resultado: Result<Desfecho, any Error>
-        do { resultado = .success(try await preparar(panorama, antes, agora)) } catch { resultado = .failure(error) }
+        do { resultado = .success(try await prepararLivre(panorama, antes, prefs, agora)) } catch { resultado = .failure(error) }
         pensando = false
-        await concluir(resultado, panorama, antes, entregar)
+        await concluirLivre(resultado, panorama, antes, entregar)
     }
 
-    private func preparar(_ panorama: Panorama, _ antes: MemoriaDaIniciativa, _ agora: Date) async throws -> Desfecho {
+    private func prepararLivre(
+        _ panorama: Panorama, _ antes: MemoriaDaIniciativa, _ prefs: Preferencias, _ agora: Date
+    ) async throws -> Desfecho {
         var ajustes = Preparo.Ajustes(titulo: "Iniciativa", intencao: [Self.intencao])
+        ajustes.momento = .livre
         ajustes.jaAvisados = antes.chamadas.map(\.resumo)
-        ajustes.dispensados = antes.chamadas.filter(\.dispensada).map(\.titulo)
+        // Só os títulos das Chamadas livres: Momentos têm títulos próprios e aprendem pelas Preferencias.
+        ajustes.dispensados = antes.chamadas.filter { $0.livre && $0.dispensada }.map(\.titulo)
+        ajustes.silenciados = Set(Assunto.allCases.filter { prefs.silenciado($0) != nil })
         ajustes.leuPessoal = panorama.pessoal
         ajustes.trechos = panorama.trechos
+        ajustes.lerPendencias = fontes.pendencias
+        ajustes.agora = self.agora
+        ajustes.fuso = self.fuso
         panorama.guardar(em: &ajustes.vestigios)
         if let agendador {
             // Fixo pelo mesmo motivo da intenção: é o que o revisor vai ler quando ela rodar.
             ajustes.montar = { try await agendador.montar($0, suas: "Confirmei no app uma rotina que o assistente sugeriu.", origem: .sugestao, leuPessoal: $1) }
         }
         let pedido = Instrucoes.pedido(panorama, chamadas: antes.chamadas, em: agora, fuso: fuso())
+        let textoPrefs = prefs.paraOPrompt
         return try await preparador.rodar(ajustes, pedido) { [rotinas = agendador != nil] in
-            Instrucoes.daIniciativa(perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas)
+            Instrucoes.daIniciativa(perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas, preferencias: textoPrefs)
         }
     }
 
-    private func concluir(
+    private func concluirLivre(
         _ resultado: Result<Desfecho, any Error>, _ panorama: Panorama, _ antes: MemoriaDaIniciativa,
         _ entregar: @Sendable (Aviso) async throws -> (conversa: Chat.ID, notificou: Bool)
     ) async {
@@ -166,7 +637,10 @@ public actor Iniciativa {
                 guard memoria?.ligada == true else { return publicar() }
                 let (conversa, notificou) = try await entregar(aviso)
                 anotar { memoria in
-                    memoria.chamou(Chamada(conversa: conversa, titulo: aviso.titulo, resumo: aviso.resumo, quando: agora()))
+                    memoria.chamou(Chamada(
+                        conversa: conversa, titulo: aviso.titulo, resumo: aviso.resumo, quando: agora(),
+                        momento: .livre, assunto: aviso.assunto ?? .outro
+                    ))
                     memoria.conhecidas = panorama.marcas
                     memoria.motivo = nil
                     memoria.falha = notificou ? nil : "A sugestão está na conversa, mas as notificações do app estão desligadas nos Ajustes do Sistema."
@@ -197,5 +671,31 @@ public actor Iniciativa {
             memoria.motivo = motivo
             memoria.falha = nil
         }
+    }
+
+    // MARK: Próximo despertar
+
+    private func proximaPassada(em memoria: MemoriaDaIniciativa, agora: Date, fuso: TimeZone) async -> Date? {
+        var candidatas: [Date] = []
+        if let adiadaAte, adiadaAte > agora { candidatas.append(adiadaAte) }
+        for momento in Self.momentosComHorario {
+            guard memoria.momentos[momento]?.ligado == true, let cron = cron(de: momento) else { continue }
+            if let proxima = cron.proxima(depoisDe: agora, fuso: fuso) { candidatas.append(proxima) }
+        }
+        if memoria.momentos[.reuniao]?.ligado == true {
+            let ate = agora.addingTimeInterval(24 * 3_600)
+            if let compromissos = try? await fontes.agenda(DateInterval(start: agora, end: ate)) {
+                for c in compromissos where !c.diaInteiro && !c.participantes.isEmpty && c.inicio > agora {
+                    guard ajustes.dentro(c.inicio, fuso: fuso), memoria.preparadas[Preparacoes.marca(c)] == nil else { continue }
+                    let despertar = c.inicio.addingTimeInterval(-ajustesDosMomentos.antecedencia)
+                    if despertar > agora { candidatas.append(despertar) }
+                }
+            }
+        }
+        if memoria.ligada {
+            let proximaLivre = (memoria.ultima ?? agora).addingTimeInterval(ajustes.intervalo)
+            if proximaLivre > agora { candidatas.append(proximaLivre) }
+        }
+        return candidatas.min()
     }
 }

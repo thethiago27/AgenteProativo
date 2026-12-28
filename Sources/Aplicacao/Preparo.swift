@@ -15,13 +15,19 @@ public struct Aviso: Hashable, Sendable {
     public var leuSuspeito: Bool
     /// As rotinas que ela sugeriu. Nenhuma existe até você confirmar no cartão.
     public var rotinas: [CartaoDeRotina] = []
+    /// Tema do aviso, usado pelas Preferencias.
+    public var assunto: Assunto?
 
-    public init(titulo: String, mensagem: String, fontes: [Fonte] = [], leuPessoal: Bool = false, leuSuspeito: Bool = false) {
+    public init(
+        titulo: String, mensagem: String, fontes: [Fonte] = [],
+        leuPessoal: Bool = false, leuSuspeito: Bool = false, assunto: Assunto? = nil
+    ) {
         self.titulo = titulo
         self.mensagem = mensagem
         self.fontes = fontes
         self.leuPessoal = leuPessoal
         self.leuSuspeito = leuSuspeito
+        self.assunto = assunto
     }
 
     /// O que fica guardado, para não repetir. Os números das fontes mudam de uma vez para outra.
@@ -61,13 +67,23 @@ actor Preparo: FerramentasDoChat {
         var dispensados: [String] = []
         /// Não há próxima vez para ficar quieto agora.
         var temQueAvisar = false
-        /// O próprio pedido pode citar um e-mail.
+        /// Qual Momento está rodando. `.livre` para rotinas e Chamada livre.
+        var momento: Momento = .livre
+        /// Assunto fixo do Momento. Nulo na Chamada livre (quem escolhe é o Claude, com fallback `.outro`).
+        var assuntoFixo: Assunto?
+        /// Assuntos silenciados pelas Preferencias (bloqueia `avisar` na Chamada livre).
+        var silenciados: Set<Assunto> = []
+        /// O próprio pedido pode citar um e-mail ou uma Pendência Pessoal.
         var leuPessoal = false
         var vestigios = Vestigios()
         /// O que já vai no pedido e ele pode citar, numerado a partir de 1.
         var trechos: [Achado] = []
         /// Confere uma rotina que ele sugeriu, sem criar. Sem isto, ele não sugere.
         var montar: (@Sendable (PedidoDeRotina, _ leuPessoal: Bool) async throws -> Rotina)?
+        /// Leitura somente-leitura do Livro de pendências (`ver_pendencias`). `mudar_pendencia` nunca entra no Preparo.
+        var lerPendencias: (@Sendable () async throws -> Pendencias)?
+        var agora: @Sendable () -> Date = { .now }
+        var fuso: @Sendable () -> TimeZone = { .autoupdatingCurrent }
     }
 
     static let maximoDeSugestoes = 2
@@ -94,7 +110,10 @@ actor Preparo: FerramentasDoChat {
         self.porteiro = porteiro
         self.pasta = pasta
         capacidades = Set(
-            [.avisos] + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? []) + (ajustes.montar == nil ? [] : [.rotinas])
+            [.avisos]
+                + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? [])
+                + (ajustes.montar == nil ? [] : [.rotinas])
+                + (ajustes.lerPendencias == nil ? [] : [.pendencias])
         )
         vestigios = ajustes.vestigios
         chat = Chat(criado: .now)
@@ -145,6 +164,28 @@ actor Preparo: FerramentasDoChat {
     }
 
     func verAgente() async throws -> String { await consultas.agente() }
+
+    func verPendencias(pessoais: Bool) async throws -> String {
+        guard let lerPendencias = ajustes.lerPendencias else { throw FerramentaIndisponivel() }
+        try conferir()
+        let colecao = try await lerPendencias()
+        try conferir()
+        let agora = ajustes.agora()
+        let fuso = ajustes.fuso()
+        let lista = colecao.itens.filter { $0.situacao == .aberta && (!$0.pessoal || pessoais) }
+        guard !lista.isEmpty else { return "Nenhuma pendência aberta." }
+        if pessoais, lista.contains(where: \.pessoal) {
+            chat.marcarPessoal()
+            for item in lista where item.pessoal {
+                vestigios.guardar(item.titulo)
+                vestigios.guardar(item.detalhe)
+            }
+        }
+        let linhas = lista.enumerated().map { indice, item in
+            "[P\(indice + 1)] \(Materiais.apresentar(item, em: colecao, agora: agora, fuso: fuso))"
+        }
+        return linhas.joined(separator: "\n")
+    }
 
     // MARK: Na internet
 
@@ -198,15 +239,26 @@ actor Preparo: FerramentasDoChat {
 
     // MARK: Terminar
 
-    /// Só sai quando a sessão acaba, e o último vale.
     func avisar(_ titulo: String, _ mensagem: String) async throws -> String {
+        try await avisar(titulo, mensagem, assunto: nil)
+    }
+
+    /// Só sai quando a sessão acaba, e o último vale.
+    func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String {
         try conferir()
         let titulo = titulo.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let mensagem = mensagem.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !titulo.isEmpty, titulo.count <= Aviso.maximoDoTitulo, !mensagem.isEmpty, mensagem.count <= Aviso.maximoDaMensagem else {
             throw Atendente.Recusa("Faltou o título, com até \(Aviso.maximoDoTitulo) letras, ou a mensagem, com até \(Aviso.maximoDaMensagem).")
         }
-        let aviso = Aviso(titulo: titulo, mensagem: mensagem, fontes: Citacoes.em(mensagem).sorted().compactMap { fontes[$0] })
+        let assuntoFinal = ajustes.assuntoFixo ?? Assunto.de(assunto)
+        if ajustes.momento == .livre, ajustes.silenciados.contains(assuntoFinal) {
+            desfecho = .nada(motivo: "O assunto \"\(assuntoFinal.titulo)\" está silenciado pelas suas reações recentes.")
+            return "Esse assunto está silenciado pelas reações recentes da pessoa, então o aviso não vai sair. Pode terminar."
+        }
+        let aviso = Aviso(
+            titulo: titulo, mensagem: mensagem, fontes: Citacoes.em(mensagem).sorted().compactMap { fontes[$0] }, assunto: assuntoFinal
+        )
         // Repetido, ele não sai. Numa sessão que roda de novo, isso é o mesmo que não haver nada novo.
         if ajustes.jaAvisados.contains(where: aviso.repete) {
             desfecho = .nada(motivo: "O aviso seria igual a um anterior.")
@@ -223,6 +275,9 @@ actor Preparo: FerramentasDoChat {
     func nadaNovo(_ motivo: String) async throws -> String {
         try conferir()
         guard !ajustes.temQueAvisar else {
+            if ajustes.momento != .livre {
+                throw Atendente.Recusa("Este momento tem conteúdo para entregar. Use `avisar` para mandar o resumo.")
+            }
             throw Atendente.Recusa("Esta rotina roda uma vez só. Use `avisar`, nem que seja para dizer que não achou nada.")
         }
         if case .aviso = desfecho { return "O aviso já está pronto e vai sair." }

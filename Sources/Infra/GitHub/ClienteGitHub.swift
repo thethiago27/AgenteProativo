@@ -48,6 +48,8 @@ public struct ClienteGitHub: Sendable {
 
     func texto(_ caminho: String) async throws -> String { String(decoding: try await chamar("GET", caminho), as: UTF8.self) }
 
+    func dados(_ caminho: String, _ consulta: [String: String] = [:]) async throws -> Data { try await chamar("GET", caminho, consulta) }
+
     /// De quem é o token.
     public func usuario() async throws -> String {
         struct Resposta: Decodable { let login: String }
