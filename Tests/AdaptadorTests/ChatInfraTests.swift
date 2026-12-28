@@ -26,6 +26,9 @@ import Testing
         init(_ capacidades: Set<CapacidadeDoChat> = []) { self.capacidades = capacidades }
         func pesquisar(_ consulta: String) async throws -> String { anotar("pesquisa \(consulta)") }
         func abrirPagina(_ endereco: String) async throws -> String { anotar("pagina \(endereco)") }
+        func criarRotina(_ pedido: PedidoDeRotina) async throws -> String {
+            anotar("rotina \(pedido.titulo)|\(pedido.objetivo)|\(pedido.cron)|\(pedido.umaVez)|\(pedido.fim.map { Rotina.quando($0, agora: $0.addingTimeInterval(-1), fuso: .gmt) } ?? "-")")
+        }
     }
 
     private func comPasta(_ corpo: (URL) throws -> Void) throws {
@@ -111,6 +114,25 @@ import Testing
         // Sem a capacidade, chamar pelo nome também não funciona.
         let sem = Ferramentas()
         _ = await ServidorDoChat(ferramentas: sem).chamar("pesquisar", ["consulta": "x"])
+        #expect(sem.chamadas.withLock { $0.isEmpty })
+    }
+
+    @Test func traduzOLembrete() async {
+        let ferramentas = Ferramentas([.rotinas])
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = .gmt
+        let servidor = ServidorDoChat(ferramentas: ferramentas, calendario: calendario)
+        func erro(_ argumentos: JSON) async -> Bool {
+            await servidor.responder("tools/call", ["name": "criar_rotina", "arguments": argumentos])["result"]["isError"] == .logico(true)
+        }
+        #expect(await !erro(["titulo": " Boleto ", "cron": "0 9 5 3 *"]))
+        // O último dia vale inteiro: acaba na virada para o seguinte.
+        #expect(await !erro(["titulo": "Água", "texto": "Um copo", "cron": "0 * * * *", "repete": true, "ate": "2027-03-05"]))
+        #expect(await erro(["titulo": "Água", "cron": "0 * * * *", "repete": true, "ate": "sexta"]))
+        #expect(ferramentas.chamadas.withLock { $0 } == ["rotina Boleto||0 9 5 3 *|true|-", "rotina Água|Um copo|0 * * * *|false|amanhã às 0h"])
+
+        let sem = Ferramentas([.mac, .paginas])
+        _ = await ServidorDoChat(ferramentas: sem).chamar("criar_rotina", ["titulo": "x", "cron": "0 9 * * *"])
         #expect(sem.chamadas.withLock { $0.isEmpty })
     }
 

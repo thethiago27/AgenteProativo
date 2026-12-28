@@ -36,6 +36,13 @@ import Testing
         #expect(ligado.navegador(codex: ligado.codex)?.pesquisa == true)
     }
 
+    @Test func asRotinasPrecisamDoAssistenteESeguemOsAjustes() throws {
+        #expect(try configuracao().agendador { _, _ in true } == nil)
+        let ligado = try configuracao(#","assistente":{"rotinas":{"intervaloMinimoEmMinutos":60}}"#)
+        #expect(ligado.agendador { _, _ in true } != nil)
+        #expect(ligado.limitesDasRotinas == LimitesDasRotinas(intervaloMinimo: 60, expiraEmDias: 30))
+    }
+
     @Test func aListaDeModelosPodeSerTrocada() throws {
         let configuracao = try configuracao(#","subagentes":{"modelos":[{"id":"x","nome":"X","provedor":"gpt","faixa":1,"descricao":"d"}]}"#)
         #expect(configuracao.catalogo.map(\.id) == ["x"])

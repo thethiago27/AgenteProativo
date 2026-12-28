@@ -59,6 +59,27 @@ public struct Proposta: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Uma rotina que nasceu numa conversa: já criada, com Desfazer, ou esperando você confirmar.
+public struct CartaoDeRotina: Codable, Hashable, Identifiable, Sendable {
+    public enum Situacao: String, Codable, Sendable {
+        case aguardando, criada, descartada, desfeita
+    }
+
+    /// Como foi proposta. O que você mudar depois fica só na aba Rotinas.
+    public let rotina: Rotina
+    /// Por que ela pergunta antes. Nulo quando o revisor viu que você pediu.
+    public let motivo: String?
+    public var situacao: Situacao
+
+    public var id: UUID { rotina.id }
+
+    public init(rotina: Rotina, motivo: String?, situacao: Situacao) {
+        self.rotina = rotina
+        self.motivo = motivo
+        self.situacao = situacao
+    }
+}
+
 public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public enum Autor: String, Codable, Sendable {
         case voce, claude
@@ -75,6 +96,8 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var aviso: String?
     /// O que o assistente anotou no perfil depois desta resposta. Opcional para abrir conversas de versões antigas.
     public var anotacoes: [Perfil.Anotacao]?
+    /// Opcional para abrir conversas de versões antigas.
+    public var rotinas: [CartaoDeRotina]?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id

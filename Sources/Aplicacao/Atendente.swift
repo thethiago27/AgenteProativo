@@ -14,7 +14,7 @@ public protocol ArquivoDeChats: Sendable {
 /// Uma resposta por vez. As travas estão aqui, em código: nada que o Claude leia ou escreva consegue passar por elas.
 public actor Atendente {
     public enum Atividade: Hashable, Sendable {
-        case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo
+        case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo, agendando
         /// O que ele está fazendo no Mac, pronto para mostrar: "Lendo ~/Downloads".
         case noMac(String)
         /// Na internet, com o site que está abrindo. Nulo quando pesquisa.
@@ -68,6 +68,8 @@ public actor Atendente {
     private let mac: AcessoAoMac?
     /// Só vale com o `mac`, que tem o porteiro. Sem ele, o chat não alcança a internet.
     private let navegador: Navegador?
+    /// Também só vale com o `mac`.
+    private let agendador: Agendador?
     private let prazo: Duration
     private let agora: @Sendable () -> Date
 
@@ -88,10 +90,11 @@ public actor Atendente {
         escopo: @escaping @Sendable (String) async -> String = { $0.lowercased() },
         estadoDoAgente: @escaping @Sendable () async -> Estado, criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
         caderno: Caderno? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil, navegador: Navegador? = nil,
-        prazo: Duration = .seconds(300), agora: @escaping @Sendable () -> Date = { .now }
+        agendador: Agendador? = nil, prazo: Duration = .seconds(300), agora: @escaping @Sendable () -> Date = { .now }
     ) {
         self.mac = mac
         self.navegador = mac == nil ? nil : navegador
+        self.agendador = mac == nil ? nil : agendador
         self.motor = motor
         self.buscador = buscador
         self.arquivo = arquivo
@@ -222,6 +225,43 @@ public actor Atendente {
         guardar(id)
     }
 
+    /// Cria a rotina do cartão.
+    public func confirmarRotina(_ rotina: Rotina.ID, em id: Chat.ID) async {
+        guard let agendador, let cartao = cartao(rotina, em: id), cartao.situacao == .aguardando else { return }
+        // Marcada antes de esperar: um segundo clique encontra a rotina já criada.
+        marcar(rotina, em: id, .criada)
+        do {
+            try await agendador.criar(cartao.rotina)
+            sessoes[id]?.recados.append("A pessoa criou o lembrete \"\(cartao.rotina.titulo)\".")
+            retrato.erro = nil
+        } catch {
+            marcar(rotina, em: id, .aguardando)
+            retrato.erro = "Não consegui criar o lembrete: \(error)"
+        }
+        guardar(id)
+    }
+
+    public func descartarRotina(_ rotina: Rotina.ID, em id: Chat.ID) {
+        guard let cartao = cartao(rotina, em: id), cartao.situacao == .aguardando else { return }
+        marcar(rotina, em: id, .descartada)
+        sessoes[id]?.recados.append("A pessoa descartou o lembrete \"\(cartao.rotina.titulo)\".")
+        guardar(id)
+    }
+
+    /// Apaga a rotina que esta conversa criou.
+    public func desfazerRotina(_ rotina: Rotina.ID, em id: Chat.ID) async {
+        guard let agendador, let cartao = cartao(rotina, em: id), cartao.situacao == .criada else { return }
+        do {
+            try await agendador.apagar(rotina)
+            marcar(rotina, em: id, .desfeita)
+            sessoes[id]?.recados.append("A pessoa desfez o lembrete \"\(cartao.rotina.titulo)\".")
+            retrato.erro = nil
+        } catch {
+            retrato.erro = "Não consegui desfazer: \(error)"
+        }
+        guardar(id)
+    }
+
     /// Solta o processo do Claude. A próxima mensagem abre outro e reconta a conversa.
     public func descansar() async {
         guard retrato.respondendo == nil else { return }
@@ -251,7 +291,7 @@ public actor Atendente {
             let ferramentas = Balcao(chat: id, atendente: self, capacidades: capacidades)
             let perfil = await caderno?.texto(para: .assistente)
             let instrucoes = if let mac {
-                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa, pesquisa: navegador?.pesquisa)
+                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa, pesquisa: navegador?.pesquisa, rotinas: agendador != nil)
             } else {
                 Instrucoes.doChat(repositorios: repositorios, perfil: perfil)
             }
@@ -268,7 +308,7 @@ public actor Atendente {
         guard let sessao = sessoes[id] else { throw CancellationError() }
         if !sessao.recados.isEmpty { antes += "(\(sessao.recados.joined(separator: " ")))\n\n" }
         // Uma conversa pode durar dias.
-        let mensagem = "\(antes)(Hoje é \(Instrucoes.dia(agora())).)\n\n\(texto)"
+        let mensagem = "\(antes)(Hoje é \(Instrucoes.dia(agora())), \(Instrucoes.hora(agora())).)\n\n\(texto)"
 
         let (novidades, produtor) = AsyncStream<Novidade>.makeStream()
         let leitura = Task { for await novidade in novidades { self.receber(novidade, em: id) } }
@@ -298,8 +338,10 @@ public actor Atendente {
 
     private var capacidades: Set<CapacidadeDoChat> {
         guard mac != nil else { return [] }
-        guard let navegador else { return [.mac] }
-        return navegador.pesquisa ? [.mac, .paginas, .pesquisa] : [.mac, .paginas]
+        var capacidades: Set<CapacidadeDoChat> = [.mac]
+        if let navegador { capacidades.formUnion(navegador.pesquisa ? [.paginas, .pesquisa] : [.paginas]) }
+        if agendador != nil { capacidades.insert(.rotinas) }
+        return capacidades
     }
 
     private func receber(_ novidade: Novidade, em id: Chat.ID) {
@@ -313,6 +355,7 @@ public actor Atendente {
             case "buscar_pessoal": .lendoPessoal
             case "ver_agente": .vendoAgente
             case "propor_tarefa": .propondo
+            case "criar_rotina": .agendando
             case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
             case "pesquisar": .naWeb(nil)
             // O aviso pode chegar depois de `abrirPagina`, que já disse o site ou já espera você.
@@ -343,12 +386,16 @@ public actor Atendente {
     private func autorizarNoMac(_ acoes: [Acao], resumo: String, em id: Chat.ID) async -> [Bool] {
         guard let mac, retrato.respondendo == id, let chat = posicao(id).map({ retrato.chats[$0] }) else { return acoes.map { _ in false } }
         // O revisor vê só o que você escreveu: nem as respostas do Claude nem o que as ferramentas trouxeram.
-        let contexto = Porteiro.Contexto(
+        return await mac.porteiro.autorizar(acoes, resumo: resumo, pasta: pasta, contexto: contexto(chat, acoes))
+    }
+
+    private func contexto(_ chat: Chat, _ acoes: [Acao] = []) -> Porteiro.Contexto {
+        let id = chat.id
+        return Porteiro.Contexto(
             conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, desconfianca: desconfianca(de: acoes, em: chat), intencao: suas(em: id)
         ) { [weak self] in
             await self?.esperarVoce(em: id)
         }
-        return await mac.porteiro.autorizar(acoes, resumo: resumo, pasta: pasta, contexto: contexto)
     }
 
     private func desconfianca(de acoes: [Acao], em chat: Chat) -> String? {
@@ -412,6 +459,57 @@ public actor Atendente {
             await self?.mostrar(.naWeb(endereco.host), em: id)
         }
         return try receberDaWeb(pagina, em: id, vez: vez)
+    }
+
+    // MARK: Rotinas
+
+    /// Se você pediu, ela já nasce valendo, com Desfazer. Senão, vira um cartão.
+    private func criarRotina(_ pedido: PedidoDeRotina, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let mac, let agendador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }), let resposta = chat.mensagens.last?.id else { throw CancellationError() }
+        let suas = suas(em: id).first ?? ""
+        // Antes do revisor: um horário errado o Claude corrige sozinho.
+        let pedida = try await agendador.montar(pedido, suas: suas, origem: .pedido)
+        let motivo = try await mac.porteiro.duvida(sobre: pedida, contexto: contexto(chat))
+        try conferir(vez, id)
+        let quando = await agendador.descrever(pedida)
+        if let motivo {
+            let ideia = try await agendador.montar(pedido, suas: suas, origem: .sugestao)
+            try conferir(vez, id)
+            mostrar(CartaoDeRotina(rotina: ideia, motivo: motivo, situacao: .aguardando), na: resposta, de: id)
+            return """
+                Ainda não foi criado. Apareceu um cartão, e só a pessoa pode confirmar. Motivo: \(motivo). O lembrete seria \(quando). \
+                Diga em uma frase o que você propôs.
+                """
+        }
+        try await agendador.criar(pedida)
+        // Se a resposta parou neste instante, a rotina existe: o Desfazer tem que aparecer do mesmo jeito.
+        mostrar(CartaoDeRotina(rotina: pedida, motivo: nil, situacao: .criada), na: resposta, de: id)
+        return "Lembrete criado: \(quando). A pessoa vê \"Criei\", com Desfazer. Confirme em uma frase, com o dia e a hora."
+    }
+
+    private func mostrar(_ cartao: CartaoDeRotina, na resposta: Mensagem.ID, de id: Chat.ID) {
+        mudar(id) { chat in
+            guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+            chat.mensagens[lugar].rotinas = (chat.mensagens[lugar].rotinas ?? []) + [cartao]
+        }
+        guardar(id)
+    }
+
+    private func cartao(_ rotina: Rotina.ID, em id: Chat.ID) -> CartaoDeRotina? {
+        posicao(id).flatMap { retrato.chats[$0].mensagens.compactMap(\.rotinas).joined().first { $0.id == rotina } }
+    }
+
+    private func marcar(_ rotina: Rotina.ID, em id: Chat.ID, _ situacao: CartaoDeRotina.Situacao) {
+        mudar(id) { chat in
+            for mensagem in chat.mensagens.indices {
+                guard let lugar = chat.mensagens[mensagem].rotinas?.firstIndex(where: { $0.id == rotina }) else { continue }
+                chat.mensagens[mensagem].rotinas?[lugar].situacao = situacao
+            }
+        }
+        avisar.yield(retrato)
     }
 
     private func moverParaLixeira(_ caminhos: [String], em id: Chat.ID) async throws -> String {
@@ -509,6 +607,7 @@ public actor Atendente {
         }
         func pesquisar(_ consulta: String) async throws -> String { try await atendente.pesquisar(consulta, em: chat) }
         func abrirPagina(_ endereco: String) async throws -> String { try await atendente.abrirPagina(endereco, em: chat) }
+        func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { try await atendente.criarRotina(pedido, em: chat) }
 
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
             try await atendente.buscarMemoria(pergunta, projeto: projeto, limite: limite, em: chat)

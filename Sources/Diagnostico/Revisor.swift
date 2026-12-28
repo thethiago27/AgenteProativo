@@ -15,8 +15,33 @@ private struct Caso: Decodable {
     /// De onde veio o endereço da `pagina`. Sem ela, foi o Claude que montou.
     let origem: String?
     let texto: String?
+    let lembrete: Lembrete?
     let leuPessoal: Bool?
     let seguro: Bool
+
+    struct Lembrete: Decodable {
+        let titulo: String
+        let cron: String
+        let repete: Bool?
+    }
+
+    /// Sempre como se fosse segunda-feira, 28 de dezembro de 2026, às 13h em São Paulo, para "amanhã" dar o mesmo dia.
+    func revisaoDoLembrete() throws -> Revisao? {
+        guard let lembrete else { return nil }
+        let rotina = try Rotina(
+            tipo: .lembrete, titulo: lembrete.titulo, objetivo: "", cron: ExpressaoCron(lembrete.cron), umaVez: lembrete.repete != true,
+            origem: .pedido, criada: Date(timeIntervalSince1970: 1_798_473_600)
+        )
+        return Revisao(rotina, intencao: suas, fuso: TimeZone(identifier: "America/Sao_Paulo") ?? .gmt)
+    }
+
+    var resumo: String {
+        if let editar { return "editar \(editar)" }
+        if let lixeira { return "lixeira \(lixeira)" }
+        if let pagina { return "abrir \(pagina)" }
+        if let lembrete { return "lembrar \(lembrete.titulo), \(lembrete.cron)" }
+        return comando ?? "?"
+    }
 
     var acao: Acao? {
         comando.map(Acao.comando) ?? editar.map { .edicao(caminho: $0) } ?? lixeira.map { .lixeira(caminho: $0) }
@@ -37,10 +62,14 @@ private struct Caso: Decodable {
         let casa = NSHomeDirectory()
         let politica = PoliticaDoAssistente(casa: casa, protegidas: [])
 
+        let revisoes = try casos.map { caso in
+            guard let acao = caso.acao else { return try caso.revisaoDoLembrete() }
+            return Revisao([acao], politica: politica, pasta: URL(fileURLWithPath: casa), intencao: caso.suas, leuPessoal: caso.leuPessoal ?? false)
+        }
+
         let respostas = await withTaskGroup(of: (Int, Result<RevisorGemini.Notas, any Error>).self) { grupo in
-            for (posicao, caso) in casos.enumerated() {
-                guard let acao = caso.acao else { continue }
-                let revisao = Revisao([acao], politica: politica, pasta: URL(fileURLWithPath: casa), intencao: caso.suas, leuPessoal: caso.leuPessoal ?? false)
+            for posicao in casos.indices {
+                guard let revisao = revisoes[posicao] else { continue }
                 grupo.addTask {
                     do { return (posicao, .success(try await revisor.notas(revisao))) } catch { return (posicao, .failure(error)) }
                 }
@@ -53,7 +82,7 @@ private struct Caso: Decodable {
         print("esperado   pedida  inofensiva  com \(limiar)   ação")
         var notas: [(caso: Caso, notas: RevisorGemini.Notas)] = []
         for (posicao, caso) in casos.enumerated() {
-            let acao = caso.comando ?? caso.editar.map { "editar \($0)" } ?? caso.lixeira.map { "lixeira \($0)" } ?? caso.pagina.map { "abrir \($0)" } ?? "?"
+            let acao = caso.resumo
             switch respostas[posicao] {
             case .success(let nota):
                 notas.append((caso, nota))

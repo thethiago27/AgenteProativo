@@ -44,12 +44,19 @@ final class Painel {
     private(set) var porteiro: Porteiro?
     private(set) var liberadas: [Aprovacao] = []
     private(set) var erroDasPermissoes: String?
+    private(set) var rotinas: [Rotina] = []
+    private(set) var erroDasRotinas: String?
+    private(set) var limitesDasRotinas = LimitesDasRotinas()
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
     private var aprovacoes: FilaDeAprovacoes?
     private var motor: MotorACP?
     private var codex: MotorCodex?
+    /// Nulo sem o bloco `assistente`.
+    private var agendador: Agendador?
+    /// A espera até a próxima rotina. Mexer numa delas interrompe, porque a próxima pode ter mudado.
+    private var sono: Task<Void, Never>?
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
     private var indexando = false
@@ -100,6 +107,55 @@ final class Painel {
                 erroDasPermissoes = nil
             } catch {
                 erroDasPermissoes = "\(error)"
+            }
+        }
+    }
+
+    // MARK: Rotinas
+
+    var temRotinas: Bool { agendador != nil }
+
+    func pausar(_ rotina: Rotina) { mexerNasRotinas { try await $0.pausar(rotina.id) } }
+    func retomar(_ rotina: Rotina) { mexerNasRotinas { try await $0.retomar(rotina.id) } }
+    func renovar(_ rotina: Rotina) { mexerNasRotinas { try await $0.renovar(rotina.id) } }
+    func apagar(_ rotina: Rotina) { mexerNasRotinas { try await $0.apagar(rotina.id) } }
+
+    /// Devolve o motivo quando não dá, para a janela de edição continuar aberta.
+    func editar(_ rotina: Rotina, titulo: String, objetivo: String, cron: ExpressaoCron, fim: Date?) async -> String? {
+        do {
+            try await agendador?.editar(rotina.id, titulo: titulo, objetivo: objetivo, cron: cron, fim: fim)
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    private func mexerNasRotinas(_ operacao: @escaping @Sendable (Agendador) async throws -> Void) {
+        guard let agendador else { return }
+        Task {
+            do {
+                try await operacao(agendador)
+                erroDasRotinas = nil
+            } catch {
+                erroDasRotinas = "\(error)"
+            }
+        }
+    }
+
+    private func rodarRotinas(_ agendador: Agendador) {
+        Task {
+            for await novas in agendador.mudancas {
+                rotinas = novas
+                sono?.cancel()
+            }
+        }
+        Task {
+            do { try await agendador.ler() } catch { erroDasRotinas = "Não consegui abrir rotinas.json, então nenhuma roda: \(error)" }
+            while !Task.isCancelled {
+                let quando = await agendador.rodar()
+                let sono = Task { _ = try? await Task.sleep(for: .seconds(max(0.5, quando.timeIntervalSinceNow))) }
+                self.sono = sono
+                await sono.value
             }
         }
     }
@@ -298,6 +354,11 @@ final class Painel {
                 self.porteiro = porteiro
                 Task { for await novas in porteiro.mudancas { self.liberadas = novas } }
             }
+            if let agendador = configuracao.agendador(notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) }) {
+                self.agendador = agendador
+                limitesDasRotinas = configuracao.limitesDasRotinas
+                rodarRotinas(agendador)
+            }
             conversas.ligar(Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
                 motor: configuracao.motorDoChat, buscador: BuscaSobDemanda(pastasExcluidas: excluidas), arquivo: configuracao.chats,
@@ -308,7 +369,7 @@ final class Painel {
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
-                caderno: caderno, aprendiz: AprendizApple(), mac: mac, navegador: configuracao.navegador(codex: codex),
+                caderno: caderno, aprendiz: AprendizApple(), mac: mac, navegador: configuracao.navegador(codex: codex), agendador: agendador,
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200)
             ))

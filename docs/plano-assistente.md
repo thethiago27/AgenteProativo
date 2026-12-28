@@ -449,6 +449,8 @@ Task 12: Rotinas: cron, lembretes e lista
     - Aplica a expiração e apaga o lembrete depois de avisar.
   - Infra: `RotinasEmArquivo` grava `rotinas.json`, protegido.
   - Ferramenta `criar_rotina`: o revisor confere se as suas mensagens pedem essa rotina. Se pedem, ela nasce com "Criei: … · Desfazer". Se não, vira um cartão, num campo opcional novo em `Mensagem`.
+    - Numa conversa que leu e-mail, agenda ou texto suspeito, é sempre um cartão, sem revisor: o texto da rotina pode citar o e-mail, que não vai ao Google.
+    - Por enquanto ela só cria lembretes. Os alertas e as pesquisas entram com a Task 13, que os executa.
   - O lembrete só notifica e não gasta o plano. O painel acorda o agendador na hora da próxima execução, verificando pelo menos a cada 60 segundos.
   - Aba Rotinas: título, horário em português, próxima execução, último resultado, "Pausar", "Editar", "Apagar" e "Renovar".
 - **Testes:**

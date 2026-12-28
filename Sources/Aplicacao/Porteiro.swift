@@ -183,6 +183,24 @@ public actor Porteiro {
         return liberadas
     }
 
+    /// Você pediu esta rotina na conversa? Nulo quando pediu. Senão, o motivo para perguntar antes de criar.
+    public func duvida(sobre rotina: Rotina, contexto: Contexto) async throws -> String? {
+        if let desconfianca = contexto.desconfianca { return desconfianca }
+        // O texto dela pode citar o e-mail, que não vai ao revisor. E a ideia pode ter vindo de quem escreveu.
+        if contexto.leuPessoal { return "Esta conversa leu e-mail ou agenda" }
+        guard let revisor else { return "Não há revisor para conferir se você pediu" }
+        do {
+            return switch try await revisor.avaliar(Revisao(rotina, intencao: contexto.intencao)) {
+            case .seguro: nil
+            case .perguntar(let motivo): motivo
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return "O revisor não conseguiu avaliar: \(error)"
+        }
+    }
+
     private func lembrar(_ moldes: [Molde]) {
         let novos = Set(moldes).subtracting(aprovadas.map(\.molde))
         guard !novos.isEmpty else { return }

@@ -149,6 +149,23 @@ final class PerfilFalso: ArquivoDoPerfil {
     func apagar() throws { perfil.withLock { $0 = nil } }
 }
 
+final class RotinasFalsas: ArquivoDeRotinas {
+    let guardadas: Mutex<[Rotina]>
+    let quebrado = Mutex(false)
+    init(_ rotinas: [Rotina] = []) { guardadas = Mutex(rotinas) }
+    var rotinas: [Rotina] { guardadas.withLock { $0 } }
+    func carregar() throws -> [Rotina] {
+        if quebrado.withLock({ $0 }) { throw CocoaError(.fileReadCorruptFile) }
+        return rotinas
+    }
+    func salvar(_ novas: [Rotina]) throws {
+        if quebrado.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        // Passa pelo JSON, como no disco.
+        let copia = try JSONDecoder().decode([Rotina].self, from: JSONEncoder().encode(novas))
+        guardadas.withLock { $0 = copia }
+    }
+}
+
 final class Relogio: Sendable {
     let instante = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     var agora: Date { instante.withLock { $0 } }

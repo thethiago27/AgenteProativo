@@ -53,6 +53,26 @@ public struct Revisao: Hashable, Sendable {
         self.origemDaPagina = origemDaPagina
     }
 
+    /// Uma rotina nova. Sem as duas datas, ele não saberia se o horário é o "amanhã" que você escreveu.
+    public init(_ rotina: Rotina, intencao: [String], fuso: TimeZone = .autoupdatingCurrent) {
+        func data(_ data: Date) -> String {
+            let formato = DateFormatter()
+            formato.locale = Locale(identifier: "en_US_POSIX")
+            formato.timeZone = fuso
+            formato.dateFormat = "EEEE yyyy-MM-dd HH:mm"
+            return formato.string(from: data)
+        }
+        let primeira = rotina.cron.proxima(depoisDe: rotina.desde, fuso: fuso).map { ", first on \(data($0))" } ?? ""
+        let vezes = rotina.umaVez ? "once" : "repeatedly, at cron \(rotina.cron.texto)"
+        self.init(
+            acoes: ["""
+                Schedule a reminder that only shows a notification on this Mac, \(vezes)\(primeira). It is now \(data(rotina.desde)). \
+                Title: \(rotina.titulo). Text: \(rotina.objetivo)
+                """],
+            alvos: [], intencao: intencao, leuPessoal: false, foraDaCasa: false
+        )
+    }
+
     /// Como o porteiro monta: a ação descrita pela política e o que dá para calcular aqui.
     public init(_ acoes: [Acao], politica: PoliticaDoAssistente, pasta: URL, intencao: [String], leuPessoal: Bool) {
         var alvos: [String] = []

@@ -129,6 +129,8 @@ public protocol FerramentasDoChat: Sendable {
     func pesquisar(_ consulta: String) async throws -> String
     /// Só com `.paginas`.
     func abrirPagina(_ endereco: String) async throws -> String
+    /// Só com `.rotinas`.
+    func criarRotina(_ pedido: PedidoDeRotina) async throws -> String
 }
 
 public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
@@ -138,6 +140,8 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case pesquisa
     /// Abrir páginas da internet.
     case paginas
+    /// Agendar lembretes.
+    case rotinas
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -150,6 +154,7 @@ extension FerramentasDoChat {
     public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
     public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
     public func abrirPagina(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
 }
 
 public struct Parecer: Hashable, Sendable {

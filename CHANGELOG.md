@@ -8,7 +8,9 @@
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
 - Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
-- `swift run diagnostico revisor` tem casos de páginas e de textos da internet.
+- O assistente marca lembretes. O que você pediu nasce valendo, com Desfazer; o que foi ideia dele vira um cartão. A aba Rotinas mostra, pausa, edita, renova e apaga.
+- O Claude do chat sabe a hora, e não só o dia.
+- `swift run diagnostico revisor` tem casos de páginas, de textos da internet e de lembretes.
 
 ### Corrigido
 

@@ -33,12 +33,13 @@ struct AssistenteACPTests {
     }
 
     private struct ComInternet: FerramentasDoChat {
-        let capacidades: Set<CapacidadeDoChat> = [.mac, .pesquisa, .paginas]
+        let capacidades: Set<CapacidadeDoChat> = [.mac, .pesquisa, .paginas, .rotinas]
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String { "nada" }
         func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String { "nada" }
         func verAgente() async throws -> String { "livre" }
         func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { "não" }
         func pesquisar(_ consulta: String) async throws -> String { "achei \(consulta)" }
+        func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { "marquei \(pedido.titulo) em \(pedido.cron), \(pedido.umaVez)" }
         func abrirPagina(_ endereco: String) async throws -> String {
             guard endereco != "http://localhost" else { return "abri \(try EnderecoDaWeb(endereco).host)" }
             return "abri \(endereco)"
@@ -204,12 +205,13 @@ struct AssistenteACPTests {
         let resultado = try await rodar([
             ["mcp__chat__pesquisar", ["consulta": "swift 7"]], ["mcp__chat__abrir_pagina", ["endereco": "https://swift.org"]],
             ["mcp__chat__abrir_pagina", ["endereco": "http://localhost"]],
+            ["mcp__chat__criar_rotina", ["titulo": "boleto", "cron": "0 9 * * 1", "repete": true]],
         ], conversa: true, doApp: ComInternet())
-        for esperado in ["achei swift 7", "abri https://swift.org", "localhost fica na rede local"] { #expect(resultado.devolvido.contains(esperado), "\(esperado)") }
+        for esperado in ["achei swift 7", "abri https://swift.org", "localhost fica na rede local", "marquei boleto em 0 9 * * 1, false"] { #expect(resultado.devolvido.contains(esperado), "\(esperado)") }
         #expect(resultado.pedidos.isEmpty)
         // A janela mostra o que ele faz por estes nomes.
         let nomes = Set(resultado.novidades.compactMap { if case .ferramenta(let nome, _) = $0 { nome } else { nil } })
-        #expect(nomes == ["pesquisar", "abrir_pagina"])
+        #expect(nomes == ["pesquisar", "abrir_pagina", "criar_rotina"])
         // Sem a capacidade, o Claude nem as vê.
         let sem = try await rodar([["mcp__chat__pesquisar", ["consulta": "swift 7"]]], conversa: true)
         #expect(!sem.diario.isEmpty && sem.diario.allSatisfy { !$0["ferramentas"].comoLista.contains("mcp__chat__pesquisar") })

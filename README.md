@@ -78,7 +78,8 @@ Todos os ajustes são opcionais:
 
 ```json
 "assistente": {
-  "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 }
+  "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 },
+  "rotinas": { "intervaloMinimoEmMinutos": 30, "expiraEmDias": 30 }
 }
 ```
 
@@ -128,6 +129,19 @@ Um texto que o filtro do Gemini bloqueia também tranca. Sem a chave ou sem rede
 
 **O que sai.** O app guarda na memória, enquanto a conversa está aberta, os e-mails, os compromissos e a parte pessoal do perfil que o Claude leu. Um endereço que leve 12 letras seguidas de um deles pergunta sempre, mesmo que o revisor ache seguro. Isso pega a cópia, com ou sem acento e espaço, mas não um resumo nem um texto codificado, que ficam para o revisor.
 
+### Rotinas
+
+Peça numa conversa: "me lembre amanhã às 9h de pagar o boleto". O Claude marca o lembrete com a ferramenta `criar_rotina`, e na hora chega uma notificação deste Mac. O lembrete não usa o Claude nem gasta o seu plano.
+
+- **Se você pediu**, o [revisor](#revisor) confere e o lembrete já fica criado: a conversa mostra "Criei: …", com **Desfazer**.
+- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você clicar em **Criar lembrete**. É sempre assim numa conversa que leu e-mail, agenda ou um texto suspeito da internet.
+
+Um lembrete avisa uma vez e some, ou se repete, com no mínimo 30 minutos entre uma vez e outra. O que se repete expira em 30 dias, a menos que você diga até quando vale, e uma notificação avisa quando expirar. Cabem 20 rotinas ativas.
+
+As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, o lembrete chega quando voltarem, uma vez só, dizendo para quando era. Se as notificações do app estiverem desligadas nos Ajustes do Sistema, o lembrete fica na lista com esse motivo.
+
+A aba **Rotinas**, na janela **Assistente…**, mostra o horário, a próxima vez e a última, com **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
+
 ### Permissões
 
 Uma aprovação basta para o mesmo molde: o programa, a operação com as opções e as pastas que ela toca. Aprovar `brew install jq` libera `brew install wget`. Mover de `~/Downloads` para `~/Documents` libera mover outros arquivos entre as mesmas pastas, e editar um arquivo em `~/Documents` libera editar outros ali. Em `~/Library`, onde ficam os dados de todos os apps, o molde desce um nível, como `~/Library/Preferences`.
@@ -153,6 +167,7 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
 | a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos                                                                 |
 | o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
+| um lembrete novo                 | o título, o texto, o horário e a data de hoje                                                                                                                             |
 | os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
 
 | Para a OpenAI (pesquisa) | O quê                                                           |

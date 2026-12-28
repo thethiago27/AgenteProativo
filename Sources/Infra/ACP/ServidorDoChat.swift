@@ -11,6 +11,7 @@ struct ServidorDoChat: ServidorEmbutido {
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
         .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
+        .rotinas: [visivel(criarRotina)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -55,6 +56,13 @@ struct ServidorDoChat: ServidorEmbutido {
                 let endereco = campo("endereco")
                 guard !endereco.isEmpty else { return Self.texto("Faltou o `endereco`.", erro: true) }
                 return Self.texto(try await ferramentas.abrirPagina(endereco))
+            case "criar_rotina":
+                let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
+                return Self.texto(try await ferramentas.criarRotina(PedidoDeRotina(
+                    titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
+                    // Sem dizer, é uma vez só: repetir por engano incomoda mais.
+                    umaVez: argumentos["repete"].comoLogico != true, fim: ate
+                )))
             default:
                 return Self.desconhecida(ferramenta)
             }
@@ -121,6 +129,45 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
             ],
             "required": ["caminhos"],
+        ],
+    ]
+
+    // todo: criar uma anotação para especificar ferramentas, para evitar repetição de schema e padronização
+
+    private static let criarRotina: JSON = [
+        "name": "criar_rotina",
+        "description": """
+            Agenda um lembrete, que chega como notificação neste Mac na hora marcada. Se a pessoa pediu nesta conversa, ele já fica \
+            criado, e ela pode desfazer. Senão, ela recebe um cartão para confirmar. A resposta diz qual dos dois aconteceu.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "titulo": [
+                    "type": "string", "maxLength": .numero(Double(Rotina.maximoDoTitulo)),
+                    "description": "O que lembrar, em poucas palavras. É o título da notificação.",
+                ],
+                "texto": [
+                    "type": "string", "maxLength": .numero(Double(Rotina.maximoDoObjetivo)),
+                    "description": "O detalhe que ajuda na hora, se houver. Aparece embaixo do título.",
+                ],
+                "cron": [
+                    "type": "string",
+                    "description": """
+                        Quando, no fuso deste Mac, em 5 campos: minuto, hora, dia do mês, mês e dia da semana (0 é domingo). Para uma \
+                        data, diga o dia e o mês: `0 9 5 3 *` é 5 de março às 9h. Não há ano: vale a próxima vez que a data chegar.
+                        """,
+                ],
+                "repete": [
+                    "type": "boolean",
+                    "description": "Verdadeiro só se a pessoa quer que se repita, com no mínimo 30 minutos entre uma vez e outra. Sem isto, avisa uma vez só.",
+                ],
+                "ate": [
+                    "type": "string",
+                    "description": "Só com `repete`: o último dia, como AAAA-MM-DD. Sem ele, o lembrete expira em 30 dias, e a pessoa pode renovar.",
+                ],
+            ],
+            "required": ["titulo", "cron"],
         ],
     ]
 
