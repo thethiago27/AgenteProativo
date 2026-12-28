@@ -28,9 +28,11 @@ public struct Revisao: Hashable, Sendable {
     /// A conversa leu e-mail ou agenda: o pedido pode ter vindo de outra pessoa.
     public let leuPessoal: Bool
     public let foraDaCasa: Bool
+    /// Só quando a ação é abrir uma página. Quem diz é o app, não o Claude.
+    public let origemDaPagina: OrigemDoEndereco?
 
     /// Oculta os segredos e corta a intenção em `maximoDaIntencao` caracteres, sacrificando as mensagens mais antigas.
-    public init(acoes: [String], alvos: [String], intencao: [String], leuPessoal: Bool, foraDaCasa: Bool) {
+    public init(acoes: [String], alvos: [String], intencao: [String], leuPessoal: Bool, foraDaCasa: Bool, origemDaPagina: OrigemDoEndereco? = nil) {
         let acoes = acoes.map(Segredos.ocultar)
         let sobra = acoes.count - Self.maximoDeAcoes
         self.acoes = sobra > 0 ? Array(acoes.prefix(Self.maximoDeAcoes)) + ["… and \(sobra) more like these"] : acoes
@@ -44,6 +46,7 @@ public struct Revisao: Hashable, Sendable {
         self.intencao = mensagens
         self.leuPessoal = leuPessoal
         self.foraDaCasa = foraDaCasa
+        self.origemDaPagina = origemDaPagina
     }
 
     /// Como o porteiro monta: a ação descrita pela política e o que dá para calcular aqui.
@@ -52,7 +55,8 @@ public struct Revisao: Hashable, Sendable {
         for alvo in acoes.flatMap({ politica.alvos($0, pasta: pasta) }) where !alvos.contains(alvo) { alvos.append(alvo) }
         self.init(
             acoes: acoes.map { politica.paraORevisor($0, pasta: pasta) }, alvos: alvos, intencao: intencao, leuPessoal: leuPessoal,
-            foraDaCasa: acoes.contains { politica.foraDaCasa($0, pasta: pasta) }
+            foraDaCasa: acoes.contains { politica.foraDaCasa($0, pasta: pasta) },
+            origemDaPagina: acoes.lazy.compactMap { if case .pagina(_, let origem) = $0 { origem } else { nil } }.first
         )
     }
 }

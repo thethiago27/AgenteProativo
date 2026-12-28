@@ -44,7 +44,24 @@ public struct PoliticaDoAssistente: Sendable {
         case .lixeira(let caminho): mudar(caminho, pasta: pasta, oQue: "Move para a Lixeira")
         case .comandoForaDoSandbox: .perguntar("Roda fora do sandbox: sem limite de escrita, de leitura nem de rede")
         case .rede(let host): .perguntar("Um comando quer enviar ou baixar algo de \(host)")
+        case .pagina(let endereco, let origem): pagina(endereco, origem)
         case .outra(let ferramenta): .negar("\(ferramenta) não faz parte das ferramentas do assistente")
+        }
+    }
+
+    /// Nunca livre: o endereço pode levar dados para fora, mesmo quando a página parece inofensiva.
+    private func pagina(_ endereco: String, _ origem: OrigemDoEndereco) -> Veredito {
+        do {
+            let destino = try EnderecoDaWeb(endereco)
+            let origem = switch origem {
+            case .voce: "que você escreveu"
+            case .busca: "que veio de uma busca"
+            case .pagina: "que estava numa página aberta"
+            case .claude: "que o Claude montou"
+            }
+            return .revisar("Abre uma página de \(destino.host), num endereço \(origem)")
+        } catch {
+            return .negar(error.description)
         }
     }
 
@@ -254,6 +271,7 @@ public struct PoliticaDoAssistente: Sendable {
         case .lixeira(let caminho): "Move to the Trash: " + curto(caminho, pasta: pasta)
         case .leitura(let caminho): "Read " + curto(caminho, pasta: pasta)
         case .rede(let host): "Connect to \(host)"
+        case .pagina(let endereco, _): "Open the web page \(endereco)"
         case .outra(let ferramenta): "Use the tool \(ferramenta)"
         }
     }
@@ -263,7 +281,7 @@ public struct PoliticaDoAssistente: Sendable {
         let caminhos: [String] = switch acao {
         case .edicao(let caminho), .lixeira(let caminho), .leitura(let caminho): [caminho]
         case .comando(let texto), .comandoForaDoSandbox(let texto): palavras(texto).compactMap(Self.caminho)
-        case .rede, .outra: []
+        case .rede, .pagina, .outra: []
         }
         var vistos: [String] = []
         for caminho in caminhos.map({ curto($0, pasta: pasta) }) where !vistos.contains(caminho) { vistos.append(caminho) }

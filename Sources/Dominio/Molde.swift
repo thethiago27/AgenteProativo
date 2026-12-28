@@ -39,7 +39,7 @@ public struct Molde: Codable, Hashable, Sendable {
         case .edicao(let caminho): return Molde(operacao: "editar", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
         case .lixeira(let caminho): return Molde(operacao: "lixeira", pastas: [politica.pastaDoMolde(caminho, pasta: pasta)])
         case .comando(let texto): return comando(texto, politica: politica, pasta: pasta)
-        case .comandoForaDoSandbox, .rede, .leitura, .outra: return nil
+        case .comandoForaDoSandbox, .rede, .leitura, .pagina, .outra: return nil
         }
     }
 

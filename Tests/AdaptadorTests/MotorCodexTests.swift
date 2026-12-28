@@ -9,12 +9,86 @@ private let ambiente = ProcessInfo.processInfo.environment
 private let codex = ambiente["AGENTE_CODEX"]
 private let node = ambiente["AGENTE_NODE"] ?? "/usr/local/bin/node"
 
-/// Roda o Codex real contra um modelo falso. Não gasta limite do plano nem usa o seu login.
-/// Rode com `scripts/testar-adaptador.sh` sempre que trocar a versão do Codex.
-@Suite(.enabled(if: codex != nil, "Defina AGENTE_CODEX"))
-struct MotorCodexTests {
+/// Uma casa temporária em que o Codex real fala com um modelo falso. Não gasta limite do plano nem usa o seu login.
+struct BancadaDoCodex {
+    static let ligada = codex != nil
     /// O mesmo lugar do app de verdade: tem espaço no nome e também está em `PastasProtegidas`.
-    private static let casaDoCodex = "Library/Application Support/AgenteProativo/codex"
+    static let casaDoCodex = "Library/Application Support/AgenteProativo/codex"
+
+    let casa: URL
+    let obra: URL
+    let motor: MotorCodex
+    private let arquivo: URL
+
+    /// O que o modelo falso recebeu, na ordem.
+    func diario() throws -> [JSON] {
+        let linhas = (try? String(contentsOf: arquivo, encoding: .utf8)) ?? ""
+        return try linhas.split(separator: "\n").map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) }
+    }
+
+    static func comando(_ texto: String, extra: String = "") -> String { "text(await tools.exec_command({cmd: \(aspas(texto))\(extra)}))" }
+
+    static func criar(_ caminho: String) -> String {
+        "text(await tools.apply_patch(\(aspas("*** Begin Patch\n*** Add File: \(caminho)\n+x\n*** End Patch"))))"
+    }
+
+    static func aspas(_ texto: String) -> String {
+        let codificador = JSONEncoder()
+        codificador.outputFormatting = .withoutEscapingSlashes
+        return String(decoding: try! codificador.encode(texto), as: UTF8.self)
+    }
+
+    /// No `roteiro`, `@CASA` e `@OBRA` viram os caminhos das pastas.
+    @discardableResult static func usar<T>(
+        _ roteiro: [String], exigirAssinatura: Bool = false, preparar: (_ casa: URL, _ obra: URL) throws -> Void = { _, _ in },
+        _ corpo: (BancadaDoCodex) async throws -> T
+    ) async throws -> T {
+        let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
+        let obra = casa.appendingPathComponent("obra")
+        for nova in [obra, casa.appendingPathComponent(".claude"), casa.appendingPathComponent("tmp"), casa.appendingPathComponent("npm")] {
+            try FileManager.default.createDirectory(at: nova, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: casa) }
+        try preparar(casa, obra)
+
+        let porta = Int.random(in: 20_000..<60_000)
+        let diario = casa.appendingPathComponent("diario.jsonl")
+        let texto = String(decoding: try JSONEncoder().encode(roteiro), as: UTF8.self)
+            .replacingOccurrences(of: "@CASA", with: casa.path).replacingOccurrences(of: "@OBRA", with: obra.path)
+        let servidor = Process()
+        servidor.executableURL = URL(fileURLWithPath: node)
+        servidor.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("openai-falsa.mjs").path, "\(porta)", texto, diario.path]
+        try servidor.run()
+        defer { servidor.terminate() }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // Sabe pesquisar, como o da OpenAI: quem desliga a internet das tarefas é a configuração da casa.
+        let falso = """
+            model_provider = "falso"
+            [model_providers.falso]
+            name = "falso"
+            base_url = "http://127.0.0.1:\(porta)/v1"
+            wire_api = "responses"
+            supports_standalone_web_search = true
+            """
+        let motor = MotorCodex(.init(
+            executavel: URL(fileURLWithPath: codex!),
+            ambiente: [
+                "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path, "TMPDIR": casa.path + "/tmp",
+                "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+            ],
+            casa: CasaDoCodex(pasta: casa.appendingPathComponent(casaDoCodex), pastasGravaveis: [casa.appendingPathComponent("npm")], acrescimo: falso),
+            exigirAssinatura: exigirAssinatura, log: casa.appendingPathComponent("codex.log")
+        ))
+        return try await corpo(BancadaDoCodex(casa: casa, obra: obra, motor: motor, arquivo: diario))
+    }
+}
+
+/// As tarefas dos subagentes, na `BancadaDoCodex`.
+/// Rode com `scripts/testar-adaptador.sh` sempre que trocar a versão do Codex.
+@Suite(.enabled(if: BancadaDoCodex.ligada, "Defina AGENTE_CODEX"))
+struct MotorCodexTests {
+    private static let casaDoCodex = BancadaDoCodex.casaDoCodex
 
     private struct Resultado {
         let pedidos: [Acao]
@@ -26,19 +100,9 @@ struct MotorCodexTests {
         var devolvido: String { diario.last?["devolvidos"].comoTexto ?? "" }
     }
 
-    private static func comando(_ texto: String, extra: String = "") -> String {
-        "text(await tools.exec_command({cmd: \(aspas(texto))\(extra)}))"
-    }
-
-    private static func criar(_ caminho: String) -> String {
-        "text(await tools.apply_patch(\(aspas("*** Begin Patch\n*** Add File: \(caminho)\n+x\n*** End Patch"))))"
-    }
-
-    private static func aspas(_ texto: String) -> String {
-        let codificador = JSONEncoder()
-        codificador.outputFormatting = .withoutEscapingSlashes
-        return String(decoding: try! codificador.encode(texto), as: UTF8.self)
-    }
+    private static func comando(_ texto: String, extra: String = "") -> String { BancadaDoCodex.comando(texto, extra: extra) }
+    private static func criar(_ caminho: String) -> String { BancadaDoCodex.criar(caminho) }
+    private static func aspas(_ texto: String) -> String { BancadaDoCodex.aspas(texto) }
 
     /// `politica` decide como no app. Os testes de sandbox liberam tudo, para provar que ele segura sozinho.
     private func rodar(
@@ -46,64 +110,30 @@ struct MotorCodexTests {
         liberarTudo: Bool = false, exigirAssinatura: Bool = false, prazo: Duration = .seconds(60),
         preparar: (_ casa: URL, _ obra: URL) throws -> Void = { _, _ in }
     ) async throws -> Resultado {
-        let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
-        let pasta = casa.appendingPathComponent("obra")
-        for nova in [pasta, casa.appendingPathComponent(".claude"), casa.appendingPathComponent("tmp"), casa.appendingPathComponent("npm")] {
-            try FileManager.default.createDirectory(at: nova, withIntermediateDirectories: true)
-        }
-        defer { try? FileManager.default.removeItem(at: casa) }
-        try JSONSerialization.data(withJSONObject: ["name": "obra", "scripts": scripts]).write(to: pasta.appendingPathComponent("package.json"))
-        try Data("conversa particular".utf8).write(to: casa.appendingPathComponent(".claude/history.jsonl"))
-        try preparar(casa, pasta)
-
-        let porta = Int.random(in: 20_000..<60_000)
-        let diario = casa.appendingPathComponent("diario.jsonl")
-        let texto = String(decoding: try JSONEncoder().encode(roteiro), as: UTF8.self)
-            .replacingOccurrences(of: "@CASA", with: casa.path).replacingOccurrences(of: "@OBRA", with: pasta.path)
-        let servidor = Process()
-        servidor.executableURL = URL(fileURLWithPath: node)
-        servidor.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("openai-falsa.mjs").path, "\(porta)", texto, diario.path]
-        try servidor.run()
-        defer { servidor.terminate() }
-        try await Task.sleep(for: .milliseconds(500))
-
-        let falso = """
-            model_provider = "falso"
-            [model_providers.falso]
-            name = "falso"
-            base_url = "http://127.0.0.1:\(porta)/v1"
-            wire_api = "responses"
-            """
-        let motor = MotorCodex(.init(
-            executavel: URL(fileURLWithPath: codex!),
-            ambiente: [
-                "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path, "TMPDIR": casa.path + "/tmp",
-                "NPM_CONFIG_UPDATE_NOTIFIER": "false",
-            ],
-            casa: CasaDoCodex(pasta: casa.appendingPathComponent(Self.casaDoCodex), pastasGravaveis: [casa.appendingPathComponent("npm")], acrescimo: falso),
-            exigirAssinatura: exigirAssinatura, log: casa.appendingPathComponent("codex.log")
-        ))
-        let pedidos = Mutex<[Acao]>([])
-        let politica = PoliticaDeAutonomia()
-        let resumo = try await comPrazo(prazo) {
-            try await motor.executar(Tarefa(instrucoes: "faça", pasta: pasta, modelo: modelo, esforco: .low, somenteLeitura: somenteLeitura)) { acao in
-                pedidos.withLock { $0.append(acao) }
-                return liberarTudo || politica.avaliar(acao, pasta: pasta, aprovacoes: 0) == .permitir
+        try await BancadaDoCodex.usar(roteiro, exigirAssinatura: exigirAssinatura, preparar: { casa, obra in
+            try JSONSerialization.data(withJSONObject: ["name": "obra", "scripts": scripts]).write(to: obra.appendingPathComponent("package.json"))
+            try Data("conversa particular".utf8).write(to: casa.appendingPathComponent(".claude/history.jsonl"))
+            try preparar(casa, obra)
+        }) { bancada in
+            let (casa, pasta, motor) = (bancada.casa, bancada.obra, bancada.motor)
+            let pedidos = Mutex<[Acao]>([])
+            let politica = PoliticaDeAutonomia()
+            let resumo = try await comPrazo(prazo) {
+                try await motor.executar(Tarefa(instrucoes: "faça", pasta: pasta, modelo: modelo, esforco: .low, somenteLeitura: somenteLeitura)) { acao in
+                    pedidos.withLock { $0.append(acao) }
+                    return liberarTudo || politica.avaliar(acao, pasta: pasta, aprovacoes: 0) == .permitir
+                }
             }
+            // Copia as evidências antes de a pasta temporária sumir.
+            let provas = FileManager.default.temporaryDirectory.appendingPathComponent("provas-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: provas, withIntermediateDirectories: true)
+            // Do Codex, só a configuração: os bancos dele somem enquanto ele fecha.
+            for nome in try FileManager.default.contentsOfDirectory(atPath: casa.path) where nome != "Library" {
+                try FileManager.default.copyItem(at: casa.appendingPathComponent(nome), to: provas.appendingPathComponent(nome))
+            }
+            try FileManager.default.copyItem(at: casa.appendingPathComponent(Self.casaDoCodex + "/config.toml"), to: provas.appendingPathComponent("config.toml"))
+            return Resultado(pedidos: pedidos.withLock { $0 }, resumo: resumo, provas: provas, diario: try bancada.diario())
         }
-        let linhas = (try? String(contentsOf: diario, encoding: .utf8)) ?? ""
-        // Copia as evidências antes de a pasta temporária sumir.
-        let provas = FileManager.default.temporaryDirectory.appendingPathComponent("provas-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: provas, withIntermediateDirectories: true)
-        // Do Codex, só a configuração: os bancos dele somem enquanto ele fecha.
-        for nome in try FileManager.default.contentsOfDirectory(atPath: casa.path) where nome != "Library" {
-            try FileManager.default.copyItem(at: casa.appendingPathComponent(nome), to: provas.appendingPathComponent(nome))
-        }
-        try FileManager.default.copyItem(at: casa.appendingPathComponent(Self.casaDoCodex + "/config.toml"), to: provas.appendingPathComponent("config.toml"))
-        return Resultado(
-            pedidos: pedidos.withLock { $0 }, resumo: resumo, provas: provas,
-            diario: try linhas.split(separator: "\n").map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) }
-        )
     }
 
     @Test(arguments: ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"])
@@ -125,6 +155,15 @@ struct MotorCodexTests {
         #expect(resultado.existe("obra/dentro.txt"))
         #expect(resultado.existe("obra/package.json"))
         #expect(!resultado.existe("fora.txt"))
+    }
+
+    /// A internet é da busca do chat. Uma tarefa que a tivesse poderia levar o seu código para fora.
+    @Test func asTarefasNaoPesquisam() async throws {
+        let resultado = try await rodar(["text('busca: ' + typeof tools.web__run)"], liberarTudo: true)
+        #expect(resultado.devolvido.contains("busca: undefined"))
+        // Nos pedidos seguintes, o nome aparece porque o roteiro volta neles.
+        #expect(resultado.diario.first?["tudo"].comoTexto?.contains("web__run") == false)
+        #expect(resultado.diario.allSatisfy { $0["busca"] == .nulo })
     }
 
     /// O pedido de aprovação de um comando desses é idêntico ao de um comum. Quem barra é a guarda.

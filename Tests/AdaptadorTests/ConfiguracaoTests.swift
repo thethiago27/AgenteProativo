@@ -29,6 +29,13 @@ import Testing
         #expect(equipe.roteador.motor(de: ModeloDeSubagente.catalogo.first { $0.provedor == .gpt }!) == nil)
     }
 
+    @Test func aInternetPrecisaDoAssistenteEABuscaDoCodex() throws {
+        #expect(try configuracao().navegador(codex: nil) == nil)
+        let ligado = try configuracao(#","assistente":{},"subagentes":{"codex":"/usr/bin/true"}"#)
+        #expect(ligado.navegador(codex: nil)?.pesquisa == false)
+        #expect(ligado.navegador(codex: ligado.codex)?.pesquisa == true)
+    }
+
     @Test func aListaDeModelosPodeSerTrocada() throws {
         let configuracao = try configuracao(#","subagentes":{"modelos":[{"id":"x","nome":"X","provedor":"gpt","faixa":1,"descricao":"d"}]}"#)
         #expect(configuracao.catalogo.map(\.id) == ["x"])

@@ -22,6 +22,10 @@ import Testing
         func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String {
             anotar("tarefa \(repositorio) \(titulo) \(instrucoes)")
         }
+        let capacidades: Set<CapacidadeDoChat>
+        init(_ capacidades: Set<CapacidadeDoChat> = []) { self.capacidades = capacidades }
+        func pesquisar(_ consulta: String) async throws -> String { anotar("pesquisa \(consulta)") }
+        func abrirPagina(_ endereco: String) async throws -> String { anotar("pagina \(endereco)") }
     }
 
     private func comPasta(_ corpo: (URL) throws -> Void) throws {
@@ -84,6 +88,30 @@ import Testing
         #expect(await erro("buscar_pessoal", ["pergunta": "dentista", "de": "ontem"]))
         #expect(await erro("Bash", ["command": "ls"]))
         #expect(ferramentas.chamadas.withLock { $0 } == ["memoria deploy - 10", "pessoal dentista com periodo", "tarefa dono/site Rodapé Troque o ano"])
+    }
+
+    @Test func aInternetSoApareceComACapacidade() async {
+        func nomes(_ capacidades: Set<CapacidadeDoChat>) -> Set<String> {
+            Set(ServidorDoChat(ferramentas: Ferramentas(capacidades)).oferecidas.compactMap { $0["name"].comoTexto }).intersection(["pesquisar", "abrir_pagina", "mover_para_lixeira"])
+        }
+        #expect(nomes([]) == [])
+        #expect(nomes([.mac, .paginas]) == ["mover_para_lixeira", "abrir_pagina"])
+        #expect(nomes([.mac, .paginas, .pesquisa]) == ["mover_para_lixeira", "abrir_pagina", "pesquisar"])
+
+        let ferramentas = Ferramentas([.paginas, .pesquisa])
+        let servidor = ServidorDoChat(ferramentas: ferramentas)
+        func erro(_ nome: String, _ argumentos: JSON) async -> Bool {
+            await servidor.responder("tools/call", ["name": .texto(nome), "arguments": argumentos])["result"]["isError"] == .logico(true)
+        }
+        #expect(await !erro("pesquisar", ["consulta": " swift 7 "]))
+        #expect(await !erro("abrir_pagina", ["endereco": "swift.org"]))
+        #expect(await erro("pesquisar", ["consulta": " "]))
+        #expect(await erro("abrir_pagina", [:]))
+        #expect(ferramentas.chamadas.withLock { $0 } == ["pesquisa swift 7", "pagina swift.org"])
+        // Sem a capacidade, chamar pelo nome também não funciona.
+        let sem = Ferramentas()
+        _ = await ServidorDoChat(ferramentas: sem).chamar("pesquisar", ["consulta": "x"])
+        #expect(sem.chamadas.withLock { $0.isEmpty })
     }
 
     @Test func oPedidoDeSairDoSandboxViraOutraAcao() {

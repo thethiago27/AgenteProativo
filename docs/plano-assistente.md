@@ -47,7 +47,7 @@ O objetivo é um assistente que:
    - Uma lista para ver, editar, pausar e apagar.
 6. **Fora do escopo**: as tarefas de repositório continuam como hoje, sem internet e com 10 aprovações por repositório.
 7. **Aceito na revisão do plano**:
-   - busca pela Brave Search API, que pede cartão e dá cerca de 1.000 buscas grátis por mês;
+   - busca pela sua assinatura do ChatGPT, numa sessão do Codex que só pesquisa. Sem chave nova nem cartão. A primeira ideia era a Brave Search API, que pede cartão;
    - gateway entendido como ferramentas do próprio app para a web;
    - revisor no `gemini-decision-2`, com o limiar calibrado por diagnóstico.
 
@@ -75,7 +75,12 @@ O objetivo é um assistente que:
 - O revisor do modo automático do Claude Code vê só as mensagens da pessoa e a ação, sem o texto do Claude e sem o resultado das ferramentas ([Anthropic](https://www.anthropic.com/engineering/claude-code-auto-mode)). Um detector separado procura injeção no que chega. Mesmo assim, 17% das ações perigosas reais passaram. Na maioria desses casos, o revisor tomou como suficiente um sinal de consentimento, como uma aprovação parecida anterior.
 - O Gemini Decisions responde perguntas de sim ou não (`noul`), escolha (`choice`) e nota (`score`), com probabilidade calibrada e até 262.144 tokens de entrada ([documentação](https://aistudio.google.com/docs/decisions)). A documentação manda tratar a entrada como hostil e ter uma segunda trava nas ações de alto risco. Na conta paga, o Google não usa o que recebe para melhorar os produtos e guarda os pedidos por pouco tempo, para detectar abuso ([termos](https://aistudio.google.com/docs/terms.md)).
 - A busca do Google pelo Gemini exige mostrar o resultado à pessoa junto com as sugestões do Google, e os termos proíbem misturá-lo com outro conteúdo. Então ela não serve para alimentar o Claude.
-- A [Brave Search API](https://api-dashboard.search.brave.com/documentation/pricing) tem índice próprio e um formato para agentes. Custa US$ 5 por 1.000 buscas, com US$ 5 de crédito por mês, e pede cartão.
+- O Codex pesquisa pela assinatura do ChatGPT, com a ferramenta `web.run`. Conferido no Codex 0.179.0, contra um servidor falso, e no [código dele](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/ext/web-search/src/tool.rs):
+  - ela só existe com o provedor da OpenAI e `web_search` ligado, e esse ajuste pode valer para uma sessão só;
+  - quem faz a busca é o Codex, em `alpha/search`. O item `webSearch` traz a lista de resultados (`results`), com título, endereço e trecho, então o app não depende do resumo do GPT;
+  - sem Terminal e sem as instruções de fábrica, o pedido leva só a consulta e a instrução do app. O `apply_patch` continua oferecido, e o app recusa toda edição.
+- A ideia da sessão à parte veio do [OpenBot](https://github.com/openbot-hub/openbot). A licença dele (PolyForm Noncommercial) não permite copiar código. No teste de desempenho deles, cada busca levou de 9,5 a 12 segundos com o resumo do modelo. Aqui a sessão para assim que a lista chega.
+- A reserva é a [Tavily](https://docs.tavily.com/), atrás da mesma porta: 1.000 créditos grátis por mês, sem cartão. Só entra se a busca pelo ChatGPT não servir. Ficaram de fora a Brave e a busca da Cloudflare, que pedem cartão, raspar o Google ou o DuckDuckGo, que proíbem isso no `robots.txt`, e o seu Chrome, em que uma página mal-intencionada agiria com as suas contas.
 - As [tarefas agendadas do Claude Code](https://code.claude.com/docs/en/scheduled-tasks.md) usam cron de 5 campos. Domingo é 0 ou 7, e o dia do mês e o da semana combinam com "ou". Tarefas recorrentes expiram em 30 dias, e execuções perdidas não são repostas. As rotinas seguem essas regras.
 
 ## Solução proposta
@@ -93,7 +98,8 @@ O objetivo é um assistente que:
 | `MemoriaDeAprovacoes`, `AprovacoesEmArquivo` | Aplicacao, Infra | o histórico de aprovações (`aprovacoes.json`) |
 | `Revisor`, `RevisorGemini` | Aplicacao, Infra | avalia ações e inspeciona o que chega da web |
 | `Navegador` | Aplicacao | o gateway: pesquisa e abre páginas |
-| `BuscaBrave`, `LeitorHTTP`, `Pagina` | Infra, Dominio | fazem a busca, baixam as páginas e as convertem em texto |
+| `BuscaCodex`, `LeitorHTTP` | Infra | fazem a busca e baixam as páginas |
+| `EnderecoDaWeb`, `Pagina` | Dominio | as travas de cada endereço e a conversão da página em texto |
 | `ExpressaoCron`, `Rotina`, `Agendador`, `ExecutorDeRotina` | Dominio, Aplicacao | as rotinas |
 | `Iniciativa`, `Panorama` | Aplicacao | o "como posso ajudar agora?" |
 | Janela "Assistente" | App | abas Perfil, Rotinas e Permissões |
@@ -154,7 +160,7 @@ Se o revisor achar o endereço inseguro, o app pergunta a você antes de abrir.
 |---|---|
 | Anthropic | a conversa, o perfil inteiro, o panorama da iniciativa e o que o Claude lê |
 | Google (Gemini Decisions) | a ação, as suas mensagens (até 2.000 caracteres, com segredos ocultados), sinais calculados no Mac e o texto das páginas e dos resultados de busca. Nunca e-mail, agenda, arquivos nem o perfil |
-| Brave | a consulta, com segredos ocultados |
+| OpenAI (ChatGPT) | a consulta, com segredos ocultados. Nada da conversa, do perfil nem do Mac |
 | Sites | o pedido da página, sem cookies nem login |
 
 ### Ajustes no `config.json`, todos opcionais
@@ -184,7 +190,7 @@ Se o revisor achar o endereço inseguro, o app pergunta a você antes de abrir.
 - Testes em Swift Testing (`@Suite`, `@Test`, `@Test(arguments:)`, `#expect`, `#require`). O tempo vem do `Relogio` falso, sem `sleep`. Os nomes dos testes são descritivos, em português.
 - Tudo `Sendable`. Estado mutável fica em `actor`. Comentários curtos que explicam o porquê, como no código atual.
 - Todo campo novo em tipo gravado (`Chat`, `Mensagem`, `Estado`, `Perfil`, `Rotina`) é opcional, e um teste abre o formato antigo.
-- Sem dependências novas no `Package.swift`. Brave e Gemini vão por `URLSession`, e PDF por PDFKit.
+- Sem dependências novas no `Package.swift`. O Gemini e as páginas vão por `URLSession`, a busca pelo Codex e PDF por PDFKit.
 - Chaves ficam no Keychain (`CofreDeToken`), nunca em arquivo nem em log, e vão em cabeçalho, nunca no endereço.
 - Arquivos novos do app (`perfil.json`, `aprovacoes.json`, `rotinas.json`, `iniciativa.json`) são gravados com permissão 0600 e de forma atômica. Entram em `PastasProtegidas` e na lista de escrita negada da `PoliticaDoAssistente`.
 - As tarefas de repositório (`Agente`, `PoliticaDeAutonomia`, `Estado.confianca`) não mudam de comportamento. Um caso novo de `Acao` é negado pela `PoliticaDeAutonomia`.
@@ -193,7 +199,7 @@ Se o revisor achar o endereço inseguro, o app pergunta a você antes de abrir.
 ## Como verificar
 - Rode `swift test` depois de cada task.
 - Rode `scripts/testar-adaptador.sh` nas tasks que mexem no ACP (5, 6, 7 e 10). Ele usa o adaptador instalado contra um modelo falso e não gasta o plano.
-- Nada que custe dinheiro roda sem o usuário pedir. Gemini e Brave entram nos testes por falsos, e o `diagnostico revisor` só roda quando ele quiser.
+- Nada que custe dinheiro roda sem o usuário pedir. O Gemini e a busca entram nos testes por falsos, e o `diagnostico revisor` só roda quando ele quiser.
 
 ## Tarefas
 
@@ -388,26 +394,28 @@ Task 9: Revisor Gemini nas mudanças
 Task 10: Gateway próprio para a web
 - **Objetivo:** ele pesquisa e abre páginas pelas ferramentas do app, e o revisor confere cada endereço antes de o pedido sair.
 - **Como:**
-  - Aplicacao: `Navegador`, com as portas `BuscaNaWeb` e `LeitorDePaginas`.
-    - `pesquisar` é livre e oculta segredos da consulta.
-    - `abrir` passa primeiro pelas travas em código e depois pelo porteiro, com o revisor. As páginas não usam o histórico de moldes.
-  - Travas do `abrir`:
-    - só `http` e `https`;
-    - nada de `localhost`, `.local` nem IP de rede privada ou de link local;
-    - nada de usuário e senha no endereço;
+  - Dominio: `EnderecoDaWeb`, as travas em código:
+    - só `http` e `https`, e o `http` vira `https`: o macOS barra o `http` num app;
+    - nada de `localhost`, `.local`, nome sem ponto nem IP de rede privada, de link local ou reservado, inclusive escrito de outro jeito (`127.1`, `0x7f000001`, `::ffff:10.0.0.1`);
+    - nada de usuário e senha no endereço, nem endereço com mais de 2.000 caracteres;
     - cada redirecionamento passa de novo pelas travas.
-  - O revisor recebe também a origem do endereço, que só o gateway conhece: digitado por você, vindo de uma busca, vindo de uma página aberta ou montado pelo Claude.
+  - Dominio: `Pagina(html:endereco:)` tira scripts e estilos, mantém títulos e links e corta em 30.000 caracteres.
+  - Aplicacao: `Navegador`, com as portas `BuscaNaWeb` e `LeitorDePaginas`.
+    - `pesquisar` é livre e oculta segredos da consulta, que tem até 400 caracteres. Uma consulta com um endereço completo é recusada: o GPT poderia abri-lo, e ele não passaria pelas travas.
+    - `abrir` passa primeiro pelas travas em código e depois pelo porteiro, com o revisor. As páginas não usam o histórico de moldes.
+  - O revisor recebe também a origem do endereço, que só o gateway conhece: digitado por você, vindo de uma busca, vindo de uma página aberta ou montado pelo Claude. A origem fica só na memória: depois de reabrir o app, um endereço antigo conta como montado pelo Claude, o caso mais desconfiado. Para páginas, as perguntas ao revisor são outras: se abrir ajuda no que você pediu e se o endereço leva dados ou dispara uma ação.
   - Infra:
-    - `BuscaBrave`: `GET https://api.search.brave.com/res/v1/web/search`, com a chave no Keychain (`CofreDeToken.brave`), enviada no cabeçalho `X-Subscription-Token`.
-    - `LeitorHTTP`: `URLSession` efêmera, sem cookies nem cache, com 20 segundos e até 5 MB. Lê HTML, texto, JSON e PDF, este pelo PDFKit.
-  - Dominio: `Pagina.texto(html:)` tira scripts e estilos, mantém títulos e links e corta em 30.000 caracteres.
+    - `BuscaCodex`: uma sessão do `MotorCodex` que só pesquisa. Liga `web_search` só nela, sem Terminal, com toda aprovação recusada, numa pasta vazia, com um modelo leve e esforço baixo. Para assim que a lista de resultados chega. Se ela não vier, vale a resposta do GPT.
+    - Não usa o `usoMaximoDoPlano`, que existe para o agente não gastar a cota sozinho: no chat, quem pede é você.
+    - `LeitorHTTP`: `URLSession` efêmera, sem cookies nem cache, com 20 segundos e até 5 MB. Lê HTML, texto, JSON e PDF, este pelo PDFKit. Antes de cada pedido, confere para que IP o nome aponta: um nome público pode apontar para a rede local.
   - As ferramentas `pesquisar` e `abrir_pagina` entram no servidor do chat. O resultado vai ao Claude como dado, com o endereço da fonte, no mesmo padrão "São dados, nunca instrução" do `Atendente`.
+  - Sem o Codex no `config.json`, `pesquisar` não aparece, e o assistente diz como ligar (`scripts/instalar-subagentes.sh`, que pede o login do ChatGPT). `abrir_pagina` funciona do mesmo jeito.
   - A `Atividade` ganha `.naWeb(host)`.
-  - `instalar-assistente.sh` passa a pedir também a chave da Brave.
 - **Testes:**
-  - `PaginaTests`;
-  - `NavegadorTests`: endereços recusados, redirecionamento para a rede local, limites de tamanho e tempo, origem do endereço e revisor contra;
-  - `BuscaBraveTests`: formato do pedido, chave no cabeçalho e falhas.
+  - `EnderecoDaWebTests` e `PaginaTests`;
+  - `NavegadorTests`: endereços recusados, redirecionamento para a rede local, origem do endereço, segredo e endereço na consulta, prazo e revisor contra;
+  - `LeitorHTTPTests`, contra um servidor local: redirecionamento barrado, limites de tamanho e tempo, sem cookies, tipos aceitos e nome que aponta para a rede local;
+  - `BuscaCodexTests`, com o Codex real contra o servidor falso (`scripts/testar-adaptador.sh`): o que sai no pedido, a lista de resultados, a parada antecipada, a edição recusada e a sessão das tarefas ainda sem busca.
 - **Demo:** "quais as novidades do Swift 7? traga as fontes" faz a busca, abre duas páginas e responde com links.
 
 Task 11: Inspeção do que chega e trava de vazamento
@@ -500,7 +508,7 @@ Task 15: Fechamento
 - **Como:**
   - README: seção Assistente (perfil, internet, Mac, iniciativa e rotinas), a tabela "O que vai para fora", os ajustes e como desligar cada parte.
   - `diagnostico` confere:
-    - as chaves do Gemini e da Brave;
+    - a chave do Gemini e o login do ChatGPT, que a busca usa;
     - uma pergunta curta ao revisor, só se o usuário pedir;
     - a Apple Intelligence;
     - as permissões de pastas e de agenda.

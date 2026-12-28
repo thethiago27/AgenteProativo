@@ -204,6 +204,13 @@ public struct Configuracao: Codable, Sendable {
         )
     }
 
+    /// A internet do assistente. Usa o porteiro do `acessoAoMac`, então falta quando ele falta. Sem o `codex`, só abre páginas.
+    public func navegador(codex: MotorCodex?) -> Navegador? {
+        guard assistente != nil, sandbox else { return nil }
+        let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca")) }
+        return Navegador(busca: busca, leitor: LeitorHTTP())
+    }
+
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.
     public var revisor: RevisorGemini {
         RevisorGemini(

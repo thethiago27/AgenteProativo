@@ -125,11 +125,19 @@ public protocol FerramentasDoChat: Sendable {
     func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String
     /// Só com `.mac`.
     func moverParaLixeira(_ caminhos: [String]) async throws -> String
+    /// Só com `.pesquisa`.
+    func pesquisar(_ consulta: String) async throws -> String
+    /// Só com `.paginas`.
+    func abrirPagina(_ endereco: String) async throws -> String
 }
 
-public enum CapacidadeDoChat: Hashable, Sendable {
+public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     /// Arquivos e Terminal do Mac, com a Lixeira.
     case mac
+    /// Pesquisar na internet. Precisa do login do ChatGPT.
+    case pesquisa
+    /// Abrir páginas da internet.
+    case paginas
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -140,6 +148,8 @@ public struct FerramentaIndisponivel: Error, CustomStringConvertible {
 extension FerramentasDoChat {
     public var capacidades: Set<CapacidadeDoChat> { [] }
     public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
+    public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func abrirPagina(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
 }
 
 public struct Parecer: Hashable, Sendable {

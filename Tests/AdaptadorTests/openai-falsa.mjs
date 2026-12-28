@@ -1,16 +1,27 @@
 // Imita a Responses API da OpenAI e pede, uma a uma, as ferramentas do roteiro. Não usa rede nem limite do plano.
 // uso: node openai-falsa.mjs PORTA 'JSON do roteiro' DIARIO
 // Cada passo é o JavaScript que o modelo mandaria ao `exec` do Codex.
+// Também faz as buscas que o Codex pede. Com "sem lista" na consulta, só devolve o texto. Com "preso", o modelo nunca
+// mais responde depois dela.
 import fs from 'node:fs'
 import http from 'node:http'
 
 const [porta, roteiro, diario] = [Number(process.argv[2]), JSON.parse(process.argv[3]), process.argv[4]]
 let volta = 0
+let preso = false
 
 http.createServer((pedido, resposta) => {
   let corpo = ''
   pedido.on('data', (parte) => (corpo += parte))
   pedido.on('end', () => {
+    if (pedido.url.endsWith('/alpha/search')) {
+      fs.appendFileSync(diario, JSON.stringify({ busca: corpo }) + '\n')
+      preso = corpo.includes('preso')
+      const achado = { type: 'text_result', ref_id: 'turn0search0', url: 'https://swift.org/x', title: 'Swift 7', snippet: 'novidades' }
+      resposta.writeHead(200, { 'content-type': 'application/json' })
+      return resposta.end(JSON.stringify({ output: 'Swift 7: novidades', ...(corpo.includes('sem lista') ? {} : { results: [achado] }) }))
+    }
+    if (preso) return
     if (!pedido.url.endsWith('/responses')) {
       resposta.writeHead(404, { 'content-type': 'application/json' })
       return resposta.end('{}')

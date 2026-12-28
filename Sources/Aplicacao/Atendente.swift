@@ -17,6 +17,8 @@ public actor Atendente {
         case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo
         /// O que ele está fazendo no Mac, pronto para mostrar: "Lendo ~/Downloads".
         case noMac(String)
+        /// Na internet, com o site que está abrindo. Nulo quando pesquisa.
+        case naWeb(String?)
         /// Há um cartão esperando a sua aprovação.
         case esperandoVoce
     }
@@ -62,6 +64,8 @@ public actor Atendente {
     private let aprendiz: (any Aprendiz)?
     /// Sem ele, o chat não alcança arquivos nem Terminal.
     private let mac: AcessoAoMac?
+    /// Só vale com o `mac`, que tem o porteiro. Sem ele, o chat não alcança a internet.
+    private let navegador: Navegador?
     private let prazo: Duration
     private let agora: @Sendable () -> Date
 
@@ -81,10 +85,11 @@ public actor Atendente {
         motor: any MotorDeConversa, buscador: any Buscador, arquivo: any ArquivoDeChats, repositorios: [Repositorio], pasta: URL,
         escopo: @escaping @Sendable (String) async -> String = { $0.lowercased() },
         estadoDoAgente: @escaping @Sendable () async -> Estado, criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
-        caderno: Caderno? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
+        caderno: Caderno? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil, navegador: Navegador? = nil,
         prazo: Duration = .seconds(300), agora: @escaping @Sendable () -> Date = { .now }
     ) {
         self.mac = mac
+        self.navegador = mac == nil ? nil : navegador
         self.motor = motor
         self.buscador = buscador
         self.arquivo = arquivo
@@ -180,6 +185,7 @@ public actor Atendente {
             retrato.erro = "Não consegui apagar a conversa: \(error)"
         }
         avisar.yield(retrato)
+        await navegador?.esquecer(id)
         if let sessao = sessoes.removeValue(forKey: id) { await motor.fechar(sessao.id) }
     }
 
@@ -240,10 +246,10 @@ public actor Atendente {
     private func dizer(_ texto: String, em id: Chat.ID, depoisDe anteriores: [Mensagem]) async throws {
         var antes = ""
         if sessoes[id] == nil {
-            let ferramentas = Balcao(chat: id, atendente: self, capacidades: mac == nil ? [] : [.mac])
+            let ferramentas = Balcao(chat: id, atendente: self, capacidades: capacidades)
             let perfil = await caderno?.texto(para: .assistente)
             let instrucoes = if let mac {
-                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa)
+                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa, pesquisa: navegador?.pesquisa)
             } else {
                 Instrucoes.doChat(repositorios: repositorios, perfil: perfil)
             }
@@ -286,6 +292,12 @@ public actor Atendente {
         }
     }
 
+    private var capacidades: Set<CapacidadeDoChat> {
+        guard mac != nil else { return [] }
+        guard let navegador else { return [.mac] }
+        return navegador.pesquisa ? [.mac, .paginas, .pesquisa] : [.mac, .paginas]
+    }
+
     private func receber(_ novidade: Novidade, em id: Chat.ID) {
         switch novidade {
         case .texto(let pedaco):
@@ -298,6 +310,9 @@ public actor Atendente {
             case "ver_agente": .vendoAgente
             case "propor_tarefa": .propondo
             case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
+            case "pesquisar": .naWeb(nil)
+            // O aviso pode chegar depois de `abrirPagina`, que já disse o site ou já espera você.
+            case "abrir_pagina": retrato.atividade
             default: Self.noMac(nome, titulo: titulo, casa: mac?.casa).map(Atividade.noMac) ?? .pensando
             }
             // O que vier depois da ferramenta é outro parágrafo.
@@ -324,17 +339,49 @@ public actor Atendente {
     private func autorizarNoMac(_ acoes: [Acao], resumo: String, em id: Chat.ID) async -> [Bool] {
         guard let mac, retrato.respondendo == id, let chat = posicao(id).map({ retrato.chats[$0] }) else { return acoes.map { _ in false } }
         // O revisor vê só o que você escreveu: nem as respostas do Claude nem o que as ferramentas trouxeram.
-        let suas = chat.mensagens.filter { $0.autor == .voce }.reversed().map(\.texto)
-        let contexto = Porteiro.Contexto(conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, intencao: suas) { [weak self] in
+        let contexto = Porteiro.Contexto(conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, intencao: suas(em: id)) { [weak self] in
             await self?.esperarVoce(em: id)
         }
         return await mac.porteiro.autorizar(acoes, resumo: resumo, pasta: pasta, contexto: contexto)
     }
 
-    private func esperarVoce(em id: Chat.ID) {
+    private func esperarVoce(em id: Chat.ID) { mostrar(.esperandoVoce, em: id) }
+
+    private func mostrar(_ atividade: Atividade, em id: Chat.ID) {
         guard retrato.respondendo == id else { return }
-        retrato.atividade = .esperandoVoce
+        retrato.atividade = atividade
         avisar.yield(retrato)
+    }
+
+    /// As suas mensagens, as mais novas primeiro.
+    private func suas(em id: Chat.ID) -> [String] {
+        posicao(id).map { retrato.chats[$0].mensagens.filter { $0.autor == .voce }.reversed().map(\.texto) } ?? []
+    }
+
+    // MARK: Na internet
+
+    private func pesquisar(_ consulta: String, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let navegador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        let texto = try await navegador.pesquisar(consulta, em: id)
+        try conferir(vez, id)
+        return texto
+    }
+
+    private func abrirPagina(_ texto: String, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let navegador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        let endereco = try EnderecoDaWeb(texto)
+        mostrar(.naWeb(endereco.host), em: id)
+        let pagina = try await navegador.abrir(endereco, em: id, suas: suas(em: id)) { [weak self] acao in
+            await self?.autorizarNoMac(acao, em: id) ?? false
+        } aoLiberar: { [weak self] in
+            await self?.mostrar(.naWeb(endereco.host), em: id)
+        }
+        try conferir(vez, id)
+        return pagina
     }
 
     private func moverParaLixeira(_ caminhos: [String], em id: Chat.ID) async throws -> String {
@@ -429,6 +476,8 @@ public actor Atendente {
         func moverParaLixeira(_ caminhos: [String]) async throws -> String {
             try await atendente.moverParaLixeira(caminhos, em: chat)
         }
+        func pesquisar(_ consulta: String) async throws -> String { try await atendente.pesquisar(consulta, em: chat) }
+        func abrirPagina(_ endereco: String) async throws -> String { try await atendente.abrirPagina(endereco, em: chat) }
 
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
             try await atendente.buscarMemoria(pergunta, projeto: projeto, limite: limite, em: chat)

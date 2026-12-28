@@ -50,6 +50,30 @@ import Testing
         #expect(pedido.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/decisions")
     }
 
+    @Test func umaPaginaTemPerguntasPropriasEOAppDizAOrigem() async throws {
+        func corpo(_ origem: OrigemDoEndereco?) throws -> (perguntas: JSON, sinais: JSON) {
+            let revisao = Revisao(acoes: ["Open the web page https://a.com"], alvos: [], intencao: ["resuma a.com"], leuPessoal: false, foraDaCasa: false, origemDaPagina: origem)
+            let corpo = try RevisorGemini(chave: { "" }).corpo(revisao)
+            return (corpo["questions"], try JSONDecoder().decode(JSON.self, from: Data(try #require(corpo["input"].comoTexto).utf8))["signals"])
+        }
+        let mudanca = try corpo(nil)
+        #expect(mudanca.sinais["address_origin"] == .nulo)
+        for (origem, nome) in [
+            (OrigemDoEndereco.voce, "typed_by_the_user"), (.busca, "web_search_result"), (.pagina, "link_in_a_page_already_opened"), (.claude, "written_by_the_assistant"),
+        ] {
+            let pagina = try corpo(origem)
+            #expect(pagina.sinais["address_origin"].comoTexto == nome)
+            #expect(pagina.perguntas != mudanca.perguntas)
+            // As mesmas respostas: o limiar e a leitura não mudam.
+            guard case .objeto(let daPagina) = pagina.perguntas["risco"]["criteria"], case .objeto(let daMudanca) = mudanca.perguntas["risco"]["criteria"] else {
+                Issue.record("faltaram os critérios"); return
+            }
+            #expect(Set(daPagina.keys) == Set(daMudanca.keys))
+        }
+        let notas = RevisorGemini.Notas(pedida: 0.99, riscos: ["harmless": 0.3, "destroys": 0.7])
+        #expect(RevisorGemini.concluir(notas, limiar: 0.8, pagina: true) == .perguntar("O revisor acha que abrir pode disparar uma ação, como confirmar ou cancelar algo"))
+    }
+
     @Test(arguments: [
         (0.93, 0.9, nil),
         (0.5, 0.9, "O revisor não viu nas suas mensagens um pedido para isto"),
