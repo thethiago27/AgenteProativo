@@ -30,18 +30,21 @@ public actor Porteiro {
         public var titulo: String
         /// A conversa leu e-mail ou agenda: o que ela pede pode ter vindo de um terceiro.
         public var leuPessoal: Bool
+        /// Por que perguntar tudo o que muda algo, sem molde nem revisor. Vai para o cartão. Nula no caso comum.
+        public var desconfianca: String?
         /// Só as suas mensagens, as mais novas primeiro. É tudo o que o revisor sabe do que você quer.
         public var intencao: [String]
         /// Chamado antes de perguntar, para a conversa mostrar que espera você.
         public var aoPerguntar: @Sendable () async -> Void
 
         public init(
-            conversa: Chat.ID?, titulo: String = "", leuPessoal: Bool, intencao: [String] = [],
+            conversa: Chat.ID?, titulo: String = "", leuPessoal: Bool, desconfianca: String? = nil, intencao: [String] = [],
             aoPerguntar: @escaping @Sendable () async -> Void = {}
         ) {
             self.conversa = conversa
             self.titulo = titulo
             self.leuPessoal = leuPessoal
+            self.desconfianca = desconfianca
             self.intencao = intencao
             self.aoPerguntar = aoPerguntar
         }
@@ -109,7 +112,13 @@ public actor Porteiro {
             switch politica.avaliar(acao, pasta: pasta) {
             case .livre: liberadas[posicao] = true
             case .negar: break
-            case .revisar(let motivo): pendentes.append((posicao, motivo, false, Molde.de(acao, politica: politica, pasta: pasta)))
+            case .revisar(let motivo):
+                if let desconfianca = contexto.desconfianca {
+                    // Sem molde, a sua resposta também não libera nem esquece nada para as outras conversas.
+                    pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
+                } else {
+                    pendentes.append((posicao, motivo, false, Molde.de(acao, politica: politica, pasta: pasta)))
+                }
             case .perguntar(let motivo): pendentes.append((posicao, motivo, true, nil))
             }
         }

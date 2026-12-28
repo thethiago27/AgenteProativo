@@ -90,6 +90,9 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     public var mensagens: [Mensagem] = []
     /// O Claude já recebeu e-mail ou agenda aqui. Daí em diante a conversa não cria tarefas, e isso não volta atrás.
     public private(set) var leuPessoal = false
+    /// Um texto da internet parecia dar ordens ao Claude. Daí em diante toda mudança e toda página perguntam a você, e isso
+    /// não volta atrás. Opcional para abrir conversas de versões antigas.
+    public private(set) var leuSuspeito: Bool?
     /// Quantas fontes já foram numeradas.
     public private(set) var numeradas = 0
 
@@ -106,6 +109,10 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     }
 
     public mutating func marcarPessoal() { leuPessoal = true }
+    public mutating func marcarSuspeito() { leuSuspeito = true }
+
+    /// Quem escreveu para o Claude poderia fazer a resposta trazer um link que leva dados no endereço.
+    public var semLinks: Bool { leuPessoal || leuSuspeito == true }
 
     public mutating func numerar(_ achados: [Achado]) -> [Fonte] {
         let primeiro = numeradas + 1

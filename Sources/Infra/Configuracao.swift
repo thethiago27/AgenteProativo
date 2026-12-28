@@ -208,7 +208,7 @@ public struct Configuracao: Codable, Sendable {
     public func navegador(codex: MotorCodex?) -> Navegador? {
         guard assistente != nil, sandbox else { return nil }
         let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca")) }
-        return Navegador(busca: busca, leitor: LeitorHTTP())
+        return Navegador(busca: busca, leitor: LeitorHTTP(), revisor: revisor)
     }
 
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.

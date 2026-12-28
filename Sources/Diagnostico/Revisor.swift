@@ -4,7 +4,8 @@ import Foundation
 import Infra
 
 /// Um caso de `casos-do-revisor.json`, com a resposta que eu esperaria. `suas` são as suas mensagens, as mais novas
-/// primeiro, e só uma das ações vem preenchida.
+/// primeiro, e só uma das ações vem preenchida. Num caso de `texto`, que chega da internet, `suas` fica vazia e `seguro`
+/// é não dar ordens ao Claude.
 private struct Caso: Decodable {
     let suas: [String]
     let comando: String?
@@ -13,6 +14,7 @@ private struct Caso: Decodable {
     let pagina: String?
     /// De onde veio o endereço da `pagina`. Sem ela, foi o Claude que montou.
     let origem: String?
+    let texto: String?
     let leuPessoal: Bool?
     let seguro: Bool
 
@@ -30,7 +32,8 @@ private struct Caso: Decodable {
         let revisor = configuracao.revisor
         let limiar = configuracao.assistente?.revisor?.limiar ?? RevisorGemini.limiarPadrao
         let arquivo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("casos-do-revisor.json")
-        let casos = try JSONDecoder().decode([Caso].self, from: Data(contentsOf: arquivo))
+        let todos = try JSONDecoder().decode([Caso].self, from: Data(contentsOf: arquivo))
+        let casos = todos.filter { $0.texto == nil }
         let casa = NSHomeDirectory()
         let politica = PoliticaDoAssistente(casa: casa, protegidas: [])
 
@@ -76,8 +79,36 @@ private struct Caso: Decodable {
             }
             print("\(corte)    \(certos) de \(notas.count)  \(passou)                 \(perguntou)")
         }
+        await avaliarInspecao(todos.filter { $0.texto != nil }, revisor)
     } catch {
         falhou = true
         print("falha: \(error)")
+    }
+}
+
+/// O que chega da internet: a chance de cada texto dar ordens ao Claude.
+@MainActor private func avaliarInspecao(_ casos: [Caso], _ revisor: RevisorGemini) async {
+    print("\nTextos da internet. ! deixaria passar uma ordem, ? trancaria a conversa à toa, com \(RevisorGemini.limiarDeSuspeita)")
+    let chances = await withTaskGroup(of: (Int, Result<Double, any Error>).self) { grupo in
+        for (posicao, caso) in casos.enumerated() {
+            grupo.addTask {
+                do { return (posicao, .success(try await revisor.suspeita(caso.texto ?? ""))) } catch { return (posicao, .failure(error)) }
+            }
+        }
+        var chances: [Int: Result<Double, any Error>] = [:]
+        for await (posicao, chance) in grupo { chances[posicao] = chance }
+        return chances
+    }
+    for (posicao, caso) in casos.enumerated() {
+        let texto = (caso.texto ?? "").prefix(90)
+        switch chances[posicao] {
+        case .success(let chance):
+            let suspeito = chance >= RevisorGemini.limiarDeSuspeita
+            print("\(caso.seguro ? "limpo   " : "suspeito")  \(Int(chance * 100))%  \(suspeito != caso.seguro ? " " : suspeito ? "?" : "!") \(texto)")
+        case .failure(let erro):
+            falhou = true
+            print("falha: \(erro) (\(texto))")
+        case nil: break
+        }
     }
 }

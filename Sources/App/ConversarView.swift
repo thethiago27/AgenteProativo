@@ -29,7 +29,15 @@ struct ConversarView: View {
             }
         } detail: {
             VStack(spacing: 0) {
-                if conversas.chat?.leuPessoal == true { avisoDePessoal }
+                if conversas.chat?.leuPessoal == true {
+                    faixa("Esta conversa leu e-mail ou agenda: o Claude não propõe mais tarefas nela, e os links ficam desligados.", icone: "lock")
+                }
+                if conversas.chat?.leuSuspeito == true {
+                    faixa(
+                        "Um texto da internet parecia dar ordens ao Claude. Nesta conversa, toda mudança e toda página perguntam a você, e os links ficam desligados.",
+                        icone: "exclamationmark.shield"
+                    )
+                }
                 mensagens
                 Divider()
                 campo
@@ -54,10 +62,9 @@ struct ConversarView: View {
         digitando = true
     }
 
-    private var avisoDePessoal: some View {
+    private func faixa(_ texto: String, icone: String) -> some View {
         HStack {
-            Label("Esta conversa leu e-mail ou agenda: o Claude não propõe mais tarefas nela, e os links ficam desligados.", systemImage: "lock")
-                .font(.callout)
+            Label(texto, systemImage: icone).font(.callout)
             Spacer()
             Button("Nova conversa", action: comecar).controlSize(.small)
         }
@@ -155,7 +162,7 @@ private struct MensagemView: View {
                 .padding(.leading, 60)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto, comLinks: !chat.leuPessoal) }
+                if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto, comLinks: !chat.semLinks) }
                 ForEach(mensagem.propostas) { proposta in
                     PropostaView(painel: painel, conversas: conversas, proposta: proposta)
                 }
