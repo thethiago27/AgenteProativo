@@ -4,8 +4,6 @@ import SwiftUI
 /// Uma resposta do Claude: negrito, código e listas, sem depender de uma biblioteca de Markdown.
 struct TextoDoClaude: View {
     let texto: String
-    /// Um e-mail ou uma página mal-intencionada poderia fazer a resposta trazer um link que leva dados no endereço.
-    let comLinks: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -62,7 +60,6 @@ struct TextoDoClaude: View {
         let opcoes = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         let junto = linhas.joined(separator: "\n")
         var formatado = (try? AttributedString(markdown: junto, options: opcoes)) ?? AttributedString(junto)
-        if !comLinks { formatado.link = nil }
         return formatado
     }
 }

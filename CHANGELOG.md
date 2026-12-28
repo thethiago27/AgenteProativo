@@ -23,7 +23,7 @@
 - **Preferências (aprendizado pelas reações)**: botões **Útil** e **Não ajudou** no topo das conversas de chamadas, combinados com abertura, resposta, **Agora não** e silêncio de 24h para ajustar assuntos silenciados, faixas evitadas, limite diário e sugerir desligar Momentos recusados 5 vezes seguidas, com **O que ele aprendeu** e **Esquecer o que aprendeu** em Ajustes › Iniciativa.
 - Novos ajustes opcionais no `config.json`: `assistente.iniciativa.manha`, `fimDoDia`, `semana`, `antecedenciaEmMinutos`, `preparacoesPorDia` e `pendencias.seguimentoEmDias`.
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
-- Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, o Claude é avisado para não seguir, e os links das respostas somem.
+- Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, o Claude é avisado para não seguir, e a conversa mostra um aviso.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
 - O assistente marca lembretes. O que você pediu nasce valendo, com Desfazer; o que foi ideia dele vira um cartão. A aba Rotinas mostra, pausa, edita, renova e apaga.
 - O assistente agenda alertas e pesquisas. Na hora, uma sessão do Claude que só lê confere o que você pediu e só avisa se há algo novo. O aviso entra numa conversa da rotina, e o botão Abrir da notificação leva até ela.
@@ -35,7 +35,7 @@
 
 ### Mudou
 
-- Ler um e-mail, a agenda ou um texto suspeito da internet não tranca mais a conversa. O Claude continua propondo tarefas (só existem quando você confirma no cartão), uma pendência anotada nasce aberta, e as mudanças, as páginas, as rotinas e o Chrome do assistente seguem o revisor e os moldes como em qualquer conversa. Ficam a pergunta para um endereço ou campo que leve um trecho pessoal e os links desligados nessas conversas. Depois de ler e-mail ou agenda, o revisor recebe uma rotina sem o título nem o texto.
+- Ler um e-mail, a agenda ou um texto suspeito da internet não tranca mais a conversa. O Claude continua propondo tarefas (só existem quando você confirma no cartão), uma pendência anotada nasce aberta, e as mudanças, as páginas, as rotinas e o Chrome do assistente seguem o revisor e os moldes como em qualquer conversa. Os links das respostas também voltam, e a faixa "Esta conversa leu e-mail ou agenda" sai. Fica só a pergunta para um endereço ou campo que leve um trecho pessoal. Depois de ler e-mail ou agenda, o revisor recebe uma rotina sem o título nem o texto.
 - **O assistente vem ligado**, também para quem já usava o app sem o bloco `assistente` no `config.json`. Ele lê arquivos do Mac sem perguntar, menos as pastas protegidas. Para desligar, use o botão em Ajustes › Conexões.
 - Saíram `scripts/instalar.sh`, `scripts/instalar-assistente.sh` e `scripts/instalar-subagentes.sh`. O que eles gravaram continua valendo.
 - Os subagentes do GPT têm um botão próprio. Entrar no ChatGPT para pesquisar não manda código para a OpenAI.

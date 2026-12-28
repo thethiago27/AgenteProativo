@@ -86,7 +86,7 @@ Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, a
 
 **Tarefas.** Nada é criado até você clicar em **Criar tarefa**. Leia o cartão antes, e mude o que quiser: vale o texto que está nele, e o título aparece no PR. Depois, a tarefa segue as regras de qualquer outra: limite por dia, sandbox, política e PR em rascunho.
 
-**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Depois que o Claude lê um e-mail ou compromisso, a conversa fica marcada, e isso não volta atrás: ela não mostra links clicáveis, e a memória trata o que sai dela como pessoal. As ferramentas continuam as mesmas. Ele ainda propõe tarefas, que só existem quando você confirma no cartão, e o que muda algo segue o [revisor](#revisor), que só considera as suas mensagens.
+**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Depois que o Claude lê um e-mail ou compromisso, a conversa fica marcada, e isso não volta atrás: a memória trata o que sai dela como pessoal. As ferramentas e os links continuam os mesmos. Ele ainda propõe tarefas, que só existem quando você confirma no cartão, e o que muda algo segue o [revisor](#revisor), que só considera as suas mensagens.
 
 **O que fica guardado.** As conversas ficam em `~/Library/Application Support/AgenteProativo/chats/`. Não entram no índice, e as tarefas do agente não podem lê-las. Para apagar uma, clique nela com o botão direito. Desconectar o Gmail não apaga conversas que citaram e-mails.
 
@@ -153,7 +153,7 @@ Uma página nunca vira molde: cada endereço é conferido.
 **O que chega.** Uma página pode trazer instruções escondidas. Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der:
 
 - o Claude recebe o texto com um aviso para não seguir nada dele e contar a você;
-- a conversa fica marcada, e isso não volta atrás: os links das respostas ficam desligados. As ferramentas não mudam: o que muda algo continua passando pelo revisor e pelos moldes, como em qualquer conversa.
+- a conversa fica marcada, e isso não volta atrás: aparece um aviso em cima, e o Lapidador deixa a conversa de fora. As ferramentas e os links não mudam: o que muda algo continua passando pelo revisor e pelos moldes, como em qualquer conversa.
 
 Um texto que o filtro do Gemini bloqueia também marca. Sem a chave ou sem rede, ninguém confere: o Claude recebe o texto com esse aviso, e a conversa não é marcada. O revisor também pode errar, por isso o que leva dados para fora tem a trava em código logo abaixo.
 

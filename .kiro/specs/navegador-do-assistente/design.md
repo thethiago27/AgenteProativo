@@ -24,7 +24,7 @@ O `Navegador` que já existe continua igual, com `pesquisar` e `abrir_pagina`. O
 
    O molde de um login é `entrar em <site> como <e-mail>`. Ele aparece na aba Permissões, com Esquecer, como os outros. Mudar o site ou o e-mail do login muda o molde, e o próximo uso pergunta de novo.
 
-4. **Decisões da pessoa, em código.** A desconfiança passa a depender da ação (veja a tabela em [Porteiro](#porteiro)). Vestígios num endereço ou num texto a preencher perguntam em qualquer conversa. Ter lido e-mail, agenda ou um texto suspeito não muda as ferramentas, por decisão da pessoa (2026-12-28): essas conversas só perdem os links das respostas.
+4. **Decisões da pessoa, em código.** A desconfiança passa a depender da ação (veja a tabela em [Porteiro](#porteiro)). Vestígios num endereço ou num texto a preencher perguntam em qualquer conversa. Ter lido e-mail, agenda ou um texto suspeito não muda as ferramentas nem os links das respostas, por decisão da pessoa (2026-12-28).
 
 5. **Página de site logado é página da internet.** Por escolha da pessoa, o texto de `ver_pagina` vai ao revisor como o de `abrir_pagina`, inclusive o de sites logados, como o Gmail na web. O README passa a dizer isso em "O que vai para fora".
 

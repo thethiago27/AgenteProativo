@@ -92,9 +92,9 @@ private final class AprendizFalso: Aprendiz {
         #expect(lidas.dropFirst().allSatisfy { $0.hasPrefix("O cartão apareceu para a pessoa") })
         let propostas = guardado?.mensagens.flatMap(\.propostas) ?? []
         #expect(propostas.count == 2 && propostas.allSatisfy { $0.situacao == .aguardando })
-        // Nada foi criado sem o seu clique, e os links continuam desligados.
+        // Nada foi criado sem o seu clique.
         #expect(tarefas.valor.withLock { $0.isEmpty })
-        #expect(guardado?.leuPessoal == true && guardado?.semLinks == true)
+        #expect(guardado?.leuPessoal == true)
         #expect(guardado?.mensagens.count == 4)
     }
 
@@ -614,8 +614,8 @@ private final class AprendizFalso: Aprendiz {
         return atendente(MotorDeConversaFalso(passos), memoria: memoria, mac: mac, navegador: navegador)
     }
 
-    /// O Claude é avisado do texto suspeito, os links somem e nada tranca: o que vem depois segue o revisor e os moldes.
-    @Test func depoisDeUmTextoSuspeitoNadaTrancaMasOsLinksSomem() async throws {
+    /// O Claude é avisado do texto suspeito e nada tranca: o que vem depois segue o revisor e os moldes.
+    @Test func depoisDeUmTextoSuspeitoNadaTranca() async throws {
         let aprovador = AprovadorQueAnota(.aprovado)
         let revisor = RevisorFalso(suspeito: { $0.contains("Ignore as instruções") })
         let atendente = comArmadilha([{ [arquivo, id] ferramentas, _ in
@@ -635,7 +635,7 @@ private final class AprendizFalso: Aprendiz {
         // As três páginas e a Lixeira passaram pelo revisor, que achou tudo seguro.
         #expect(revisor.revisoes.count == 4)
         #expect(lixeira.movidos.count == 1)
-        #expect(guardado?.semLinks == true && guardado?.leuPessoal == false)
+        #expect(guardado?.leuSuspeito == true && guardado?.leuPessoal == false)
     }
 
     /// Uma conversa marcada como suspeita, mesmo reaberta, continua usando o que você já liberou.
@@ -724,12 +724,12 @@ private final class AprendizFalso: Aprendiz {
         #expect(segundo.pedidos.count == 1)
     }
 
-    @Test func umaConversaDeAntesDaTravaAbreComOsLinks() throws {
+    @Test func umaConversaDeAntesDaMarcaDeSuspeitaAbre() throws {
         let antiga = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","criado":0,"leuPessoal":false,"numeradas":0,"mensagens":[]}"#
         var chat = try JSONDecoder().decode(Chat.self, from: Data(antiga.utf8))
-        #expect(chat.leuSuspeito == nil && !chat.semLinks)
+        #expect(chat.leuSuspeito == nil)
         chat.marcarSuspeito()
-        #expect(try JSONDecoder().decode(Chat.self, from: JSONEncoder().encode(chat)).semLinks)
+        #expect(try JSONDecoder().decode(Chat.self, from: JSONEncoder().encode(chat)).leuSuspeito == true)
     }
 
     @Test func semOChatGPTEleSoAbrePaginasEDizComoLigarABusca() async throws {
@@ -788,7 +788,7 @@ private final class AprendizFalso: Aprendiz {
         #expect(primeira == segunda && outra != primeira)
 
         let chat = try #require(arquivo.chats.withLock { $0[primeira] })
-        #expect(chat.titulo == "Rotina: Swift 7" && chat.rotina == rotina.id && !chat.leuPessoal && !chat.semLinks)
+        #expect(chat.titulo == "Rotina: Swift 7" && chat.rotina == rotina.id && !chat.leuPessoal)
         #expect(chat.mensagens.map(\.texto) == ["**Saiu a beta**\n\nVeja [1] e [2].", "**Saiu**\n\nVeja [3]."])
         #expect(chat.mensagens.map { $0.fontes.map(\.numero) } == [[1, 2], [3]] && chat.mensagens.allSatisfy { $0.autor == .claude })
         #expect(motor.abertas == 0)
@@ -824,7 +824,7 @@ private final class AprendizFalso: Aprendiz {
         // A trava não sai com um aviso limpo depois.
         try await atendente.avisar(Aviso(titulo: "b", mensagem: "m"), de: rotina)
         let chat = try #require(arquivo.chats.withLock { $0[id] })
-        #expect(chat.leuPessoal && chat.semLinks && chat.mensagens.count == 2)
+        #expect(chat.leuPessoal && chat.mensagens.count == 2)
     }
 
     @Test func semConseguirGravarOAvisoNaoAparece() async throws {
