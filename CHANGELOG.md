@@ -6,7 +6,9 @@
 
 - O assistente pesquisa na internet com a sua assinatura do ChatGPT, por uma sessão do Codex que só busca. Precisa do login feito em `scripts/instalar-subagentes.sh`.
 - O assistente abre páginas, PDFs e textos pelo app, sem cookies nem login. A rede local e este Mac ficam barrados em código, e o revisor confere cada endereço. Na dúvida, aparece um cartão.
-- `swift run diagnostico revisor` tem 8 casos de páginas.
+- Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
+- Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
+- `swift run diagnostico revisor` tem casos de páginas e de textos da internet.
 
 ### Corrigido
 

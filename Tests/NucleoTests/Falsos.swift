@@ -88,7 +88,18 @@ struct RevisorQuebrado: Error, CustomStringConvertible {
 final class RevisorFalso: Revisor {
     let resposta: Result<Revisao.Resultado, RevisorQuebrado>
     let registro = Mutex<[Revisao]>([])
-    init(_ resposta: Result<Revisao.Resultado, RevisorQuebrado>) { self.resposta = resposta }
+    /// O que chega da internet passa por aqui. Por padrão, nada é suspeito.
+    let suspeito: @Sendable (String) throws -> Bool
+    let textos = Mutex<[String]>([])
+    init(_ resposta: Result<Revisao.Resultado, RevisorQuebrado> = .success(.seguro), suspeito: @escaping @Sendable (String) throws -> Bool = { _ in false }) {
+        self.resposta = resposta
+        self.suspeito = suspeito
+    }
+    var inspecionados: [String] { textos.withLock { $0 } }
+    func inspecionar(_ texto: String) async throws -> Bool {
+        textos.withLock { $0.append(texto) }
+        return try suspeito(texto)
+    }
     var revisoes: [Revisao] { registro.withLock { $0 } }
     func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado {
         registro.withLock { $0.append(revisao) }

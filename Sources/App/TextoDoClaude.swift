@@ -4,7 +4,7 @@ import SwiftUI
 /// Uma resposta do Claude: negrito, código e listas, sem depender de uma biblioteca de Markdown.
 struct TextoDoClaude: View {
     let texto: String
-    /// Um e-mail mal-intencionado poderia fazer a resposta trazer um link que leva dados no endereço.
+    /// Um e-mail ou uma página mal-intencionada poderia fazer a resposta trazer um link que leva dados no endereço.
     let comLinks: Bool
 
     var body: some View {

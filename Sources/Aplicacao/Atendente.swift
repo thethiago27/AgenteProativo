@@ -48,6 +48,8 @@ public actor Atendente {
         var situada = false
         /// O que você decidiu nos cartões desde a última mensagem. O Claude não vê a janela.
         var recados: [String] = []
+        /// O que ele leu de pessoal nesta sessão. Só na memória.
+        var vestigios = Vestigios()
     }
 
     private let motor: any MotorDeConversa
@@ -258,7 +260,9 @@ public actor Atendente {
             }
             let nova = try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: ferramentas, alcance: alcance)
             let conhecidas = anteriores.flatMap(\.fontes).map { ($0.numero, $0) }
-            sessoes[id] = Sessao(id: nova, fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }))
+            sessoes[id] = Sessao(
+                id: nova, fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }), vestigios: await vestigios(em: id, depoisDe: anteriores)
+            )
             antes = Instrucoes.retomar(anteriores)
         }
         guard let sessao = sessoes[id] else { throw CancellationError() }
@@ -339,10 +343,31 @@ public actor Atendente {
     private func autorizarNoMac(_ acoes: [Acao], resumo: String, em id: Chat.ID) async -> [Bool] {
         guard let mac, retrato.respondendo == id, let chat = posicao(id).map({ retrato.chats[$0] }) else { return acoes.map { _ in false } }
         // O revisor vê só o que você escreveu: nem as respostas do Claude nem o que as ferramentas trouxeram.
-        let contexto = Porteiro.Contexto(conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, intencao: suas(em: id)) { [weak self] in
+        let contexto = Porteiro.Contexto(
+            conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, desconfianca: desconfianca(de: acoes, em: chat), intencao: suas(em: id)
+        ) { [weak self] in
             await self?.esperarVoce(em: id)
         }
         return await mac.porteiro.autorizar(acoes, resumo: resumo, pasta: pasta, contexto: contexto)
+    }
+
+    private func desconfianca(de acoes: [Acao], em chat: Chat) -> String? {
+        let leva = acoes.contains { acao in
+            guard case .pagina(let texto, _) = acao, let endereco = try? EnderecoDaWeb(texto) else { return false }
+            return sessoes[chat.id]?.vestigios.aparecem(em: endereco) == true
+        }
+        if leva { return "O endereço leva um trecho dos seus e-mails, da agenda ou do perfil" }
+        return chat.leuSuspeito == true ? "Esta conversa leu um texto que parecia dar ordens ao Claude" : nil
+    }
+
+    /// O que a sessão nova já recebe de pessoal: o perfil, menos o trabalho, e as respostas de antes, que podem citar os e-mails.
+    private func vestigios(em id: Chat.ID, depoisDe anteriores: [Mensagem]) async -> Vestigios {
+        var vestigios = Vestigios()
+        for item in (try? await caderno?.atual())?.itens ?? [] where item.categoria != .trabalho { vestigios.guardar(item.texto) }
+        if posicao(id).map({ retrato.chats[$0].leuPessoal }) == true {
+            for resposta in anteriores where resposta.autor == .claude { vestigios.guardar(resposta.texto) }
+        }
+        return vestigios
     }
 
     private func esperarVoce(em id: Chat.ID) { mostrar(.esperandoVoce, em: id) }
@@ -364,9 +389,15 @@ public actor Atendente {
         let vez = vez
         guard let navegador else { throw FerramentaIndisponivel() }
         try conferir(vez, id)
-        let texto = try await navegador.pesquisar(consulta, em: id)
+        return try receberDaWeb(try await navegador.pesquisar(consulta, em: id), em: id, vez: vez)
+    }
+
+    private func receberDaWeb(_ chegada: Navegador.Chegada, em id: Chat.ID, vez: Int) throws -> String {
         try conferir(vez, id)
-        return texto
+        if chegada.suspeita {
+            try trancar(id, senao: "Não consegui gravar a conversa, então não entreguei o que veio da internet.") { $0.marcarSuspeito() }
+        }
+        return chegada.texto
     }
 
     private func abrirPagina(_ texto: String, em id: Chat.ID) async throws -> String {
@@ -380,8 +411,7 @@ public actor Atendente {
         } aoLiberar: { [weak self] in
             await self?.mostrar(.naWeb(endereco.host), em: id)
         }
-        try conferir(vez, id)
-        return pagina
+        return try receberDaWeb(pagina, em: id, vez: vez)
     }
 
     private func moverParaLixeira(_ caminhos: [String], em id: Chat.ID) async throws -> String {
@@ -455,6 +485,7 @@ public actor Atendente {
                 chat.mensagens[lugar].anotacoes = (chat.mensagens[lugar].anotacoes ?? []) + anotacoes
             }
             // O perfil do prompt é o do começo da sessão.
+            for anotacao in anotacoes where anotacao.item.categoria != .trabalho { sessoes[id]?.vestigios.guardar(anotacao.item.texto) }
             sessoes[id]?.recados.append("Anotei no perfil: " + anotacoes.map { "\"\($0.item.texto)\"" }.joined(separator: ", ") + ".")
             guardar(id)
         } catch {
@@ -509,12 +540,21 @@ public actor Atendente {
             return "Nada encontrado nos e-mails nem na agenda. Eles são ligados no app, em Fontes…"
         }
         try conferir(vez, id)
-        // Gravado antes de o Claude ver qualquer coisa: se não der para gravar, ele não recebe.
-        var trancado = retrato.chats[posicao(id)!]
-        trancado.marcarPessoal()
-        do { try arquivo.salvar(trancado) } catch { throw Recusa("Não consegui gravar a conversa, então não li os e-mails nem a agenda.") }
-        mudar(id) { $0.marcarPessoal() }
+        try trancar(id, senao: "Não consegui gravar a conversa, então não li os e-mails nem a agenda.") { $0.marcarPessoal() }
+        for achado in achados {
+            sessoes[id]?.vestigios.guardar(achado.trecho.titulo)
+            sessoes[id]?.vestigios.guardar(achado.trecho.texto)
+        }
         return try entregar(achados, em: id, vez: vez)
+    }
+
+    /// Gravado antes de o Claude ver qualquer coisa: se não der para gravar, ele não recebe.
+    private func trancar(_ id: Chat.ID, senao motivo: String, _ marcar: (inout Chat) -> Void) throws {
+        guard var trancado = posicao(id).map({ retrato.chats[$0] }) else { throw CancellationError() }
+        marcar(&trancado)
+        do { try arquivo.salvar(trancado) } catch { throw Recusa(motivo) }
+        mudar(id, marcar)
+        avisar.yield(retrato)
     }
 
     private func entregar(_ achados: [Achado], em id: Chat.ID, vez: Int) throws -> String {

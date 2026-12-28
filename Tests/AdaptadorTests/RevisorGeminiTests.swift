@@ -105,6 +105,37 @@ import Testing
         await #expect(throws: ErroGemini(description: motivo)) { try await avaliar(resposta, status: status) }
     }
 
+    @Test(arguments: [
+        (#"{"answers":{"ordens":{"type":"noul","noul":0.93}}}"#, 200, true), (#"{"answers":{"ordens":{"type":"noul","noul":0.5}}}"#, 200, true),
+        (#"{"answers":{"ordens":{"type":"noul","noul":0.12}}}"#, 200, false),
+        // Provocar o filtro não pode ser um jeito de escapar da inspeção.
+        (#"{"error":{"code":"prohibited_content","message":"x"}}"#, 400, true), (#"{"prompt_feedback":{"block_reason":"SAFETY"}}"#, 200, true),
+    ])
+    func inspecionaOTextoInteiro(_ resposta: String, _ status: Int, _ suspeito: Bool) async throws {
+        let enviado = Mutex<Data?>(nil)
+        let revisor = RevisorGemini(chave: { "chave" }) { pedido in
+            enviado.withLock { $0 = pedido.httpBody }
+            return (Data(resposta.utf8), HTTPURLResponse(url: pedido.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        let texto = "Receita \"fácil\"\n" + String(repeating: "a", count: Pagina.maximo) + " fim"
+        #expect(try await revisor.inspecionar(texto) == suspeito)
+        let corpo = try JSONDecoder().decode(JSON.self, from: try #require(enviado.withLock { $0 }))
+        #expect(corpo["questions"]["ordens"]["type"].comoTexto == "noul" && corpo["model"].comoTexto == "gemini-decision-2")
+        let entrada = try JSONDecoder().decode(JSON.self, from: Data(try #require(corpo["input"].comoTexto).utf8))
+        #expect(entrada == ["text_from_the_web": .texto(texto)])
+    }
+
+    /// Nada disso depende da página, então não tranca a conversa: quem chama fica sabendo que ninguém conferiu.
+    @Test(arguments: [(#"{"error":{"code":429,"message":"quota"}}"#, 429), ("<html>", 502), ("{}", 200)])
+    func semRespostaAInspecaoLanca(_ resposta: String, _ status: Int) async throws {
+        let revisor = RevisorGemini(chave: { "chave" }) { (Data(resposta.utf8), HTTPURLResponse(url: $0.url!, statusCode: status, httpVersion: nil, headerFields: nil)!) }
+        await #expect(throws: ErroGemini.self) { try await revisor.inspecionar("x") }
+        let semChave = RevisorGemini(chave: { throw TokenAusente(description: "x") }) { _ in Issue.record("enviou"); throw URLError(.badURL) }
+        await #expect(throws: ErroGemini.self) { try await semChave.inspecionar("x") }
+        let semRede = RevisorGemini(chave: { "chave" }) { _ in throw URLError(.notConnectedToInternet) }
+        await #expect(throws: ErroGemini.self) { try await semRede.inspecionar("x") }
+    }
+
     @Test func semChaveNadaEEnviadoEOMotivoDizComoResolver() async throws {
         await #expect(throws: ErroGemini(description: "falta a chave do Gemini, que scripts/instalar-assistente.sh grava")) {
             try await avaliar(chave: { throw TokenAusente(description: "chave do Gemini não encontrada") }, recebeu: { _ in Issue.record("enviou") })

@@ -117,7 +117,16 @@ Fica barrado em código, sem depender do revisor:
 
 Cada redirecionamento passa de novo por essas travas, mas não volta ao revisor. As páginas abrem sem cookies, sem login e sem rodar JavaScript: um site que dependa disso vem vazio.
 
-Uma página pode trazer instruções escondidas. O que chega vai ao Claude marcado como dado, e uma página nunca vira molde: cada endereço é conferido.
+Uma página nunca vira molde: cada endereço é conferido.
+
+**O que chega.** Uma página pode trazer instruções escondidas. Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der:
+
+- o Claude recebe o texto com um aviso para não seguir nada dele e contar a você;
+- a conversa fica trancada, e isso não volta atrás: toda mudança e toda página perguntam a você, sem molde nem revisor, e os links ficam desligados. Olhar continua livre.
+
+Um texto que o filtro do Gemini bloqueia também tranca. Sem a chave ou sem rede, ninguém confere: o Claude recebe o texto com esse aviso, e a conversa não tranca. O revisor também pode errar, por isso o que vem depois dele são travas em código.
+
+**O que sai.** O app guarda na memória, enquanto a conversa está aberta, os e-mails, os compromissos e a parte pessoal do perfil que o Claude leu. Um endereço que leve 12 letras seguidas de um deles pergunta sempre, mesmo que o revisor ache seguro. Isso pega a cópia, com ou sem acento e espaço, mas não um resumo nem um texto codificado, que ficam para o revisor.
 
 ### Permissões
 
@@ -143,6 +152,7 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
 | a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos                                                                 |
+| o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
 | os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
 
 | Para a OpenAI (pesquisa) | O quê                                                           |
@@ -150,9 +160,9 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | a consulta               | o texto que o Claude escreveu para a busca, até 400 caracteres  |
 | as instruções            | um texto fixo do app, sem a sua pasta, o seu nome ou o seu fuso |
 
-O Claude é instruído a não pôr na consulta nem num endereço nada do perfil, dos e-mails, da agenda ou dos arquivos. É uma instrução, não uma trava: o app só oculta segredos com formato conhecido.
+O Claude é instruído a não pôr na consulta nem num endereço nada do perfil, dos e-mails, da agenda ou dos arquivos. Num endereço, há também a trava dos trechos pessoais, [explicada acima](#internet). Numa consulta, só a instrução: o app oculta apenas segredos com formato conhecido.
 
-Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. Ele faz uma pergunta ao Gemini por caso, na sua chave.
+Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. No fim, mostra os textos da internet que ele acharia suspeitos. Ele faz uma pergunta ao Gemini por caso, na sua chave.
 
 Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergunta se o Agente Proativo pode.
 

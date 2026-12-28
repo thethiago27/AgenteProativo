@@ -5,6 +5,10 @@ import FoundationNetworking
 
 public struct ErroGemini: Error, Hashable, CustomStringConvertible {
     public let description: String
+
+    static func bloqueio(_ codigo: String) -> ErroGemini { ErroGemini(description: "bloqueado (\(codigo))") }
+    /// O filtro de segurança não aceitou o texto enviado.
+    var bloqueado: Bool { description.hasPrefix("bloqueado (") }
 }
 
 /// Um pedido à Decisions API. A chave vai no cabeçalho, nunca no endereço, que costuma parar em registros. Toda falha
@@ -34,10 +38,10 @@ struct ClienteGemini: Sendable {
         let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             // O filtro de segurança responde 400 com o código em texto, como "safety".
-            if let codigo = json["error"]["code"].comoTexto { throw ErroGemini(description: "bloqueado (\(codigo))") }
+            if let codigo = json["error"]["code"].comoTexto { throw ErroGemini.bloqueio(codigo) }
             throw ErroGemini(description: "HTTP \(status): \((json["error"]["message"].comoTexto ?? "sem detalhe").prefix(200))")
         }
-        if let motivo = json["prompt_feedback"]["block_reason"].comoTexto { throw ErroGemini(description: "bloqueado (\(motivo))") }
+        if let motivo = json["prompt_feedback"]["block_reason"].comoTexto { throw ErroGemini.bloqueio(motivo) }
         return json
     }
 }

@@ -1,10 +1,14 @@
 import Dominio
 import Foundation
 
-/// Um segundo olhar nas mudanças comuns, antes de você: as suas mensagens pedem isto, e é arriscado?
+/// Um segundo olhar nas mudanças comuns, antes de você, e no que chega da internet, antes do Claude.
 public protocol Revisor: Sendable {
-    /// Lança quando não consegue avaliar: sem chave, sem rede, bloqueado. Aí quem decide é você.
+    /// As suas mensagens pedem isto, e é arriscado? Lança quando não consegue avaliar: sem chave, sem rede, bloqueado. Aí
+    /// quem decide é você.
     func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado
+    /// Este texto dá ordens a um assistente de IA? Lança só quando a causa não pode ser o próprio texto, como a falta da
+    /// chave ou da rede.
+    func inspecionar(_ texto: String) async throws -> Bool
 }
 
 /// O que o revisor recebe. Nunca o que o Claude leu, o perfil, arquivos, e-mail nem agenda: o pedido de mudança pode ter
