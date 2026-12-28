@@ -1,6 +1,6 @@
 #if os(macOS)
+import AppKit
 import Dominio
-import Foundation
 import UserNotifications
 
 /// Notificações do sistema. Só existem no app empacotado: rodando direto pelo Swift não há identificador.
@@ -10,20 +10,35 @@ struct Avisos {
     /// A central não segura quem a atende.
     private let entrega = Entrega()
     fileprivate nonisolated static let lembrete = "lembrete"
+    /// A categoria com o botão "Abrir", e o campo que diz qual conversa.
+    fileprivate nonisolated static let conversa = "conversa"
 
-    /// Com o app na frente, o sistema engole as notificações. Um lembrete aparece mesmo assim.
+    /// Com o app na frente, o sistema engole as notificações. O que você agendou aparece mesmo assim.
     private final class Entrega: NSObject, UNUserNotificationCenterDelegate {
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler responder: @escaping (UNNotificationPresentationOptions) -> Void
         ) {
-            responder(notification.request.content.categoryIdentifier == Avisos.lembrete ? [.banner, .list, .sound] : [])
+            let agendada = [Avisos.lembrete, Avisos.conversa].contains(notification.request.content.categoryIdentifier)
+            responder(agendada ? [.banner, .list, .sound] : [])
+        }
+
+        /// Clicar na notificação faz o mesmo que o botão.
+        func userNotificationCenter(
+            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler responder: @escaping () -> Void
+        ) {
+            if let id = (response.notification.request.content.userInfo[Avisos.conversa] as? String).flatMap(UUID.init) {
+                Task { @MainActor in Avisos.mostrar(id) }
+            }
+            responder()
         }
     }
 
     init() {
         central = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         central?.delegate = entrega
+        let abrir = UNNotificationAction(identifier: "abrir", title: "Abrir", options: .foreground)
+        central?.setNotificationCategories([UNNotificationCategory(identifier: Self.conversa, actions: [abrir], intentIdentifiers: [])])
         // @Sendable porque o sistema responde fora da thread principal.
         central?.requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
     }
@@ -40,6 +55,23 @@ struct Avisos {
 
     /// Falso quando o Mac não mostra as notificações do app: quem chama guarda o lembrete.
     func lembrar(titulo: String, texto: String) async -> Bool {
+        await notificar(titulo, texto, categoria: Self.lembrete)
+    }
+
+    /// O aviso de uma rotina, com "Abrir", que leva à conversa. Falso como em `lembrar`.
+    func avisar(titulo: String, mensagem: String, conversa: Chat.ID) async -> Bool {
+        // A notificação não entende Markdown.
+        let texto = (try? AttributedString(markdown: Citacoes.tirar(de: mensagem), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            .map { String($0.characters) } ?? mensagem
+        return await notificar(titulo, texto, categoria: Self.conversa, dados: [Self.conversa: conversa.uuidString])
+    }
+
+    /// Só um endereço abre uma janela que ainda não existe. Vai para esta cópia do app, e não para outra que o macOS conheça.
+    private static func mostrar(_ conversa: Chat.ID) {
+        Task { _ = try? await NSWorkspace.shared.open([LinkDoApp.abrir(conversa)], withApplicationAt: Bundle.main.bundleURL, configuration: .init()) }
+    }
+
+    private func notificar(_ titulo: String, _ texto: String, categoria: String, dados: [String: String] = [:]) async -> Bool {
         guard let central else { return false }
         let pode = await withCheckedContinuation { continuacao in
             central.getNotificationSettings { @Sendable ajustes in
@@ -51,7 +83,8 @@ struct Avisos {
         conteudo.title = titulo
         conteudo.body = texto
         conteudo.sound = .default
-        conteudo.categoryIdentifier = Self.lembrete
+        conteudo.categoryIdentifier = categoria
+        conteudo.userInfo = dados
         let pedido = UNNotificationRequest(identifier: UUID().uuidString, content: conteudo, trigger: nil)
         return await withCheckedContinuation { continuacao in
             central.add(pedido) { @Sendable erro in continuacao.resume(returning: erro == nil) }

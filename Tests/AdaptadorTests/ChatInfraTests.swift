@@ -23,12 +23,14 @@ import Testing
             anotar("tarefa \(repositorio) \(titulo) \(instrucoes)")
         }
         let capacidades: Set<CapacidadeDoChat>
-        init(_ capacidades: Set<CapacidadeDoChat> = []) { self.capacidades = capacidades }
+        init(_ capacidades: Set<CapacidadeDoChat> = [.tarefas]) { self.capacidades = capacidades }
         func pesquisar(_ consulta: String) async throws -> String { anotar("pesquisa \(consulta)") }
         func abrirPagina(_ endereco: String) async throws -> String { anotar("pagina \(endereco)") }
         func criarRotina(_ pedido: PedidoDeRotina) async throws -> String {
-            anotar("rotina \(pedido.titulo)|\(pedido.objetivo)|\(pedido.cron)|\(pedido.umaVez)|\(pedido.fim.map { Rotina.quando($0, agora: $0.addingTimeInterval(-1), fuso: .gmt) } ?? "-")")
+            anotar("\(pedido.tipo.rawValue) \(pedido.titulo)|\(pedido.objetivo)|\(pedido.cron)|\(pedido.umaVez)|\(pedido.fim.map { Rotina.quando($0, agora: $0.addingTimeInterval(-1), fuso: .gmt) } ?? "-")")
         }
+        func avisar(_ titulo: String, _ mensagem: String) async throws -> String { anotar("aviso \(titulo)|\(mensagem)") }
+        func nadaNovo(_ motivo: String) async throws -> String { anotar("nada \(motivo)") }
     }
 
     private func comPasta(_ corpo: (URL) throws -> Void) throws {
@@ -129,11 +131,29 @@ import Testing
         // O último dia vale inteiro: acaba na virada para o seguinte.
         #expect(await !erro(["titulo": "Água", "texto": "Um copo", "cron": "0 * * * *", "repete": true, "ate": "2027-03-05"]))
         #expect(await erro(["titulo": "Água", "cron": "0 * * * *", "repete": true, "ate": "sexta"]))
-        #expect(ferramentas.chamadas.withLock { $0 } == ["rotina Boleto||0 9 5 3 *|true|-", "rotina Água|Um copo|0 * * * *|false|amanhã às 0h"])
+        #expect(await !erro(["tipo": "alerta", "titulo": "Swift 7", "texto": "Conferir", "cron": "0 9,18 * * *", "repete": true]))
+        #expect(await erro(["tipo": "tarefa", "titulo": "x", "cron": "0 9 * * *"]))
+        #expect(ferramentas.chamadas.withLock { $0 } == [
+            "lembrete Boleto||0 9 5 3 *|true|-", "lembrete Água|Um copo|0 * * * *|false|amanhã às 0h", "alerta Swift 7|Conferir|0 9,18 * * *|false|-",
+        ])
 
         let sem = Ferramentas([.mac, .paginas])
         _ = await ServidorDoChat(ferramentas: sem).chamar("criar_rotina", ["titulo": "x", "cron": "0 9 * * *"])
         #expect(sem.chamadas.withLock { $0.isEmpty })
+    }
+
+    @Test func umaRotinaSoTemAsFerramentasDela() async {
+        let ferramentas = Ferramentas([.avisos, .paginas, .pesquisa])
+        let servidor = ServidorDoChat(ferramentas: ferramentas)
+        #expect(Set(servidor.oferecidas.compactMap { $0["name"].comoTexto }) == [
+            "buscar_memoria", "buscar_pessoal", "ver_agente", "pesquisar", "abrir_pagina", "avisar", "nada_novo",
+        ])
+        _ = await servidor.chamar("propor_tarefa", ["repositorio": "dono/site", "titulo": "t", "instrucoes": "i"])
+        _ = await servidor.chamar("avisar", ["titulo": " Saiu ", "mensagem": "Saiu."])
+        _ = await servidor.chamar("nada_novo", ["motivo": "nada"])
+        #expect(ferramentas.chamadas.withLock { $0 } == ["aviso Saiu|Saiu.", "nada nada"])
+        // Numa conversa, as duas não existem.
+        #expect(Set(ServidorDoChat(ferramentas: Ferramentas()).oferecidas.compactMap { $0["name"].comoTexto }).isDisjoint(with: ["avisar", "nada_novo"]))
     }
 
     @Test func oPedidoDeSairDoSandboxViraOutraAcao() {

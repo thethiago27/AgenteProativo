@@ -79,7 +79,7 @@ Todos os ajustes são opcionais:
 ```json
 "assistente": {
   "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 },
-  "rotinas": { "intervaloMinimoEmMinutos": 30, "expiraEmDias": 30 }
+  "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 }
 }
 ```
 
@@ -107,7 +107,7 @@ O Claude não alcança a internet sozinho. Ele pede ao app, que tem duas ferrame
 | `pesquisar`    | busca com a sua assinatura do ChatGPT, pelo Codex, e traz títulos, endereços e trechos | livre. Segredos com formato conhecido saem da consulta                |
 | `abrir_pagina` | lê uma página, um PDF ou um texto, até 5 MB, e entrega os primeiros 30.000 caracteres  | o [revisor](#revisor) confere cada endereço e, na dúvida, pede a você |
 
-A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você.
+A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você. Numa [rotina](#rotinas), que roda sozinha, respeita.
 
 Fica barrado em código, sem depender do revisor:
 
@@ -131,16 +131,31 @@ Um texto que o filtro do Gemini bloqueia também tranca. Sem a chave ou sem rede
 
 ### Rotinas
 
-Peça numa conversa: "me lembre amanhã às 9h de pagar o boleto". O Claude marca o lembrete com a ferramenta `criar_rotina`, e na hora chega uma notificação deste Mac. O lembrete não usa o Claude nem gasta o seu plano.
+Peça numa conversa, e o Claude agenda com a ferramenta `criar_rotina`:
 
-- **Se você pediu**, o [revisor](#revisor) confere e o lembrete já fica criado: a conversa mostra "Criei: …", com **Desfazer**.
-- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você clicar em **Criar lembrete**. É sempre assim numa conversa que leu e-mail, agenda ou um texto suspeito da internet.
+| Tipo     | Exemplo                                                    | O que faz na hora                                       | Usa o seu plano |
+| -------- | ---------------------------------------------------------- | ------------------------------------------------------- | --------------- |
+| Lembrete | "me lembre amanhã às 9h de pagar o boleto"                 | só notifica                                             | não             |
+| Alerta   | "me avise quando sair o Swift 7; olhe duas vezes por dia"  | confere se aconteceu e só avisa quando acontecer        | a cada vez      |
+| Pesquisa | "toda sexta de manhã, me traga as novidades do Swift"      | traz o que há de novo e, se não houver nada, fica quieta | a cada vez      |
 
-Um lembrete avisa uma vez e some, ou se repete, com no mínimo 30 minutos entre uma vez e outra. O que se repete expira em 30 dias, a menos que você diga até quando vale, e uma notificação avisa quando expirar. Cabem 20 rotinas ativas.
+- **Se você pediu**, o [revisor](#revisor) confere e a rotina já fica criada: a conversa mostra "Criei: …", com **Desfazer**.
+- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você confirmar. É sempre assim numa conversa que leu e-mail, agenda ou um texto suspeito da internet.
 
-As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, o lembrete chega quando voltarem, uma vez só, dizendo para quando era. Se as notificações do app estiverem desligadas nos Ajustes do Sistema, o lembrete fica na lista com esse motivo.
+Uma rotina roda uma vez e some, ou se repete, com no mínimo 30 minutos entre uma vez e outra. O que se repete expira em 30 dias, a menos que você diga até quando vale, e uma notificação avisa quando expirar. Cabem 20 rotinas ativas.
 
-A aba **Rotinas**, na janela **Assistente…**, mostra o horário, a próxima vez e a última, com **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
+**Alertas e pesquisas** abrem uma sessão do Claude que só prepara. Ela pesquisa, abre páginas, consulta a memória, os e-mails e a agenda e termina com um aviso ou com nada. Não há Terminal nem arquivos, ela não propõe tarefas e não pergunta nada a você: o que numa conversa viraria um cartão, ali é não. Uma página só abre se o revisor achar segura, então sem a chave do Gemini nenhuma abre.
+
+O aviso chega como notificação e entra numa conversa "Rotina: título", com a fonte. **Abrir** leva até ela, e dá para responder ali. Se a rotina leu e-mail, agenda ou um texto suspeito, essa conversa fica trancada como as outras. Um aviso igual ao último não sai.
+
+Para não gastar a sua cota:
+
+- as rotinas rodam uma de cada vez, até `execucoesPorDia` somadas em 24 horas (24). As que sobram esperam uma vaga;
+- com o plano do Claude ou o do ChatGPT acima de `usoMaximoDoPlano`, a rotina espera ele renovar.
+
+As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, a que passou da hora roda quando voltarem, uma vez só, e o lembrete diz para quando era. Se as notificações do app estiverem desligadas nos Ajustes do Sistema, a lista mostra esse motivo.
+
+A aba **Rotinas**, na janela **Assistente…**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
 
 ### Permissões
 
@@ -165,9 +180,9 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | Para o Google (Gemini Decisions) | O quê                                                                                                                                                                     |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
-| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos                                                                 |
+| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou                              |
 | o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
-| um lembrete novo                 | o título, o texto, o horário e a data de hoje                                                                                                                             |
+| uma rotina nova                  | o tipo, o título, o texto, o horário e a data de hoje                                                                                                                     |
 | os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
 
 | Para a OpenAI (pesquisa) | O quê                                                           |
@@ -351,7 +366,7 @@ Os assistentes apagam conversas antigas, e o índice as mantém. Por isso, apaga
 
 ## Limites do plano
 
-O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
+O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Os alertas e as pesquisas agendados também esperam. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
 
 ## Estrutura
 

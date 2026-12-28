@@ -12,8 +12,9 @@ struct RotinasView: View {
         Form {
             Section {
                 Text("""
-                    Peça numa conversa: "me lembre amanhã às 9h de pagar o boleto". O lembrete é uma notificação deste Mac e não gasta \
-                    o seu plano. Com o app fechado ou o Mac dormindo, ele chega quando voltarem.
+                    Peça numa conversa: "me lembre amanhã às 9h de pagar o boleto" ou "me avise quando sair o Swift 7; olhe duas vezes por \
+                    dia". Um lembrete só notifica. Um alerta e uma pesquisa usam o seu plano do Claude a cada vez, não mudam nada e só \
+                    te chamam quando há algo novo. Com o app fechado ou o Mac dormindo, rodam quando voltarem.
                     """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -43,6 +44,16 @@ struct RotinasView: View {
     }
 }
 
+extension Rotina.Tipo {
+    var icone: String {
+        switch self {
+        case .lembrete: "bell.badge"
+        case .alerta: "eye"
+        case .pesquisa: "magnifyingglass"
+        }
+    }
+}
+
 private struct RotinaView: View {
     let painel: Painel
     let rotina: Rotina
@@ -54,7 +65,7 @@ private struct RotinaView: View {
         TimelineView(.everyMinute) { tempo in
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(rotina.titulo).font(.callout.weight(.medium)).textSelection(.enabled)
+                    Label(rotina.titulo, systemImage: rotina.tipo.icone).font(.callout.weight(.medium)).textSelection(.enabled)
                     Spacer()
                     if podeRenovar(tempo.date) { Button("Renovar") { painel.renovar(rotina) } }
                     if rotina.pausada {
@@ -68,10 +79,15 @@ private struct RotinaView: View {
                 .controlSize(.small)
                 if !rotina.objetivo.isEmpty { Text(rotina.objetivo).font(.caption).textSelection(.enabled) }
                 Text(situacao(tempo.date)).font(.caption).foregroundStyle(.secondary)
-                if let falha = rotina.falha {
+                if painel.rodando == rotina.id {
+                    Label("Rodando agora", systemImage: "gearshape.2").font(.caption).foregroundStyle(.secondary)
+                } else if let falha = rotina.falha {
                     Label(falha, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                 } else if let ultima = rotina.ultimaExecucao {
-                    Text("Última vez: \(Rotina.quando(ultima, agora: tempo.date))").font(.caption).foregroundStyle(.secondary)
+                    Text("Última vez: \(Rotina.quando(ultima, agora: tempo.date))" + (rotina.ultimoMotivo.map { ", sem aviso. \($0)" } ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
             }
         }
@@ -89,7 +105,7 @@ private struct RotinaView: View {
         let horario = rotina.horario(agora: agora)
         var partes = [horario.prefix(1).uppercased() + horario.dropFirst()]
         if rotina.encerrada {
-            partes = rotina.umaVez ? ["Já passou"] : [partes[0], "terminou"]
+            partes = rotina.umaVez ? [painel.rodando == rotina.id ? "Uma vez só" : "Já passou"] : [partes[0], "terminou"]
         } else if rotina.pausada {
             partes.append("pausada")
         } else if !rotina.umaVez {
@@ -128,7 +144,7 @@ private struct EditarRotinaView: View {
     var body: some View {
         Form {
             TextField("Título", text: $titulo)
-            TextField("Texto", text: $objetivo, axis: .vertical).lineLimit(1...5)
+            TextField(rotina.tipo.usaOClaude ? "O que procurar" : "Texto", text: $objetivo, axis: .vertical).lineLimit(1...8)
             if rotina.umaVez {
                 // O cron não guarda o ano: além de um ano, a data cairia antes.
                 DatePicker("Quando", selection: $data, in: Date.now...Date.now.addingTimeInterval(364 * 86_400))

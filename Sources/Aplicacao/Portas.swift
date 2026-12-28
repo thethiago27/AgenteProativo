@@ -117,11 +117,12 @@ public protocol MotorDeConversa: Sendable {
 
 /// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
 public protocol FerramentasDoChat: Sendable {
-    /// O que esta conversa alcança além das quatro de sempre. Cada uma acrescenta ferramentas.
+    /// O que esta conversa alcança além de consultar a memória, os e-mails, a agenda e o agente. Cada uma acrescenta ferramentas.
     var capacidades: Set<CapacidadeDoChat> { get }
     func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String
     func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String
     func verAgente() async throws -> String
+    /// Só com `.tarefas`.
     func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String
     /// Só com `.mac`.
     func moverParaLixeira(_ caminhos: [String]) async throws -> String
@@ -131,17 +132,24 @@ public protocol FerramentasDoChat: Sendable {
     func abrirPagina(_ endereco: String) async throws -> String
     /// Só com `.rotinas`.
     func criarRotina(_ pedido: PedidoDeRotina) async throws -> String
+    /// Só com `.avisos`, como a de baixo.
+    func avisar(_ titulo: String, _ mensagem: String) async throws -> String
+    func nadaNovo(_ motivo: String) async throws -> String
 }
 
 public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
+    /// Propor uma tarefa para o agente, num cartão.
+    case tarefas
     /// Arquivos e Terminal do Mac, com a Lixeira.
     case mac
     /// Pesquisar na internet. Precisa do login do ChatGPT.
     case pesquisa
     /// Abrir páginas da internet.
     case paginas
-    /// Agendar lembretes.
+    /// Agendar lembretes, alertas e pesquisas.
     case rotinas
+    /// Terminar com um aviso ou com nada. Só numa sessão que roda sozinha.
+    case avisos
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -150,11 +158,14 @@ public struct FerramentaIndisponivel: Error, CustomStringConvertible {
 }
 
 extension FerramentasDoChat {
-    public var capacidades: Set<CapacidadeDoChat> { [] }
+    public var capacidades: Set<CapacidadeDoChat> { [.tarefas] }
+    public func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { throw FerramentaIndisponivel() }
     public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
     public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
     public func abrirPagina(_ endereco: String) async throws -> String { throw FerramentaIndisponivel() }
     public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
+    public func avisar(_ titulo: String, _ mensagem: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
 }
 
 public struct Parecer: Hashable, Sendable {

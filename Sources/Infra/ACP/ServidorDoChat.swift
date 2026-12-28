@@ -2,16 +2,15 @@ import Aplicacao
 import Dominio
 import Foundation
 
-/// As únicas ferramentas do Claude numa conversa. Aqui só se traduz: as travas estão em `Atendente`.
+/// As únicas ferramentas do Claude numa conversa ou numa rotina. Aqui só se traduz: as travas estão em `Atendente` e em
+/// `Preparo`.
 struct ServidorDoChat: ServidorEmbutido {
     static let nome = "chat"
-    static let declaracoes = [
-        visivel(ServidorMCP.descricao), visivel(ServidorMCP.descricaoPessoal), visivel(verAgente), visivel(proporTarefa),
-    ]
+    static let declaracoes = [visivel(ServidorMCP.descricao), visivel(ServidorMCP.descricaoPessoal), visivel(verAgente)]
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
-        .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
-        .rotinas: [visivel(criarRotina)],
+        .tarefas: [visivel(proporTarefa)], .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
+        .rotinas: [visivel(criarRotina)], .avisos: [visivel(avisar), visivel(nadaNovo)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -58,11 +57,19 @@ struct ServidorDoChat: ServidorEmbutido {
                 return Self.texto(try await ferramentas.abrirPagina(endereco))
             case "criar_rotina":
                 let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
+                let tipo = campo("tipo")
+                guard let tipo = tipo.isEmpty ? .lembrete : Rotina.Tipo(rawValue: tipo) else {
+                    return Self.texto("O `tipo` é `lembrete`, `alerta` ou `pesquisa`.", erro: true)
+                }
                 return Self.texto(try await ferramentas.criarRotina(PedidoDeRotina(
-                    titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
+                    tipo: tipo, titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
                     // Sem dizer, é uma vez só: repetir por engano incomoda mais.
                     umaVez: argumentos["repete"].comoLogico != true, fim: ate
                 )))
+            case "avisar":
+                return Self.texto(try await ferramentas.avisar(campo("titulo"), campo("mensagem")))
+            case "nada_novo":
+                return Self.texto(try await ferramentas.nadaNovo(campo("motivo")))
             default:
                 return Self.desconhecida(ferramenta)
             }
@@ -137,19 +144,30 @@ struct ServidorDoChat: ServidorEmbutido {
     private static let criarRotina: JSON = [
         "name": "criar_rotina",
         "description": """
-            Agenda um lembrete, que chega como notificação neste Mac na hora marcada. Se a pessoa pediu nesta conversa, ele já fica \
-            criado, e ela pode desfazer. Senão, ela recebe um cartão para confirmar. A resposta diz qual dos dois aconteceu.
+            Agenda um lembrete, um alerta ou uma pesquisa, que o app roda sozinho neste Mac na hora marcada. Se a pessoa pediu nesta \
+            conversa, já fica criado, e ela pode desfazer. Senão, ela recebe um cartão para confirmar. A resposta diz qual dos dois \
+            aconteceu.
             """,
         "inputSchema": [
             "type": "object",
             "properties": [
+                "tipo": [
+                    "type": "string", "enum": ["lembrete", "alerta", "pesquisa"],
+                    "description": """
+                        `lembrete`, o padrão, só notifica. `alerta` confere se algo aconteceu e avisa quando acontecer. `pesquisa` traz o \
+                        que há de novo sobre um assunto. Os dois últimos usam o Claude a cada vez.
+                        """,
+                ],
                 "titulo": [
                     "type": "string", "maxLength": .numero(Double(Rotina.maximoDoTitulo)),
-                    "description": "O que lembrar, em poucas palavras. É o título da notificação.",
+                    "description": "Do que se trata, em poucas palavras. Num lembrete, é o título da notificação.",
                 ],
                 "texto": [
                     "type": "string", "maxLength": .numero(Double(Rotina.maximoDoObjetivo)),
-                    "description": "O detalhe que ajuda na hora, se houver. Aparece embaixo do título.",
+                    "description": """
+                        Num lembrete, o detalhe que ajuda na hora, se houver. Num alerta ou numa pesquisa, é obrigatório: o que procurar, onde e \
+                        quando avisar, para quem não viu esta conversa.
+                        """,
                 ],
                 "cron": [
                     "type": "string",
@@ -160,14 +178,45 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
                 "repete": [
                     "type": "boolean",
-                    "description": "Verdadeiro só se a pessoa quer que se repita, com no mínimo 30 minutos entre uma vez e outra. Sem isto, avisa uma vez só.",
+                    "description": "Verdadeiro só se a pessoa quer que se repita, com no mínimo 30 minutos entre uma vez e outra. Um alerta quase sempre se repete. Sem isto, roda uma vez só.",
                 ],
                 "ate": [
                     "type": "string",
-                    "description": "Só com `repete`: o último dia, como AAAA-MM-DD. Sem ele, o lembrete expira em 30 dias, e a pessoa pode renovar.",
+                    "description": "Só com `repete`: o último dia, como AAAA-MM-DD. Sem ele, expira em 30 dias, e a pessoa pode renovar.",
                 ],
             ],
             "required": ["titulo", "cron"],
+        ],
+    ]
+
+    private static let avisar: JSON = [
+        "name": "avisar",
+        "description": """
+            Notifica a pessoa e põe a mensagem numa conversa, quando esta sessão terminar. Use uma vez, só para o que ela ainda não sabe.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "titulo": [
+                    "type": "string", "maxLength": .numero(Double(Aviso.maximoDoTitulo)),
+                    "description": "O que aconteceu, em poucas palavras. É o título da notificação.",
+                ],
+                "mensagem": [
+                    "type": "string", "maxLength": .numero(Double(Aviso.maximoDaMensagem)),
+                    "description": "O aviso completo, em Markdown, com a fonte. O começo aparece na notificação.",
+                ],
+            ],
+            "required": ["titulo", "mensagem"],
+        ],
+    ]
+
+    private static let nadaNovo: JSON = [
+        "name": "nada_novo",
+        "description": "Termina sem avisar a pessoa: não aconteceu o que ela espera, ou não há nada que ela já não saiba.",
+        "inputSchema": [
+            "type": "object",
+            "properties": ["motivo": ["type": "string", "maxLength": 300, "description": "Em uma frase, o que você conferiu e o que encontrou."]],
+            "required": ["motivo"],
         ],
     ]
 

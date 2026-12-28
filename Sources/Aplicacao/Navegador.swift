@@ -124,7 +124,7 @@ public actor Navegador {
         // O revisor receberia o segredo oculto e não teria como saber que ele está ali.
         if origem == .claude, Segredos.ocultar(texto) != texto { throw FalhaNaWeb("O endereço leva algo com cara de senha ou chave. Não abri.") }
         guard await autorizar(.pagina(endereco: texto, origem: origem)) else {
-            throw FalhaNaWeb("Não abri: a pessoa recusou ou não respondeu. Não insista neste endereço.")
+            throw FalhaNaWeb("Não abri: o app não liberou este endereço, ou a pessoa recusou. Não insista nele.")
         }
         try Task.checkCancellation()
         await aoLiberar()

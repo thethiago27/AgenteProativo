@@ -3,7 +3,7 @@ import Foundation
 /// De onde saiu algo que o Claude citou. O trecho em si não é guardado: o índice já o tem.
 public struct Fonte: Codable, Hashable, Identifiable, Sendable {
     /// Único na conversa inteira.
-    public let numero: Int
+    public private(set) var numero: Int
     public let tipo: TipoDeTrecho
     public let titulo: String
     public let escopo: String
@@ -19,6 +19,12 @@ public struct Fonte: Codable, Hashable, Identifiable, Sendable {
         escopo = trecho.escopo
         data = trecho.data
         origem = trecho.origem
+    }
+
+    func com(numero: Int) -> Fonte {
+        var outra = self
+        outra.numero = numero
+        return outra
     }
 }
 
@@ -110,6 +116,10 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
 public struct Chat: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public let criado: Date
+    /// A rotina que avisa aqui. Nula nas conversas que você começou, e opcional para abrir as de versões antigas.
+    public let rotina: Rotina.ID?
+    /// O título de uma conversa que não começou por você.
+    public var nome: String?
     public var mensagens: [Mensagem] = []
     /// O Claude já recebeu e-mail ou agenda aqui. Daí em diante a conversa não cria tarefas, e isso não volta atrás.
     public private(set) var leuPessoal = false
@@ -119,15 +129,16 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     /// Quantas fontes já foram numeradas.
     public private(set) var numeradas = 0
 
-    public init(id: UUID = UUID(), criado: Date) {
+    public init(id: UUID = UUID(), criado: Date, rotina: Rotina.ID? = nil) {
         self.id = id
         self.criado = criado
+        self.rotina = rotina
     }
 
     public var atualizado: Date { mensagens.last?.quando ?? criado }
 
     public var titulo: String {
-        let linha = mensagens.first?.texto.split(whereSeparator: \.isNewline).first ?? "Nova conversa"
+        let linha = (nome ?? mensagens.first?.texto)?.split(whereSeparator: \.isNewline).first ?? "Nova conversa"
         return linha.count > 60 ? linha.prefix(60) + "…" : String(linha)
     }
 
@@ -142,6 +153,17 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
         numeradas += achados.count
         return achados.enumerated().map { Fonte(numero: primeiro + $0, trecho: $1.trecho) }
     }
+
+    /// Para um texto que foi escrito em outra sessão: as fontes dele ganham os próximos números desta conversa.
+    public mutating func renumerar(_ texto: String, _ fontes: [Fonte]) -> (texto: String, fontes: [Fonte]) {
+        var novos: [Int: Int] = [:]
+        let renumeradas = fontes.map { fonte in
+            numeradas += 1
+            novos[fonte.numero] = numeradas
+            return fonte.com(numero: numeradas)
+        }
+        return (Citacoes.trocar(novos, em: texto), renumeradas)
+    }
 }
 
 public enum Citacoes {
@@ -153,5 +175,21 @@ public enum Citacoes {
         return Set(achados.flatMap { achado in
             Range(achado.range(at: 1), in: texto).map { texto[$0].split { !$0.isNumber }.compactMap { Int($0) } } ?? []
         })
+    }
+
+    /// Troca os números das citações. O que não está em `numeros` fica como veio.
+    public static func trocar(_ numeros: [Int: Int], em texto: String) -> String {
+        mudar(texto) { $0.replacing(/\d+/) { numero in Int(numero.output).flatMap { numeros[$0] }.map(String.init) ?? String(numero.output) } }
+    }
+
+    public static func tirar(de texto: String) -> String { mudar(texto) { _ in "" } }
+
+    private static func mudar(_ texto: String, _ mudanca: (String) -> String) -> String {
+        var novo = texto
+        // De trás para a frente: o que ainda falta trocar continua no mesmo lugar.
+        for achado in expressao.matches(in: texto, range: NSRange(texto.startIndex..., in: texto)).reversed() {
+            if let faixa = Range(achado.range, in: novo) { novo.replaceSubrange(faixa, with: mudanca(String(novo[faixa]))) }
+        }
+        return novo
     }
 }

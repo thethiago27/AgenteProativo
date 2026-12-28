@@ -1,4 +1,5 @@
 #if os(macOS)
+import Dominio
 import SwiftUI
 
 @main
@@ -14,10 +15,12 @@ struct AgenteProativoApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        // Só abrem quando pedidas: o app continua sendo de barra de menu.
+        // Só abrem quando pedidas: o app continua sendo de barra de menu. O endereço de uma conversa abre a primeira, e as
+        // outras dizem que não o atendem, senão qualquer uma poderia recebê-lo.
         Window("Conversar", id: "conversar") {
             ConversarView(painel: painel, conversas: painel.conversas)
         }
+        .handlesExternalEvents(matching: [LinkDoApp.conversa])
         .defaultSize(width: 860, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -25,6 +28,7 @@ struct AgenteProativoApp: App {
         Window("Perguntar à memória", id: "perguntar") {
             PerguntarView(pergunta: pergunta)
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 620, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -32,6 +36,7 @@ struct AgenteProativoApp: App {
         Window("E-mail e calendário", id: "fontes") {
             FontesView(painel: painel)
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 560, height: 480)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
@@ -39,6 +44,7 @@ struct AgenteProativoApp: App {
         Window("Assistente", id: "assistente") {
             AssistenteView(painel: painel)
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 640, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)

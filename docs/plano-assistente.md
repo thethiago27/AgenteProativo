@@ -450,7 +450,7 @@ Task 12: Rotinas: cron, lembretes e lista
   - Infra: `RotinasEmArquivo` grava `rotinas.json`, protegido.
   - Ferramenta `criar_rotina`: o revisor confere se as suas mensagens pedem essa rotina. Se pedem, ela nasce com "Criei: … · Desfazer". Se não, vira um cartão, num campo opcional novo em `Mensagem`.
     - Numa conversa que leu e-mail, agenda ou texto suspeito, é sempre um cartão, sem revisor: o texto da rotina pode citar o e-mail, que não vai ao Google.
-    - Por enquanto ela só cria lembretes. Os alertas e as pesquisas entram com a Task 13, que os executa.
+    - Nesta task ela só cria lembretes. Os alertas e as pesquisas entram com a Task 13, que os executa.
   - O lembrete só notifica e não gasta o plano. O painel acorda o agendador na hora da próxima execução, verificando pelo menos a cada 60 segundos.
   - Aba Rotinas: título, horário em português, próxima execução, último resultado, "Pausar", "Editar", "Apagar" e "Renovar".
 - **Testes:**
@@ -469,10 +469,13 @@ Task 13: Alertas e pesquisas agendados
   - O prompt traz o perfil, o objetivo e o último aviso, e o código descarta um aviso igual.
   - Os limites:
     - há um teto de `execucoesPorDia`;
-    - com o plano no teto, a rotina fica para depois;
-    - uma falha fica registrada na própria rotina.
+    - com o plano no teto, a rotina fica para depois, e isso vale também para a cota do ChatGPT na busca;
+    - uma falha fica registrada na própria rotina. Só notifica quando ela não vai ter outra vez ou quando só você resolve, como um login.
+  - Os alertas e as pesquisas têm um ciclo próprio no painel, para um lembrete não esperar uma pesquisa que leva minutos.
+  - `Preparo` é a sessão "só preparar", separada do executor para a iniciativa (Task 14) usar também.
+  - Uma rotina que roda uma vez só termina sempre com `avisar`, nem que seja para dizer que não achou nada.
   - `avisar` acrescenta a mensagem a uma conversa "Rotina: título", criada pelo `Atendente`, e notifica com "Abrir". A conversa fica trancada se a rotina leu e-mail ou agenda.
-  - `Avisos` ganha categoria, botões e delegate.
+  - `Avisos` ganha a categoria com o botão "Abrir". O delegate já existia, por causa dos lembretes.
   - "Abrir" leva à conversa pelo endereço `agenteproativo://conversa/ID`. O `empacotar.sh` registra esse endereço no `Info.plist`, e a janela o atende com `handlesExternalEvents`.
 - **Testes:** `ExecutorDeRotinaTests` com `MotorFalso`:
   - o modo "só preparar" recusa mudanças sem perguntar;

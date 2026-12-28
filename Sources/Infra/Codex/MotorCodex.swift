@@ -87,11 +87,12 @@ public actor MotorCodex: MotorDeSubagentes {
         """
 
     /// Uma sessão que só pesquisa: sem Terminal e com toda aprovação recusada. O servidor recebe a consulta e as instruções
-    /// acima, sem a pasta, o fuso ou outro dado do Mac. Não olha o `usoMaximo`, que existe para o agente não gastar a cota
-    /// sozinho: aqui quem pede é você.
-    public func pesquisar(_ consulta: String, pasta: URL) async throws -> AchadosNaWeb {
+    /// acima, sem a pasta, o fuso ou outro dado do Mac. Só olha o `usoMaximo` com `comTeto`: ele existe para o app não gastar a
+    /// cota sozinho, e numa conversa quem pede é você.
+    public func pesquisar(_ consulta: String, pasta: URL, comTeto: Bool = false) async throws -> AchadosNaWeb {
         try await comConexao { conexao in
             _ = try await self.conferirConta(conexao)
+            if comTeto { try await self.conferirUso(conexao) }
             let tarefa = Tarefa(instrucoes: consulta, pasta: pasta, modelo: Self.modeloDaBusca, esforco: .low, somenteLeitura: true)
             let (texto, busca) = try await self.rodar(tarefa, busca: Busca(), autorizar: { _ in false }, por: conexao)
             if let busca, !busca.resultados.isEmpty { return .lista(busca.resultados) }
