@@ -35,6 +35,13 @@ struct AgenteProativoApp: App {
         .defaultSize(width: 560, height: 480)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+
+        Window("Assistente", id: "assistente") {
+            AssistenteView(painel: painel)
+        }
+        .defaultSize(width: 640, height: 640)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }
 #else

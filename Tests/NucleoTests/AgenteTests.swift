@@ -36,6 +36,22 @@ import Testing
         #expect(texto.components(separatedBy: "</memoria>").count == 2)
     }
 
+    @Test func aTarefaRecebeSoAParteDeTrabalhoDoPerfil() async throws {
+        let perfil = Perfil(itens: [
+            Perfil.Item(categoria: .pessoas, texto: "A Ana é a sócia", origem: .conversaInicial, criado: relogio.agora),
+            Perfil.Item(categoria: .trabalho, texto: "Prefere mudanças pequenas", origem: .destilado, criado: relogio.agora),
+            Perfil.Item(categoria: .rotina, texto: "Treina às 7h", origem: .voce, criado: relogio.agora),
+        ])
+        let instrucoes = Mutex("")
+        let motor = MotorFalso(recebeu: { tarefa in instrucoes.withLock { $0 = tarefa.instrucoes } })
+        let agente = try agente([evento("ci-1")], motor: motor, perfil: perfil.texto(para: .tarefa))
+        try await agente.ciclo()
+
+        let texto = instrucoes.withLock { $0 }
+        #expect(texto.contains("Como o dono do repositório trabalha:\n- Prefere mudanças pequenas"))
+        #expect(!texto.contains("Ana") && !texto.contains("7h"))
+    }
+
     @Test func semMemoriaOuComFalhaATarefaSegueSemOBloco() async throws {
         let instrucoes = Mutex("")
         let motor = MotorFalso(recebeu: { tarefa in instrucoes.withLock { $0 = tarefa.instrucoes } })
@@ -145,6 +161,14 @@ import Testing
         outra.estado.withLock { $0.confianca["dono/projeto|comando:npm install"] = 2 }
         try await agente([evento("ci-5")], motor: motor, aprovador: AprovadorFixo(resposta: .recusado), memoria: outra).ciclo()
         #expect(outra.estado.withLock { $0.confianca.isEmpty })
+    }
+
+    @Test func oPedidoDaTarefaContinuaComORepositorioESemConversa() async throws {
+        let aprovador = AprovadorQueAnota(.recusado)
+        let motor = MotorFalso { autorizar in await autorizar(.comando("npm install")) ? "sim" : "não" }
+        try await agente([evento("ci-1")], motor: motor, aprovador: aprovador).ciclo()
+        let pedido = try #require(aprovador.pedidos.first)
+        #expect(pedido.repositorio == repositorio && pedido.conversa == nil && pedido.tarefa == "ci-1")
     }
 
     @Test func naoPublicaSegredoNemMudancaVazia() async throws {

@@ -27,18 +27,8 @@ if [ "${1:-}" != "--sem-gpt" ]; then
   fi
 fi
 
-tem_chave() { [ -n "$(security find-generic-password -s AgenteProativo -a gemini -w 2>/dev/null)" ]; }
-if tem_chave; then
-  echo "A chave do Gemini já está no Keychain."
-else
-  # Sem um terminal de verdade, o `security` não consegue perguntar e grava uma chave vazia.
-  [ -t 0 ] || { echo "Falta a chave do Gemini. Rode este script numa janela do Terminal para digitá-la."; exit 1; }
-  echo "Crie uma chave em https://aistudio.google.com/apikey, num projeto com cobrança ativa:"
-  echo "no nível gratuito, o Google pode usar o que é enviado para melhorar os produtos dele."
-  echo "Cole a chave do Gemini (não aparece na tela):"
-  security add-generic-password -U -s AgenteProativo -a gemini -w
-  tem_chave || { echo "A chave ficou vazia. Rode de novo e cole a chave nas duas perguntas."; exit 1; }
-fi
+source "$(dirname "$0")/_chaves.sh"
+pedir_chave_do_gemini
 
 "$NODE" - "$PASTA/config.json" "$CODEX" <<'JS'
 const fs = require('fs')

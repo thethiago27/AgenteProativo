@@ -6,13 +6,13 @@ import Foundation
 public struct FonteDeNotas: FonteDeConhecimento {
     public let nome = "notas"
     private let projetos: ProjetosLocais
-    /// O perfil que você aceitou.
-    private let perfil: URL?
+    /// Só a parte de trabalho entra: assim nenhuma busca devolve pessoas, rotina ou gostos.
+    private let perfil: PerfilEmArquivo?
 
     private static let regrasGlobais = ["CLAUDE.md", ".claude/CLAUDE.md", ".codex/AGENTS.md"]
     private static let regrasDeProjeto = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"]
 
-    public init(projetos: ProjetosLocais, perfil: URL? = nil) {
+    public init(projetos: ProjetosLocais, perfil: PerfilEmArquivo? = nil) {
         self.projetos = projetos
         self.perfil = perfil
     }
@@ -24,7 +24,11 @@ public struct FonteDeNotas: FonteDeConhecimento {
         let casa = projetos.casa
         arquivos += Self.regrasGlobais.map { casa.appendingPathComponent($0) }
         arquivos += Self.markdowns(em: casa.appendingPathComponent(".kiro/steering"))
-        if let perfil { arquivos.append(perfil) }
+        if let perfil {
+            // Traz o `perfil.md` antigo, se ainda não foi trazido.
+            _ = try? perfil.carregar()
+            arquivos.append(perfil.arquivo)
+        }
 
         for projeto in projetos.doClaude {
             // `MEMORY.md` é só o índice das outras notas.
@@ -51,11 +55,12 @@ public struct FonteDeNotas: FonteDeConhecimento {
 
     public func documentos(de origem: Origem) async throws -> [Documento] {
         let arquivo = URL(fileURLWithPath: origem.id)
-        let texto = try String(contentsOf: arquivo.resolvingSymlinksInPath(), encoding: .utf8)
         let data = try FileManager.default.attributesOfItem(atPath: arquivo.resolvingSymlinksInPath().path)[.modificationDate] as? Date
-        if arquivo.lastPathComponent == perfil?.lastPathComponent, arquivo.deletingLastPathComponent().path == perfil?.deletingLastPathComponent().path {
-            return [Documento(tipo: .estilo, titulo: "Perfil de trabalho", texto: Perfil.paraOAgente(texto), data: data ?? .now)]
+        if let perfil, arquivo.standardizedFileURL.path == perfil.arquivo.standardizedFileURL.path {
+            let texto = try perfil.carregar().texto(para: .tarefa)
+            return texto.isEmpty ? [] : [Documento(tipo: .estilo, titulo: "Perfil de trabalho", texto: texto, data: data ?? .now)]
         }
+        let texto = try String(contentsOf: arquivo.resolvingSymlinksInPath(), encoding: .utf8)
         if arquivo.deletingLastPathComponent().lastPathComponent == "memory" {
             return [await nota(arquivo, texto: texto, data: data ?? .now)]
         }

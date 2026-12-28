@@ -22,7 +22,8 @@ public actor Agente {
     private let memoria: any Memoria
     private let buscador: (any Buscador)?
     private let subagentes: Subagentes?
-    private let perfil: @Sendable () -> String?
+    /// Só a parte de trabalho do perfil: o PR pode ser público.
+    private let perfil: @Sendable () async -> String?
     private let politica: PoliticaDeAutonomia
     private let limites: Limites
     private let agora: @Sendable () -> Date
@@ -35,7 +36,7 @@ public actor Agente {
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
         aprovador: any Aprovador, memoria: any Memoria, politica: PoliticaDeAutonomia = .init(),
         limites: Limites = .init(), buscador: (any Buscador)? = nil, subagentes: Subagentes? = nil,
-        perfil: @escaping @Sendable () -> String? = { nil }, agora: @escaping @Sendable () -> Date = { Date() },
+        perfil: @escaping @Sendable () async -> String? = { nil }, agora: @escaping @Sendable () -> Date = { Date() },
         aoMudar: @escaping @Sendable (Estado) -> Void = { _ in }
     ) throws {
         self.fonte = fonte
@@ -155,7 +156,7 @@ public actor Agente {
         let bancada = try await oficina.preparar(evento)
         do {
             let instrucoes = Instrucoes.montar(
-                para: evento, lembrancas: await lembrar(evento), perfil: perfil(), comEquipe: subagentes != nil
+                para: evento, lembrancas: await lembrar(evento), perfil: await perfil(), comEquipe: subagentes != nil
             )
             let resumo = try await comEquipe(evento, pasta: bancada.pasta) { equipe in
                 let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta, equipe: equipe)

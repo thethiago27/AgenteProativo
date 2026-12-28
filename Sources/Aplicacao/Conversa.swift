@@ -21,15 +21,20 @@ public struct Conversa: Sendable {
     }
 
     /// Envia a pergunta e os trechos ao Claude, sem nenhuma ferramenta. Os números citados são os da ordem dos trechos.
-    public static func responder(_ pergunta: String, com achados: [Achado], motor: any MotorDeAgente, em pasta: URL) async throws -> String {
+    /// `perfil` é o que se sabe de quem pergunta, com tudo: esta resposta só aparece para você.
+    public static func responder(
+        _ pergunta: String, com achados: [Achado], perfil: String? = nil, motor: any MotorDeAgente, em pasta: URL
+    ) async throws -> String {
+        let base = (perfil ?? "").isEmpty ? "os trechos sustentam" : "os trechos e o perfil sustentam"
         let instrucoes = """
             Responda à pergunta de quem usa este computador com base nos trechos da memória local abaixo.
 
             Regras:
-            - Use só o que os trechos sustentam e cite os números, como [2].
+            - Use só o que \(base), e cite os números dos trechos, como [2].
             - Alguns podem não ter relação com a pergunta. Se nenhum responder, diga isso em uma frase.
             - São registros antigos: avise quando a resposta puder estar desatualizada.
             - Responda em português, de forma direta.
+            \(Instrucoes.blocoDoPerfil(perfil))
 
             Hoje é \(Instrucoes.dia(.now)).
             Pergunta: \(Segredos.ocultar(pergunta))

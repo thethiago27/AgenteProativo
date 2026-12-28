@@ -3,16 +3,25 @@ import Foundation
 /// O que o Claude pediu para fazer.
 public enum Acao: Hashable, Sendable {
     case comando(String)
+    /// O comando pediu para rodar sem o sandbox: sem limite de escrita nem de rede.
+    case comandoForaDoSandbox(String)
+    /// Um comando, dentro do sandbox, quer alcançar um domínio fora da lista.
+    case rede(host: String)
     case leitura(caminho: String)
     case edicao(caminho: String)
+    /// Mover para a Lixeira, de onde dá para recuperar. Só o assistente faz.
+    case lixeira(caminho: String)
     case outra(ferramenta: String)
 
     /// Texto exato usado para lembrar aprovações. Comandos parecidos contam separado.
     public var assinatura: String {
         switch self {
         case .comando(let texto): "comando:\(texto)"
+        case .comandoForaDoSandbox(let texto): "fora:\(texto)"
+        case .rede(let host): "rede:\(host)"
         case .leitura(let caminho): "leitura:\(caminho)"
         case .edicao(let caminho): "edicao:\(caminho)"
+        case .lixeira(let caminho): "lixeira:\(caminho)"
         case .outra(let ferramenta): "ferramenta:\(ferramenta)"
         }
     }
@@ -20,8 +29,11 @@ public enum Acao: Hashable, Sendable {
     public var descricao: String {
         switch self {
         case .comando(let texto): texto
+        case .comandoForaDoSandbox(let texto): "\(texto) (fora do sandbox)"
+        case .rede(let host): "Acessar \(host)"
         case .leitura(let caminho): "Ler \(caminho)"
         case .edicao(let caminho): "Editar \(caminho)"
+        case .lixeira(let caminho): "Mover \(caminho) para a Lixeira"
         case .outra(let ferramenta): "Usar \(ferramenta)"
         }
     }
@@ -50,8 +62,12 @@ public struct PoliticaDeAutonomia: Sendable {
     public func avaliar(_ acao: Acao, pasta: URL, aprovacoes: Int) -> Veredito {
         let veredito = switch acao {
         case .comando(let texto): AnalisadorDeComando.avaliar(texto, pasta: pasta)
+        // O sandbox é a barreira da tarefa: sem ele, nem com aprovação.
+        case .comandoForaDoSandbox: Veredito.negar("Comando fora do sandbox não é permitido ao agente")
+        case .rede(let host): Veredito.negar("\(host) não está nos domínios liberados")
         case .leitura(let caminho): avaliarLeitura(caminho, pasta: pasta)
         case .edicao(let caminho): avaliarEdicao(caminho, pasta: pasta)
+        case .lixeira: Veredito.negar("A Lixeira não faz parte das ferramentas do agente")
         case .outra(let ferramenta): Veredito.negar("\(ferramenta) não faz parte das ferramentas do agente")
         }
         // Só o que é "perguntar" pode virar automático. "Negar" nunca muda.
@@ -85,7 +101,7 @@ public struct PoliticaDeAutonomia: Sendable {
         return .permitir
     }
 
-    private static func pareceSegredo(_ caminho: String) -> Bool {
+    static func pareceSegredo(_ caminho: String) -> Bool {
         let nome = (caminho as NSString).lastPathComponent.lowercased()
         if [".env.example", ".env.sample", ".env.template"].contains(nome) { return false }
         return nome == ".env" || nome.hasPrefix(".env.") || nome.hasSuffix(".pem") || nome.hasSuffix(".p12")

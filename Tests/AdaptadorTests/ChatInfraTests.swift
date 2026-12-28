@@ -85,4 +85,13 @@ import Testing
         #expect(await erro("Bash", ["command": "ls"]))
         #expect(ferramentas.chamadas.withLock { $0 } == ["memoria deploy - 10", "pessoal dentista com periodo", "tarefa dono/site Rodapé Troque o ano"])
     }
+
+    @Test func oPedidoDeSairDoSandboxViraOutraAcao() {
+        func bash(_ entrada: JSON) -> Acao { MotorACP.acao(de: ["_meta": ["claudeCode": ["toolName": "Bash"]], "rawInput": entrada]) }
+        #expect(bash(["command": "ls"]) == .comando("ls"))
+        #expect(bash(["command": "ls", "dangerouslyDisableSandbox": false]) == .comando("ls"))
+        #expect(bash(["command": "ls", "dangerouslyDisableSandbox": true]) == .comandoForaDoSandbox("ls"))
+        #expect(bash(["dangerouslyDisableSandbox": true]) == .outra(ferramenta: "Bash sem comando"))
+        #expect(MotorACP.acao(de: ["_meta": ["claudeCode": ["toolName": "SandboxNetworkAccess"]], "rawInput": ["host": "example.com"]]) == .rede(host: "example.com"))
+    }
 }

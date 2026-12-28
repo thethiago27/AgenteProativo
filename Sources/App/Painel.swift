@@ -34,6 +34,16 @@ final class Painel {
     private(set) var desconectando = false
     private(set) var erroDoGmail: String?
     let conversas = Conversas()
+    /// O que o assistente sabe de você, como está no disco.
+    private(set) var perfil = Perfil()
+    /// Falso até a primeira leitura: antes dela, um perfil vazio não quer dizer nada.
+    private(set) var perfilLido = false
+    private(set) var erroDoPerfil: String?
+    let caderno = Caderno(arquivo: ConhecimentoLocal.perfil)
+    /// O que o assistente faz no Mac sem perguntar, porque você já aprovou algo igual. Nulo sem o bloco `assistente`.
+    private(set) var porteiro: Porteiro?
+    private(set) var liberadas: [Aprovacao] = []
+    private(set) var erroDasPermissoes: String?
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
@@ -67,7 +77,89 @@ final class Painel {
     init() {
         // Sem Dock, inclusive ao rodar pelo Xcode.
         NSApplication.shared.setActivationPolicy(.accessory)
+        Task { [caderno] in for await novo in caderno.mudancas { self.receber(novo) } }
+        lerPerfil()
         iniciar()
+    }
+
+    // MARK: Perfil
+
+    /// Nulo quando o assistente aprende nas conversas. Senão, por que não.
+    var aprendizadoDesligado: String? { AprendizApple.indisponivel }
+
+    // MARK: Permissões
+
+    func esquecer(_ aprovacao: Aprovacao) { mexerNasPermissoes { try await $0.esquecer(aprovacao.molde) } }
+    func esquecerTudo() { mexerNasPermissoes { try await $0.esquecerTudo() } }
+
+    private func mexerNasPermissoes(_ operacao: @escaping @Sendable (Porteiro) async throws -> Void) {
+        guard let porteiro else { return }
+        Task {
+            do {
+                try await operacao(porteiro)
+                erroDasPermissoes = nil
+            } catch {
+                erroDasPermissoes = "\(error)"
+            }
+        }
+    }
+
+    var conversaInicial: ConversaInicial { ConversaInicial(caderno: caderno, aprendiz: AprendizApple()) }
+
+    /// O que se repete nos últimos 90 dias da agenda. Nada sai do Mac.
+    func sugerirPelaAgenda() async throws -> [Sugestao] {
+        guard AgendaDoMac.acesso() == .liberado else { throw FonteIndisponivel("permita o calendário em Fontes… para ver as sugestões") }
+        let agora = Date()
+        let periodo = DateInterval(start: agora.addingTimeInterval(-Double(SugestoesDaAgenda.dias) * 86_400), end: agora)
+        return SugestoesDaAgenda.sugerir(try await lerAgenda(periodo))
+    }
+
+    /// O `memoria perfil` pelo app: envia notas e pedidos ao Claude e usa o seu plano, com o mesmo teto das tarefas.
+    func sugerirPelasNotas() async throws -> [Sugestao] {
+        let configuracao = try Configuracao.carregar()
+        let liberados = configuracao.conhecimento?.liberadosNoPerfil ?? []
+        let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+        let texto = try await configuracao.comMotorAvulso { motor, pasta in
+            let indice = try ConhecimentoLocal(pastasExcluidas: excluidas).indice
+            return try await Destilador(indice: indice, permissoes: ConhecimentoLocal.permissoesDoPerfil(liberados)).propor(com: motor, em: pasta)
+        }
+        return Sugestao.doDestilador(texto)
+    }
+
+    /// O Calendário do Mac atende uma leitura por vez, e a indexação também lê: uma espera a outra.
+    func lerAgenda(_ periodo: DateInterval) async throws -> [Compromisso] {
+        while indexando { try await Task.sleep(for: .milliseconds(300)) }
+        indexando = true
+        defer {
+            indexando = false
+            if indexarDeNovo { Task { await indexar() } }
+        }
+        return try await Task.detached(priority: .userInitiated) { try AgendaDoMac.ler(periodo) }.value
+    }
+
+    /// O `memoria perfil aceitar` pode ter mudado o arquivo com o app aberto.
+    func lerPerfil() { mexerNoPerfil { try await $0.ler() } }
+    func acrescentar(_ texto: String, em categoria: Perfil.Categoria) { mexerNoPerfil { _ = try await $0.acrescentar(texto, em: categoria) } }
+    func editar(_ item: Perfil.Item, texto: String) { mexerNoPerfil { try await $0.editar(item.id, texto: texto) } }
+    func apagar(_ item: Perfil.Item) { mexerNoPerfil { try await $0.apagar(item.id) } }
+    func apagarPerfil() { mexerNoPerfil { try await $0.apagarTudo() } }
+
+    private func mexerNoPerfil(_ operacao: @escaping @Sendable (Caderno) async throws -> Void) {
+        Task { [caderno] in
+            do {
+                try await operacao(caderno)
+                erroDoPerfil = nil
+            } catch {
+                erroDoPerfil = "\(error)"
+            }
+        }
+    }
+
+    private func receber(_ novo: Perfil) {
+        // A parte de trabalho está no índice, para as buscas e as tarefas.
+        if perfilLido, novo.texto(para: .tarefa) != perfil.texto(para: .tarefa) { Task { await indexar() } }
+        perfil = novo
+        perfilLido = true
     }
 
     // MARK: Ações da interface
@@ -192,7 +284,8 @@ final class Painel {
                 limites: configuracao.limites,
                 buscador: BuscaSobDemanda(pastasExcluidas: configuracao.conhecimento?.pastasExcluidas ?? []),
                 subagentes: configuracao.equipe(claude: motor, codex: codex),
-                perfil: { (try? String(contentsOf: ConhecimentoLocal.perfil, encoding: .utf8)).map(Perfil.paraOAgente) },
+                // Só o trabalho: o PR pode ser público.
+                perfil: { [caderno] in await caderno.texto(para: .tarefa) },
                 aoMudar: { estado in Task { @MainActor in self.receber(estado) } }
             )
             self.motor = motor
@@ -200,6 +293,11 @@ final class Painel {
             self.aprovacoes = aprovacoes
             self.agente = agente
             let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+            let mac = configuracao.acessoAoMac(aprovador: aprovacoes)
+            if let porteiro = mac?.porteiro {
+                self.porteiro = porteiro
+                Task { for await novas in porteiro.mudancas { self.liberadas = novas } }
+            }
             conversas.ligar(Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
                 motor: configuracao.motorDoChat, buscador: BuscaSobDemanda(pastasExcluidas: excluidas), arquivo: configuracao.chats,
@@ -209,7 +307,10 @@ final class Painel {
                 criarTarefa: { evento in
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
-                }
+                },
+                caderno: caderno, aprendiz: AprendizApple(), mac: mac,
+                // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
+                prazo: mac == nil ? .seconds(300) : .seconds(1_200)
             ))
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
@@ -223,6 +324,12 @@ final class Painel {
         } catch {
             erro = "\(error)"
         }
+    }
+
+    /// Lido a cada uso: uma correção vale a partir da próxima tarefa ou conversa. Nulo sem nada para contar.
+    nonisolated static func perfil(para destino: Perfil.Destino) -> String? {
+        let texto = (try? ConhecimentoLocal.perfil.carregar())?.texto(para: destino) ?? ""
+        return texto.isEmpty ? nil : texto
     }
 
     private func passar() async {
@@ -320,8 +427,16 @@ final class Painel {
 
     private func receber(_ novos: [Pedido]) {
         let conhecidos = Set(pedidos.map(\.id))
-        for pedido in novos where !conhecidos.contains(pedido.id) { avisos.enviar(titulo: "Posso fazer isto?", texto: pedido.acao) }
+        for pedido in novos where !conhecidos.contains(pedido.id) {
+            // O cartão de uma conversa aparece nela. Só avisa se você não está olhando para ela.
+            if pedido.conversa != nil, conversaNaFrente { continue }
+            avisos.enviar(titulo: "Posso fazer isto?", texto: pedido.acao)
+        }
         pedidos = novos
+    }
+
+    private var conversaNaFrente: Bool {
+        NSApplication.shared.isActive && NSApplication.shared.keyWindow?.identifier?.rawValue.hasPrefix("conversar") == true
     }
 }
 #endif

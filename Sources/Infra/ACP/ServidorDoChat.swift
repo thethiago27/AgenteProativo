@@ -8,14 +8,23 @@ struct ServidorDoChat: ServidorEmbutido {
     static let declaracoes = [
         visivel(ServidorMCP.descricao), visivel(ServidorMCP.descricaoPessoal), visivel(verAgente), visivel(proporTarefa),
     ]
+    /// Cada capacidade ligada acrescenta as suas.
+    static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
+        .mac: [visivel(moverParaLixeira)],
+    ]
 
     let ferramentas: any FerramentasDoChat
     var calendario = Calendar.current
+
+    var oferecidas: [JSON] {
+        Self.declaracoes + [CapacidadeDoChat.mac].filter(ferramentas.capacidades.contains).flatMap { Self.porCapacidade[$0] ?? [] }
+    }
 
     func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
         func campo(_ nome: String) -> String { (argumentos[nome].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         // O modelo pode mandar qualquer número, e converter um absurdo para inteiro encerraria o app.
         let limite = argumentos["limite"].comoNumero.map { Int(min(10, max(1, $0))) }
+        guard oferecidas.contains(where: { $0["name"].comoTexto == ferramenta }) else { return Self.desconhecida(ferramenta) }
         do {
             switch ferramenta {
             case ServidorMCP.ferramenta, ServidorMCP.ferramentaPessoal:
@@ -33,6 +42,11 @@ struct ServidorDoChat: ServidorEmbutido {
                 return Self.texto(try await ferramentas.proporTarefa(
                     repositorio: campo("repositorio"), titulo: campo("titulo"), instrucoes: campo("instrucoes")
                 ))
+            case "mover_para_lixeira":
+                let caminhos = argumentos["caminhos"].comoLista.compactMap(\.comoTexto)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                guard !caminhos.isEmpty else { return Self.texto("Faltaram os `caminhos`.", erro: true) }
+                return Self.texto(try await ferramentas.moverParaLixeira(Array(caminhos.prefix(Self.maximoNaLixeira))))
             default:
                 return Self.desconhecida(ferramenta)
             }
@@ -42,6 +56,8 @@ struct ServidorDoChat: ServidorEmbutido {
     }
 
     // MARK: Declarações
+
+    static let maximoNaLixeira = 50
 
     private static func visivel(_ declaracao: JSON) -> JSON {
         guard case .objeto(var campos) = declaracao else { return declaracao }
@@ -79,6 +95,24 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
             ],
             "required": ["repositorio", "titulo", "instrucoes"],
+        ],
+    ]
+
+    private static let moverParaLixeira: JSON = [
+        "name": "mover_para_lixeira",
+        "description": """
+            Move arquivos ou pastas deste Mac para a Lixeira, de onde a pessoa pode recuperar. Use no lugar de `rm`. O app \
+            pede a aprovação dela quando precisa, uma vez para todos os caminhos.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "caminhos": [
+                    "type": "array", "items": ["type": "string"], "maxItems": .numero(Double(maximoNaLixeira)),
+                    "description": "Caminhos completos ou começando com ~.",
+                ],
+            ],
+            "required": ["caminhos"],
         ],
     ]
 }

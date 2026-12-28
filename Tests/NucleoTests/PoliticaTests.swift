@@ -48,6 +48,11 @@ import Testing
         guard case .negar = comando(texto, aprovacoes: 99) else { Issue.record("\(texto) devia ser negado"); return }
     }
 
+    @Test func foraDoSandboxOuDaListaNuncaNemComAprovacoes() {
+        #expect(politica.avaliar(.comandoForaDoSandbox("npm test"), pasta: pasta, aprovacoes: 99) == .negar("Comando fora do sandbox não é permitido ao agente"))
+        #expect(politica.avaliar(.rede(host: "example.com"), pasta: pasta, aprovacoes: 99) == .negar("example.com não está nos domínios liberados"))
+    }
+
     @Test func confiancaPromoveSoDepoisDoMinimo() {
         #expect(comando("npm install", aprovacoes: 2) != .permitir)
         #expect(comando("npm install", aprovacoes: 3) == .permitir)

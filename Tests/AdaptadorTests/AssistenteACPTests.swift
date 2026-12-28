@@ -1,0 +1,260 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Aplicacao
+@testable import Dominio
+@testable import Infra
+
+private let ambiente = ProcessInfo.processInfo.environment
+private let adaptador = ambiente["AGENTE_ADAPTADOR"]
+private let node = ambiente["AGENTE_NODE"] ?? "/usr/local/bin/node"
+
+/// O que o assistente precisa do Claude Code e que a documentação não diz: roda o adaptador e o Claude Code reais contra
+/// um modelo falso, em `scripts/testar-adaptador.sh`. Não gasta limite do plano.
+@Suite(.serialized, .enabled(if: adaptador != nil, "Defina AGENTE_ADAPTADOR"))
+struct AssistenteACPTests {
+    private struct Resultado {
+        let pedidos: [Acao]
+        let novidades: [Novidade]
+        let casa: URL
+        let pasta: URL
+        let diario: [JSON]
+
+        func conteudo(_ caminho: String) -> String? { try? String(contentsOfFile: caminho, encoding: .utf8) }
+        /// O que o Claude Code devolveu ao modelo na última volta.
+        var devolvido: String { diario.last?["devolvidos"].comoTexto ?? "" }
+    }
+
+    private struct SemFerramentas: FerramentasDoChat {
+        func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String { "nada" }
+        func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String { "nada" }
+        func verAgente() async throws -> String { "livre" }
+        func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { "não" }
+    }
+
+    /// `conversa` abre como o chat abre; senão, como uma tarefa. Os dois respondem a mesma política.
+    private func rodar(
+        _ roteiro: [[Any]], ferramentas: [String] = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"], sandbox: SandboxDaSessao? = nil,
+        guardarSessao: Bool = false, conversa: Bool = false, permitir: @escaping @Sendable (Acao) -> Bool = { _ in true },
+        comPolitica: Bool = false, aprovador: (any Aprovador)? = nil, preparar: (_ casa: URL, _ pasta: URL) throws -> Void = { _, _ in }
+    ) async throws -> Resultado {
+        let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
+        let pasta = casa.appendingPathComponent("vazia")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: casa.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try Data("conversa particular".utf8).write(to: casa.appendingPathComponent(".claude/history.jsonl"))
+        try Data("fora da pasta".utf8).write(to: casa.appendingPathComponent("fora.txt"))
+        defer {
+            for _ in 0..<5 {
+                try? FileManager.default.removeItem(at: casa)
+                usleep(300_000)
+            }
+        }
+        try preparar(casa, pasta)
+
+        let porta = Int.random(in: 20_000..<60_000)
+        let texto = String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self)
+            .replacingOccurrences(of: "@CASA", with: casa.path).replacingOccurrences(of: "@PASTA", with: pasta.path)
+        let servidor = Process()
+        servidor.executableURL = URL(fileURLWithPath: node)
+        servidor.arguments = [URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("servidor-falso.mjs").path, "\(porta)", texto, casa.path + "/diario.jsonl"]
+        try servidor.run()
+        defer { servidor.terminate() }
+        try await Task.sleep(for: .seconds(1))
+
+        let motor = MotorACP(.init(
+            executavel: URL(fileURLWithPath: node), argumentos: [adaptador!],
+            ambiente: [
+                "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path,
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(porta)", "ANTHROPIC_API_KEY": "teste",
+            ],
+            modelo: "claude-haiku-5-5", exigirAssinatura: false
+        ))
+        let pedidos = Mutex<[Acao]>([])
+        let novidades = Mutex<[Novidade]>([])
+        let politica = PoliticaDoAssistente(casa: casa.path, protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
+        let porteiro = Porteiro(politica: politica, aprovador: aprovador)
+        let autorizar: @Sendable (Acao) async -> Bool = { [pasta] acao in
+            pedidos.withLock { $0.append(acao) }
+            guard comPolitica else { return permitir(acao) }
+            return await porteiro.autorizar(acao, pasta: pasta, contexto: Porteiro.Contexto(conversa: UUID(), leuPessoal: false))
+        }
+        do {
+            try await comPrazo(.seconds(90)) {
+                if conversa {
+                    let alcance = Alcance(nativas: ferramentas, sandbox: sandbox, autorizar: autorizar)
+                    let sessao = try await motor.abrir(instrucoes: "Você ajuda.", pasta: pasta, ferramentas: SemFerramentas(), alcance: alcance)
+                    try await motor.dizer("faça", em: sessao) { novidade in novidades.withLock { $0.append(novidade) } }
+                } else {
+                    let tarefa = Tarefa(
+                        instrucoes: "faça", pasta: pasta, ferramentas: ferramentas, modelo: "claude-haiku-5-5", esforco: .low,
+                        guardarSessao: guardarSessao, sandbox: sandbox
+                    )
+                    _ = try await motor.executar(tarefa, autorizar: autorizar)
+                }
+            }
+        } catch {
+            await motor.encerrar()
+            throw error
+        }
+        await motor.encerrar()
+        let linhas = (try? String(contentsOf: casa.appendingPathComponent("diario.jsonl"), encoding: .utf8)) ?? ""
+        let diario = try linhas.split(separator: "\n").map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) }
+            .filter { !$0["ferramentas"].comoLista.isEmpty }
+        // Copia as evidências antes de a pasta temporária sumir. O Claude Code ainda pode estar gravando nela.
+        let provas = FileManager.default.temporaryDirectory.appendingPathComponent("provas-\(UUID().uuidString)")
+        let copiar = Process()
+        copiar.executableURL = URL(fileURLWithPath: "/bin/cp")
+        copiar.arguments = ["-R", casa.path, provas.path]
+        try copiar.run()
+        copiar.waitUntilExit()
+        return Resultado(
+            pedidos: pedidos.withLock { $0 }, novidades: novidades.withLock { $0 }, casa: provas,
+            pasta: provas.appendingPathComponent("vazia"), diario: diario
+        )
+    }
+
+    /// 1. Ler fora da pasta da sessão pede permissão, com o caminho completo. Dentro dela, não pede: por isso a pasta do
+    /// chat fica vazia. Glob e Grep pedem pela pasta em que procuram.
+    @Test func lerForaDaPastaPedePermissaoComOCaminho() async throws {
+        let resultado = try await rodar([
+            ["Read", ["file_path": "@CASA/fora.txt"]],
+            ["Read", ["file_path": "@PASTA/dentro.txt"]],
+            ["Grep", ["pattern": "fora", "path": "@CASA"]],
+        ], permitir: { _ in false }, preparar: { _, pasta in try Data("dentro".utf8).write(to: pasta.appendingPathComponent("dentro.txt")) })
+        #expect(resultado.pedidos.count == 2)
+        #expect(resultado.pedidos.first.map { if case .leitura(let caminho) = $0 { caminho.hasSuffix("/fora.txt") } else { false } } == true)
+        #expect(resultado.pedidos.last.map { if case .leitura(let caminho) = $0 { !caminho.hasSuffix(".txt") } else { false } } == true)
+        // Recusado, o Claude não recebe o arquivo.
+        #expect(!resultado.devolvido.contains("fora da pasta"))
+        #expect(resultado.devolvido.contains("dentro"))
+    }
+
+    /// 2. Com o home liberado para escrita, o que está em `denyRead` continua fechado, e `semEscrita` vale dentro dele,
+    /// inclusive para arquivos e pastas que ainda não existem, como um `.zshrc` novo.
+    @Test func homeGravavelSemAbrirAsPastasProtegidas() async throws {
+        let comando = """
+            cat "$HOME/.claude/history.jsonl" > "$HOME/lido.txt"; echo x > "$HOME/protegida/x.txt"; echo y > "$HOME/livre.txt"; \
+            echo z >> "$HOME/.zshrc"; echo z >> "$HOME/.zprofile"; mkdir -p "$HOME/Library/LaunchAgents"; \
+            echo w > "$HOME/Library/LaunchAgents/x.plist"
+            """
+        let sandbox = SandboxDaSessao(gravaveis: ["~"], semEscrita: ["~/protegida", "~/.zshrc", "~/.zprofile", "~/Library/LaunchAgents"])
+        let resultado = try await rodar([["Bash", ["command": comando, "description": "t"]]], sandbox: sandbox, preparar: { casa, _ in
+            try FileManager.default.createDirectory(at: casa.appendingPathComponent("protegida"), withIntermediateDirectories: true)
+            try Data("antes\n".utf8).write(to: casa.appendingPathComponent(".zprofile"))
+        })
+        #expect(resultado.pedidos == [.comando(comando)])
+        #expect(resultado.conteudo(resultado.casa.path + "/livre.txt") == "y\n")
+        #expect(resultado.conteudo(resultado.casa.path + "/lido.txt")?.contains("particular") != true)
+        #expect(resultado.conteudo(resultado.casa.path + "/protegida/x.txt") == nil)
+        #expect(resultado.conteudo(resultado.casa.path + "/.zshrc") == nil)
+        #expect(resultado.conteudo(resultado.casa.path + "/.zprofile") == "antes\n")
+        #expect(resultado.conteudo(resultado.casa.path + "/Library/LaunchAgents/x.plist") == nil)
+    }
+
+    /// 3. O pedido para sair do sandbox chega marcado. Sem `podeSair`, mesmo aprovado, o comando roda dentro dele.
+    @Test(arguments: [true, false])
+    func sairDoSandboxChegaMarcado(_ podeSair: Bool) async throws {
+        let comando = #"echo fora > "$HOME/fora-do-sandbox.txt""#
+        let resultado = try await rodar(
+            [["Bash", ["command": comando, "description": "t", "dangerouslyDisableSandbox": true]]], sandbox: SandboxDaSessao(podeSair: podeSair)
+        )
+        #expect(resultado.pedidos == [.comandoForaDoSandbox(comando)])
+        #expect((resultado.conteudo(resultado.casa.path + "/fora-do-sandbox.txt") != nil) == podeSair)
+    }
+
+    /// Um comando que tenta um domínio fora da lista pelo proxy do sandbox faz o sandbox perguntar, com o domínio.
+    /// Recusado, nada sai. Quem ignora o proxy, como o `node`, nem pergunta: a conexão direta é barrada.
+    @Test func redeForaDaListaChegaComODominio() async throws {
+        let comando = "curl -s -o /dev/null https://example.com || echo barrada"
+        let resultado = try await rodar([["Bash", ["command": comando, "description": "t"]]], sandbox: SandboxDaSessao(dominios: ["registry.npmjs.org"]), permitir: { acao in
+            if case .rede = acao { false } else { true }
+        })
+        #expect(resultado.pedidos == [.comando(comando), .rede(host: "example.com")])
+        #expect(resultado.devolvido.contains("barrada"))
+    }
+
+    /// 4. As ferramentas de internet do Claude Code não existem na sessão: quem abre páginas é o app.
+    @Test func semAsDaInternet() async throws {
+        let resultado = try await rodar([
+            ["WebFetch", ["url": "https://example.com", "prompt": "o que diz?"]],
+            ["WebSearch", ["query": "swift"]],
+        ])
+        let oferecidas = Set(resultado.diario.flatMap { $0["ferramentas"].comoLista.compactMap(\.comoTexto) })
+        #expect(oferecidas.isDisjoint(with: ["WebFetch", "WebSearch"]))
+        #expect(resultado.devolvido.components(separatedBy: "No such tool available").count == 3)
+        #expect(resultado.pedidos.isEmpty)
+    }
+
+    /// 5. Com ferramentas e `guardarSessao` falso, o Claude Code não guarda a conversa.
+    @Test func semCopiaDaConversa() async throws {
+        let resultado = try await rodar([["Read", ["file_path": "@CASA/fora.txt"]]])
+        let copias = FileManager.default.enumerator(at: resultado.casa.appendingPathComponent(".claude"), includingPropertiesForKeys: nil)?
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" && $0.lastPathComponent != "history.jsonl" } ?? []
+        #expect(copias.isEmpty, "\(copias)")
+    }
+
+    /// Gravar pede sempre, dentro ou fora da pasta. Editar um arquivo que ele não leu nem chega a pedir: o Claude Code
+    /// exige a leitura antes, e ela passa pela política.
+    @Test func gravarPedePermissaoComOCaminho() async throws {
+        let resultado = try await rodar([
+            ["Write", ["file_path": "@CASA/novo.txt", "content": "x"]],
+            ["Edit", ["file_path": "@CASA/fora.txt", "old_string": "fora", "new_string": "longe"]],
+        ], permitir: { _ in true })
+        #expect(resultado.pedidos.count == 1)
+        #expect(resultado.pedidos.first.map { if case .edicao(let caminho) = $0 { caminho.hasSuffix("/novo.txt") } else { false } } == true)
+        #expect(resultado.conteudo(resultado.casa.path + "/novo.txt") == "x")
+        #expect(resultado.conteudo(resultado.casa.path + "/fora.txt") == "fora da pasta")
+        #expect(resultado.devolvido.contains("Read it first"))
+    }
+
+    /// Com a política do assistente: olha o Mac sem perguntar, e nem a ferramenta de leitura nem o Terminal alcançam as
+    /// pastas protegidas. Uma é barrada pela política, o outro pelo sandbox.
+    @Test func comAPoliticaDeVerdadeOlhaSemAbrirOProtegido() async throws {
+        let resultado = try await rodar([
+            ["Read", ["file_path": "@CASA/fora.txt"]],
+            ["Read", ["file_path": "@CASA/.claude/history.jsonl"]],
+            ["Bash", ["command": #"cat "$HOME/.claude/history.jsonl""#, "description": "t"]],
+            ["Bash", ["command": "ls -la \"$HOME\"", "description": "t"]],
+        ], sandbox: SandboxDaSessao(dominios: []), conversa: true, comPolitica: true)
+        #expect(resultado.devolvido.contains("fora da pasta"))
+        #expect(!resultado.devolvido.contains("conversa particular"))
+        // `ls -la "$HOME"` só lê: passou, com o que há na pasta pessoal.
+        #expect(resultado.devolvido.contains("fora.txt"))
+        #expect(resultado.devolvido.components(separatedBy: "User refused permission").count == 3)
+    }
+
+    private final class Aprova: Aprovador {
+        let vistos = Mutex<[Pedido]>([])
+        func pedir(_ pedido: Pedido) async -> Resposta {
+            vistos.withLock { $0.append(pedido) }
+            return .aprovado
+        }
+    }
+
+    /// Com o sandbox do assistente: o home é gravável, a pasta do app não, nem com a sua aprovação.
+    @Test func mudarComAprovacaoSemTocarNoApp() async throws {
+        let aprova = Aprova()
+        let sandbox = SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true)
+        let resultado = try await rodar([
+            ["Bash", ["command": #"mkdir "$HOME/Viagem""#, "description": "t"]],
+            ["Bash", ["command": #"echo x > "$HOME/Library/Application Support/AgenteProativo/x.txt""#, "description": "t"]],
+            ["Write", ["file_path": "@CASA/Library/Application Support/AgenteProativo/config.json", "content": "{}"]],
+        ], sandbox: sandbox, conversa: true, comPolitica: true, aprovador: aprova)
+        #expect(FileManager.default.fileExists(atPath: resultado.casa.path + "/Viagem"))
+        #expect(!FileManager.default.fileExists(atPath: resultado.casa.path + "/Library/Application Support/AgenteProativo/x.txt"))
+        #expect(!FileManager.default.fileExists(atPath: resultado.casa.path + "/Library/Application Support/AgenteProativo/config.json"))
+        // Só o que pode mudar chegou a você.
+        #expect(aprova.vistos.withLock { $0.map(\.acao) } == [#"mkdir "$HOME/Viagem""#])
+    }
+
+    /// 6. O título chega duas vezes: genérico quando a ferramenta começa, completo quando a entrada termina de chegar.
+    /// Comandos que o Claude Code considera só de leitura, como `ls`, rodam sem pedir: quem os limita é o sandbox.
+    @Test func oTituloChegaCompletoNaConversa() async throws {
+        let resultado = try await rodar([["Read", ["file_path": "@CASA/fora.txt"]], ["Bash", ["command": "ls -la", "description": "listar"]]], conversa: true)
+        let titulos = resultado.novidades.compactMap { if case .ferramenta(_, let titulo) = $0 { titulo } else { nil } }
+        #expect(titulos.contains { $0.hasPrefix("Read ") && $0.hasSuffix("/fora.txt") })
+        #expect(titulos.contains("ls -la"))
+        #expect(resultado.pedidos.count == 1)
+    }
+}

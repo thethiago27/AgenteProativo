@@ -21,6 +21,36 @@ if CommandLine.arguments.dropFirst().first == "roteador" {
     exit(falhou ? 1 : 0)
 }
 
+if CommandLine.arguments.dropFirst().first == "revisor" {
+    await avaliarRevisor()
+    exit(falhou ? 1 : 0)
+}
+
+#if canImport(FoundationModels)
+/// Casos com resposta conhecida. Roda no Mac e não custa nada. Falha aqui não impede o uso: o perfil só deixa de aprender.
+@MainActor func conferirAprendiz() async {
+    if let motivo = AprendizApple.indisponivel { return print("      Aprendiz: desligado, \(motivo)") }
+    for (fala, esperado) in [
+        ("prefiro reuniões de manhã e odeio call sem pauta", true),
+        ("meu chefe é o Rui. me ajuda a escrever um e-mail pra ele?", true),
+        ("me lembre amanhã às 9h de pagar o boleto", false),
+        ("pode mover os PDFs de Downloads para Documentos?", false),
+        ("obrigado!", false),
+    ] {
+        await conferir("Aprendiz \"\(fala)\"") {
+            let fatos = try await AprendizApple().aprender(de: [fala], pergunta: nil, perfil: Perfil())
+            let aviso = fatos.isEmpty != esperado ? "" : " (eu esperava \(esperado ? "algum fato" : "nada"))"
+            return (fatos.isEmpty ? "nada" : fatos.map { "\($0.categoria.rawValue): \($0.texto)" }.joined(separator: "; ")) + aviso
+        }
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == "aprendiz" {
+    await conferirAprendiz()
+    exit(falhou ? 1 : 0)
+}
+#endif
+
 #if canImport(FoundationModels)
 // Casos com resposta conhecida. Falha aqui não impede o uso: sem o modelo, issue vira aviso.
 for (titulo, texto, esperada) in [

@@ -12,9 +12,10 @@ public struct ConhecimentoLocal: Sendable {
     public let comModelo: Bool
 
     public static var pasta: URL { Configuracao.pasta.appendingPathComponent("conhecimento") }
-    /// Como você gosta de trabalhar. Só existe depois que você aceita o que foi destilado.
-    public static var perfil: URL { pasta.appendingPathComponent("perfil.md") }
-    public static var perfilProposto: URL { pasta.appendingPathComponent("perfil.proposto.md") }
+    /// O que o assistente sabe de você. Só a parte de trabalho entra no índice e nas tarefas.
+    public static var perfil: PerfilEmArquivo { PerfilEmArquivo(pasta: pasta) }
+    /// O que `memoria perfil` destilou e você ainda não aceitou.
+    public static var perfilProposto: URL { perfil.proposto }
 
     /// O que do índice pode ser enviado ao Claude para destilar o perfil.
     public static func permissoesDoPerfil(_ liberados: [String], casa: String = NSHomeDirectory()) -> Destilador.Permissoes {

@@ -18,7 +18,7 @@ let uso = """
          memoria mcp                          servidor para o Claude Code (stdio)
          memoria perfil previa                mostra o que seria enviado ao Claude para montar o perfil
          memoria perfil                       monta a proposta de perfil (usa o seu plano do Claude)
-         memoria perfil aceitar               passa a usar a proposta
+         memoria perfil aceitar               troca a parte de trabalho do perfil pela proposta
     """
 
 func abrir() throws -> ConhecimentoLocal {
@@ -107,9 +107,16 @@ func perfil(_ acao: String?) async throws {
         print("Nada foi enviado. \(material.origens.count) itens, \(material.instrucoes.count) caracteres.\nLeia em \(arquivo.path)")
     case "aceitar":
         let proposto = ConhecimentoLocal.perfilProposto
-        try gravarSoParaVoce(try String(contentsOf: proposto, encoding: .utf8), em: ConhecimentoLocal.perfil)
+        let arquivo = ConhecimentoLocal.perfil
+        var atual = try arquivo.carregar()
+        // Troca só o que veio de uma proposta anterior. O que você escreveu ou corrigiu no app fica.
+        atual.trocarDestilados(por: Perfil.importar(try String(contentsOf: proposto, encoding: .utf8), em: .now))
+        try arquivo.salvar(atual)
         try FileManager.default.removeItem(at: proposto)
-        print("Perfil aceito: \(ConhecimentoLocal.perfil.path)\nEle vale a partir da próxima tarefa do agente.")
+        print("""
+            Perfil aceito: \(arquivo.arquivo.path)
+            A parte de trabalho vale a partir da próxima tarefa do agente. Veja e corrija no app, em Assistente….
+            """)
         try await indexar()
     case nil:
         // Respeita o teto de uso do plano, como qualquer tarefa do agente.

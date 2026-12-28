@@ -53,11 +53,89 @@ struct AprovadorFixo: Aprovador {
     func pedir(_ pedido: Pedido) async -> Resposta { resposta }
 }
 
+/// Guarda cada pedido e responde sempre o mesmo.
+final class AprovadorQueAnota: Aprovador {
+    let resposta: Resposta
+    let registro = Mutex<[Pedido]>([])
+    init(_ resposta: Resposta) { self.resposta = resposta }
+    var pedidos: [Pedido] { registro.withLock { $0 } }
+    func pedir(_ pedido: Pedido) async -> Resposta {
+        registro.withLock { $0.append(pedido) }
+        return resposta
+    }
+}
+
+/// Segura cada pedido até o teste responder, para testar dois cartões abertos ao mesmo tempo.
+actor AprovadorNaMao: Aprovador {
+    private var esperando: [(pedido: Pedido, continuacao: CheckedContinuation<Resposta, Never>)] = []
+    var pedidos: [Pedido] { esperando.map(\.pedido) }
+
+    func pedir(_ pedido: Pedido) async -> Resposta {
+        await withCheckedContinuation { esperando.append((pedido, $0)) }
+    }
+
+    func responder(_ acao: String, _ resposta: Resposta) {
+        guard let posicao = esperando.firstIndex(where: { $0.pedido.acao == acao }) else { return }
+        esperando.remove(at: posicao).continuacao.resume(returning: resposta)
+    }
+}
+
+struct RevisorQuebrado: Error, CustomStringConvertible {
+    var description: String { "sem conexão" }
+}
+
+/// Guarda cada revisão e responde sempre o mesmo.
+final class RevisorFalso: Revisor {
+    let resposta: Result<Revisao.Resultado, RevisorQuebrado>
+    let registro = Mutex<[Revisao]>([])
+    init(_ resposta: Result<Revisao.Resultado, RevisorQuebrado>) { self.resposta = resposta }
+    var revisoes: [Revisao] { registro.withLock { $0 } }
+    func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado {
+        registro.withLock { $0.append(revisao) }
+        return try resposta.get()
+    }
+}
+
+final class AprovacoesFalsas: MemoriaDeAprovacoes {
+    let guardadas: Mutex<[Aprovacao]>
+    let estragado: Bool
+    init(_ aprovacoes: [Aprovacao] = [], estragado: Bool = false) {
+        guardadas = Mutex(aprovacoes)
+        self.estragado = estragado
+    }
+    var aprovacoes: [Aprovacao] { guardadas.withLock { $0 } }
+    func carregar() throws -> [Aprovacao] {
+        if estragado { throw CocoaError(.fileReadCorruptFile) }
+        return guardadas.withLock { $0 }
+    }
+    func salvar(_ novas: [Aprovacao]) throws { guardadas.withLock { $0 = novas } }
+}
+
+final class LixeiraFalsa: Lixeira {
+    let registro = Mutex<[String]>([])
+    var movidos: [String] { registro.withLock { $0 } }
+    func mover(_ arquivo: URL) throws { registro.withLock { $0.append(arquivo.path) } }
+}
+
 final class MemoriaFalsa: Memoria {
     let estado: Mutex<Estado>
     init(_ estado: Estado = Estado()) { self.estado = Mutex(estado) }
     func carregar() throws -> Estado { estado.withLock { $0 } }
     func salvar(_ novo: Estado) throws { estado.withLock { $0 = novo } }
+}
+
+final class PerfilFalso: ArquivoDoPerfil {
+    let perfil: Mutex<Perfil?>
+    let quebrado = Mutex(false)
+    init(_ perfil: Perfil? = nil) { self.perfil = Mutex(perfil) }
+    func carregar() throws -> Perfil { perfil.withLock { $0 } ?? Perfil() }
+    func salvar(_ novo: Perfil) throws {
+        if quebrado.withLock({ $0 }) { throw CocoaError(.fileWriteOutOfSpace) }
+        // Passa pelo JSON, como no disco.
+        let copia = try JSONDecoder().decode(Perfil.self, from: JSONEncoder().encode(novo))
+        perfil.withLock { $0 = copia }
+    }
+    func apagar() throws { perfil.withLock { $0 = nil } }
 }
 
 final class Relogio: Sendable {

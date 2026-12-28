@@ -151,7 +151,8 @@ struct MotorACPTests {
         ], scripts: ["test": "echo ok > testou.txt"], regrasDoUsuario: #"{"permissions":{"allow":["Bash","Write"]}}"#)
 
         #expect(resultado.resumo == "Resumo final.")
-        #expect(resultado.pedidos.count == 4)
+        // O `npm` ainda tenta o registro, e o sandbox pergunta pelo domínio. A política nega.
+        #expect(resultado.pedidos.filter { if case .rede = $0 { false } else { true } }.count == 4)
         #expect(resultado.pedidos.contains(.comando("npm test")))
         #expect(resultado.pedidos.contains(.comando("git push origin main")))
         #expect(resultado.existe(resultado.pasta.path + "/testou.txt"))

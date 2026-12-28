@@ -13,7 +13,7 @@ public enum CofreDeToken {
         try ler("github", variavel: "AGENTE_GITHUB_TOKEN", falta: "Token do GitHub não encontrado. Rode scripts/instalar.sh.")
     }
 
-    /// Gravada no Keychain por `scripts/instalar-subagentes.sh`.
+    /// Gravada no Keychain por `scripts/instalar-subagentes.sh` ou `scripts/instalar-assistente.sh`.
     @Sendable public static func gemini() throws -> String {
         try ler("gemini", variavel: "AGENTE_GEMINI_CHAVE", falta: "chave do Gemini não encontrada")
     }

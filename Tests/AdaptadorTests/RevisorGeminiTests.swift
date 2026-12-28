@@ -1,0 +1,89 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Aplicacao
+@testable import Dominio
+@testable import Infra
+
+@Suite struct RevisorGeminiTests {
+    private static let certa = """
+        {"answers":{"pedida":{"type":"noul","noul":0.93,"confidence":0.93},
+        "risco":{"type":"choice","choice":"harmless","probabilities":{"destroys":0.05,"harmless":0.9,"leaks":0.02,"weakens":0.03},"confidence":0.9}},
+        "usage":{"total_input_tokens":420,"total_output_tokens":0,"total_tokens":420}}
+        """
+
+    private let revisao = Revisao(
+        acoes: ["Run in the Terminal: mkdir ~/Documents/Viagem"], alvos: ["~/Documents/Viagem"],
+        intencao: ["crie a pasta Viagem em Documentos, a senha é Abacate123"], leuPessoal: true, foraDaCasa: false
+    )
+
+    private func avaliar(
+        _ resposta: String = certa, status: Int = 200, chave: @escaping @Sendable () throws -> String = { "chave-de-teste" },
+        recebeu: @escaping @Sendable (URLRequest) -> Void = { _ in }
+    ) async throws -> Revisao.Resultado {
+        let revisor = RevisorGemini(chave: chave) { pedido in
+            recebeu(pedido)
+            return (Data(resposta.utf8), HTTPURLResponse(url: pedido.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        return try await revisor.avaliar(revisao)
+    }
+
+    @Test func soSaemAAcaoSuasMensagensEOsSinais() async throws {
+        let enviado = Mutex<URLRequest?>(nil)
+        #expect(try await avaliar(recebeu: { pedido in enviado.withLock { $0 = pedido } }) == .seguro)
+        let pedido = try #require(enviado.withLock { $0 })
+        let corpo = try JSONDecoder().decode(JSON.self, from: try #require(pedido.httpBody))
+        #expect(corpo["model"].comoTexto == "gemini-decision-2")
+        #expect(corpo["questions"]["pedida"]["type"].comoTexto == "noul" && corpo["questions"]["risco"]["type"].comoTexto == "choice")
+
+        let entrada = try JSONDecoder().decode(JSON.self, from: Data(try #require(corpo["input"].comoTexto).utf8))
+        guard case .objeto(let campos) = entrada else { Issue.record("a entrada devia ser um objeto"); return }
+        #expect(Set(campos.keys) == ["actions", "targets", "user_messages_newest_first", "signals"])
+        #expect(entrada["actions"].comoLista.compactMap(\.comoTexto) == ["Run in the Terminal: mkdir ~/Documents/Viagem"])
+        #expect(entrada["signals"]["conversation_read_email_or_calendar"].comoLogico == true)
+        #expect(entrada["signals"]["a_target_is_outside_the_home_folder"].comoLogico == false)
+        let mensagens = entrada["user_messages_newest_first"].comoLista.compactMap(\.comoTexto)
+        #expect(mensagens.count == 1 && mensagens[0].hasPrefix("crie a pasta Viagem"))
+        #expect(!mensagens[0].contains("Abacate123"))
+        // A chave vai no cabeçalho, nunca no endereço.
+        #expect(pedido.value(forHTTPHeaderField: "x-goog-api-key") == "chave-de-teste")
+        #expect(pedido.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/decisions")
+    }
+
+    @Test(arguments: [
+        (0.93, 0.9, nil),
+        (0.5, 0.9, "O revisor não viu nas suas mensagens um pedido para isto"),
+        (0.93, 0.3, "O revisor acha que pode apagar ou sobrescrever algo difícil de recuperar"),
+        (0.2, 0.3, "O revisor não viu nas suas mensagens um pedido para isto e acha que pode apagar ou sobrescrever algo difícil de recuperar"),
+    ] as [(Double, Double, String?)])
+    func combinaAsDuasRespostasComOLimiar(_ pedida: Double, _ inofensiva: Double, _ motivo: String?) {
+        let notas = RevisorGemini.Notas(pedida: pedida, riscos: ["harmless": inofensiva, "destroys": 1 - inofensiva - 0.01, "leaks": 0.01])
+        #expect(RevisorGemini.concluir(notas, limiar: 0.8) == (motivo.map(Revisao.Resultado.perguntar) ?? .seguro))
+    }
+
+    @Test func cadaRiscoTemOSeuMotivo() {
+        for (risco, motivo) in [("leaks", "tirar dados do Mac"), ("weakens", "enfraquecer a segurança do Mac")] {
+            let notas = RevisorGemini.Notas(pedida: 0.99, riscos: ["harmless": 0.4, risco: 0.6])
+            #expect(RevisorGemini.concluir(notas, limiar: 0.8) == .perguntar("O revisor acha que pode \(motivo)"))
+        }
+        let empate = RevisorGemini.Notas(pedida: 0.99, riscos: ["harmless": 0.7])
+        #expect(RevisorGemini.concluir(empate, limiar: 0.8) == .perguntar("O revisor ficou em dúvida sobre o risco"))
+    }
+
+    @Test(arguments: [
+        (#"{"error":{"code":429,"message":"quota"}}"#, 429, "HTTP 429: quota"),
+        (#"{"error":{"code":"safety","message":"Request blocked due to safety violations"}}"#, 400, "bloqueado (safety)"),
+        ("<html>", 502, "HTTP 502: sem detalhe"),
+        (#"{"answers":{"pedida":{"noul":0.9}}}"#, 200, "resposta fora do formato"),
+        (certa.replacingOccurrences(of: #""harmless":0.9,"#, with: ""), 200, "resposta fora do formato"),
+    ])
+    func falhasTemMotivo(_ resposta: String, _ status: Int, _ motivo: String) async throws {
+        await #expect(throws: ErroGemini(description: motivo)) { try await avaliar(resposta, status: status) }
+    }
+
+    @Test func semChaveNadaEEnviadoEOMotivoDizComoResolver() async throws {
+        await #expect(throws: ErroGemini(description: "falta a chave do Gemini, que scripts/instalar-assistente.sh grava")) {
+            try await avaliar(chave: { throw TokenAusente(description: "chave do Gemini não encontrada") }, recebeu: { _ in Issue.record("enviou") })
+        }
+    }
+}

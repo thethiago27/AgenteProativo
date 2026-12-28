@@ -25,6 +25,7 @@ struct PainelView: View {
                 Button("Conversar…") { abrir("conversar") }
                 Button("Perguntar…") { abrir("perguntar") }
                 Spacer()
+                Button("Assistente…") { abrir("assistente") }
                 Button("Fontes…") { abrir("fontes") }
             }
             .controlSize(.small)
@@ -146,7 +147,9 @@ private struct PedidoView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(pedido.tarefa).font(.caption).foregroundStyle(.secondary)
+            Text([pedido.repositorio?.description ?? (pedido.conversa == nil ? nil : "Conversa"), pedido.tarefa].compactMap(\.self).joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             if let quem = pedido.quem { Text("Subagente \(quem)").font(.caption.weight(.medium)) }
             Text(pedido.acao).font(.callout.monospaced()).textSelection(.enabled)
             Text(pedido.motivo).font(.caption)

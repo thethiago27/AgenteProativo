@@ -22,6 +22,36 @@ public struct Configuracao: Codable, Sendable {
         public var liberadosNoPerfil: [String]?
     }
 
+    /// Tudo opcional: `"assistente": {}` liga com os valores de fábrica.
+    public struct AjustesDoAssistente: Codable, Sendable {
+        public struct Revisor: Codable, Sendable {
+            /// Modelo do Gemini Decisions que confere cada ação.
+            public var modelo: String?
+            /// De 0 a 1. Abaixo disto, quem decide é você.
+            public var limiar: Double?
+        }
+
+        public struct Iniciativa: Codable, Sendable {
+            public var intervaloEmMinutos: Int?
+            /// "08:00"
+            public var de: String?
+            public var ate: String?
+            public var chamadasPorDia: Int?
+        }
+
+        public struct Rotinas: Codable, Sendable {
+            public var intervaloMinimoEmMinutos: Int?
+            public var execucoesPorDia: Int?
+            public var expiraEmDias: Int?
+        }
+
+        public var revisor: Revisor?
+        /// Os únicos domínios que os comandos do Terminal alcançam: os dos instaladores.
+        public var dominiosDoTerminal: [String]?
+        public var iniciativa: Iniciativa?
+        public var rotinas: Rotinas?
+    }
+
     /// Sem este bloco no `config.json`, o agente trabalha sozinho.
     public struct AjustesDosSubagentes: Codable, Sendable {
         /// Caminho do `codex`. Sem ele, só os modelos do Claude concorrem.
@@ -46,6 +76,8 @@ public struct Configuracao: Codable, Sendable {
     public var dominiosLiberados: [String]
     public var conhecimento: AjustesDoConhecimento?
     public var subagentes: AjustesDosSubagentes?
+    /// Sem este bloco, o chat não alcança o Mac nem a internet, como antes.
+    public var assistente: AjustesDoAssistente?
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
@@ -137,6 +169,47 @@ public struct Configuracao: Codable, Sendable {
             casa: CasaDoCodex(pasta: Self.pasta.appendingPathComponent("codex"), pastasGravaveis: [Self.npm]),
             usoMaximo: usoMaximoDoPlano, log: Self.pasta.appendingPathComponent("codex.log")
         ))
+    }
+
+    // MARK: Assistente
+
+    /// Homebrew, npm e PyPI. Mais nada sai do Terminal do assistente.
+    public static let dominiosDoTerminal = [
+        "formulae.brew.sh", "ghcr.io", "pkg-containers.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
+    ]
+
+    /// Nulo sem o bloco `assistente`, ou com o sandbox desligado: sem ele, um comando alcançaria o Mac inteiro.
+    /// `aprovador` é quem leva os cartões até você.
+    public func acessoAoMac(aprovador: any Aprovador) -> AcessoAoMac? {
+        guard let assistente, sandbox else { return nil }
+        let politica = PoliticaDoAssistente(protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
+        // O Homebrew grava fora da pasta pessoal.
+        let homebrew = ["/opt/homebrew", "/usr/local"].filter { FileManager.default.fileExists(atPath: $0) }
+        let porteiro = Porteiro(
+            politica: politica, aprovador: aprovador, memoria: AprovacoesEmArquivo(arquivo: Self.pasta.appendingPathComponent("aprovacoes.json")),
+            revisor: revisor
+        )
+        return AcessoAoMac(
+            porteiro: porteiro,
+            nativas: ["Read", "Glob", "Grep", "Bash", "Edit", "Write"],
+            sandbox: SandboxDaSessao(
+                // O que roda ao abrir o Terminal ou ligar o Mac muda só pelo Edit, que pergunta sempre. Sem isto, um
+                // comando liberado por molde, ou um script que ele chama, gravaria ali sem você ver.
+                gravaveis: ["~"] + homebrew, semEscrita: PastasProtegidas.semEscrita + PoliticaDoAssistente.inicioPadrao,
+                dominios: assistente.dominiosDoTerminal ?? Self.dominiosDoTerminal,
+                // Cada saída do sandbox é perguntada a você, e nunca fica aprovada.
+                podeSair: true
+            ),
+            casa: NSHomeDirectory(), lixeira: LixeiraDoMac()
+        )
+    }
+
+    /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.
+    public var revisor: RevisorGemini {
+        RevisorGemini(
+            modelo: assistente?.revisor?.modelo ?? RevisorGemini.padrao, limiar: assistente?.revisor?.limiar ?? RevisorGemini.limiarPadrao,
+            chave: CofreDeToken.gemini
+        )
     }
 
     public var catalogo: [ModeloDeSubagente] { subagentes?.modelos ?? ModeloDeSubagente.catalogo }

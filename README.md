@@ -25,13 +25,13 @@ Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagent
 
 ## O que ele faz
 
-| Evento | Reação |
-|---|---|
-| CI falhou no branch principal | Investiga, corrige e abre PR |
-| CI falhou num PR do próprio agente | Corrige no mesmo branch, até 2 tentativas por workflow |
-| Dependência com falha grave ou crítica | Atualiza para a menor versão corrigida |
-| Issue de quem tem acesso ao repositório | O modelo da Apple decide entre agir e avisar |
-| Issue de qualquer outra pessoa | Só avisa. Nunca vira ação |
+| Evento                                      | Reação                                                       |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| CI falhou no branch principal               | Investiga, corrige e abre PR                                 |
+| CI falhou num PR do próprio agente          | Corrige no mesmo branch, até 2 tentativas por workflow       |
+| Dependência com falha grave ou crítica      | Atualiza para a menor versão corrigida                       |
+| Issue de quem tem acesso ao repositório     | O modelo da Apple decide entre agir e avisar                 |
+| Issue de qualquer outra pessoa              | Só avisa. Nunca vira ação                                    |
 | Tarefa que você confirmou em **Conversar…** | Entra na fila sem triagem e segue o mesmo caminho das outras |
 
 ## Quem decide o quê
@@ -45,16 +45,16 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Em **Conversar…**, no menu do app, você fala com o Claude em várias mensagens. Ele consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
+Em **Conversar…**, no menu do app, você fala com o Claude em várias mensagens. Ele conhece o seu [perfil](#perfil), consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
 
-O Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
+Sem o bloco [`assistente`](#assistente) no `config.json`, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
 
-| Ferramenta | O que faz | Limite |
-|---|---|---|
-| `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail nem agenda |
-| `buscar_pessoal` | busca nos e-mails e na agenda | tranca a conversa, como explicado abaixo |
-| `ver_agente` | fila, tarefa atual e histórico | de issues de gente de fora, só o endereço |
-| `propor_tarefa` | mostra um cartão com a tarefa | só para os repositórios do `config.json` |
+| Ferramenta       | O que faz                                          | Limite                                    |
+| ---------------- | -------------------------------------------------- | ----------------------------------------- |
+| `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail nem agenda              |
+| `buscar_pessoal` | busca nos e-mails e na agenda                      | tranca a conversa, como explicado abaixo  |
+| `ver_agente`     | fila, tarefa atual e histórico                     | de issues de gente de fora, só o endereço |
+| `propor_tarefa`  | mostra um cartão com a tarefa                      | só para os repositórios do `config.json`  |
 
 **Tarefas.** Nada é criado até você clicar em **Criar tarefa**. Leia o cartão antes, e mude o que quiser: vale o texto que está nele, e o título aparece no PR. Depois, a tarefa segue as regras de qualquer outra: limite por dia, sandbox, política e PR em rascunho.
 
@@ -63,6 +63,70 @@ O Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramenta
 **O que fica guardado.** As conversas ficam em `~/Library/Application Support/AgenteProativo/chats/`. Não entram no índice, e as tarefas do agente não podem lê-las. Para apagar uma, clique nela com o botão direito. Desconectar o Gmail não apaga conversas que citaram e-mails.
 
 O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `usoMaximoDoPlano`, que existe para o agente não gastar a cota sozinho.
+
+## Assistente
+
+Com o bloco `assistente` no `config.json`, o **Conversar…** passa a alcançar o Mac. Sem ele, o chat continua como acima.
+
+```sh
+scripts/instalar-assistente.sh       # chave do Gemini, que o revisor usa, e o bloco no config.json
+swift run diagnostico revisor        # casos de exemplo: o que o revisor libera em cada limiar
+```
+
+Todos os ajustes são opcionais:
+
+```json
+"assistente": {
+  "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 }
+}
+```
+
+### O Mac
+
+Ele olha sem pedir: lê arquivos, lista pastas, procura e roda comandos que só leem, como `ls`, `cat`, `find`, `mdfind` e `git log`. Fica de fora, em código, o que guarda credenciais ou conversas: `~/.ssh`, `~/.aws`, o Keychain, os históricos do Terminal, os navegadores, o Mail e o Mensagens, as conversas com assistentes e os arquivos do app. Um arquivo com cara de segredo, como `.env` ou `.pem`, também.
+
+Para mudar, apagar, instalar ou enviar algo, ele passa pelo [revisor](#revisor) e, se o revisor não liberar, pede a você: aparece um cartão na conversa, com o motivo, **Permitir** e **Recusar**. Se a janela não estiver na frente, chega uma notificação. Sem resposta em 5 minutos, é não. Para apagar, ele usa a Lixeira, de onde dá para recuperar, com um cartão só para todos os arquivos.
+
+| O que ele pede                                                                                                                                                                                        | Como fica                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Olhar: ler, listar, procurar, `git log`                                                                                                                                                               | livre                                                                     |
+| Mudar: mover, criar, editar, instalar com `brew`, `npm` ou `pip`                                                                                                                                      | o revisor confere e, na dúvida, pergunta. Uma aprovação vale para o molde |
+| Apagar sem a Lixeira (`rm`), enviar (`curl`, `scp`, `git push`), abrir apps, rodar fora do sandbox, mexer no que roda sozinho (`.zshrc`, LaunchAgents, `brew services`, `git config`, ganchos do git) | pergunta sempre                                                           |
+| `sudo`, `security`, `dd`, `diskutil`, mexer nas pastas protegidas ou na pasta do app                                                                                                                  | nunca, nem com a sua aprovação                                            |
+
+Os comandos rodam no sandbox do Claude Code. Eles gravam na pasta pessoal e no Homebrew, nunca nas pastas protegidas, na do app nem no que roda sozinho (`.zshrc` e os outros arquivos do shell, `.gitconfig`, LaunchAgents): esses só mudam pelo Edit, com cartão. A rede só alcança os domínios dos instaladores. Um comando que tente outro domínio vira um cartão com o domínio. O sandbox barra a leitura das pastas protegidas mesmo num comando que a política deixa passar. Com `"sandbox": false` no `config.json`, o assistente não alcança o Mac.
+
+### Permissões
+
+Uma aprovação basta para o mesmo molde: o programa, a operação com as opções e as pastas que ela toca. Aprovar `brew install jq` libera `brew install wget`. Mover de `~/Downloads` para `~/Documents` libera mover outros arquivos entre as mesmas pastas, e editar um arquivo em `~/Documents` libera editar outros ali. Em `~/Library`, onde ficam os dados de todos os apps, o molde desce um nível, como `~/Library/Preferences`.
+
+Só mexer em arquivos (`mv`, `cp`, `mkdir`, `tar`…) e instalar ou remover pacotes (`brew`, `npm`, `pip`…) viram molde. Não viram:
+
+- o que pergunta sempre, da tabela acima, que também não passa pelo revisor;
+- comandos compostos, com `;`, `>`, `&&` ou `$(...)`, em que não dá para saber tudo o que roda;
+- o que roda um código escrito na hora ou muda o Mac de mil jeitos, como `python3`, `sh`, `make`, `npm run` e `defaults write`.
+
+Os dois últimos vão ao revisor toda vez.
+
+A aba **Permissões**, na janela **Assistente…**, mostra cada molde, desde quando vale e quantas vezes passou sem perguntar. **Esquecer** e **Esquecer tudo** fazem ele voltar a perguntar. O histórico fica em `aprovacoes.json`, na pasta do app, que o assistente não lê nem altera.
+
+### Revisor
+
+Uma mudança de molde novo vai ao [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) antes de chegar a você. Ele responde duas perguntas: as suas mensagens pedem esta mudança, com estes alvos? E o pior que ela pode fazer é apagar, tirar dados do Mac, enfraquecer a segurança ou nada disso? Se as duas respostas passam do `limiar`, ela roda sem cartão, mas não vira molde: quem libera de vez é você. Senão, vem o cartão, com o motivo. Sem a chave, sem rede ou com o Gemini fora do ar, também.
+
+O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele leu. Assim, um pedido escondido num e-mail ou num arquivo não consegue convencer o revisor. Ele não recebe o histórico de aprovações: no [estudo da Anthropic](https://www.anthropic.com/engineering/claude-code-auto-mode) sobre um revisor parecido, a maioria das ações perigosas que passaram foi liberada porque algo parecido já tinha sido aprovado. O que pergunta sempre e o que já tem molde não passam por ele.
+
+| Para o Google (Gemini Decisions) | O quê                                                                                                     |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| a ação                           | o comando ou o arquivo, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos     |
+| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos |
+| dois sinais                      | se a conversa leu e-mail ou agenda e se algum alvo fica fora da pasta pessoal                             |
+
+Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. Ele faz uma pergunta ao Gemini por caso, na sua chave.
+
+Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergunta se o Agente Proativo pode.
+
+A conversa nunca fica guardada no Claude Code, só no app.
 
 ## Subagentes
 
@@ -76,10 +140,10 @@ swift run diagnostico roteador       # 20 subtarefas de exemplo: que modelo sai 
 
 Precisa do Codex 0.180.0 e de uma chave do Gemini em projeto com cobrança ativa. Para desligar, tire o bloco `subagentes` do `config.json`.
 
-| Papel | Pode | Ao mesmo tempo |
-|---|---|---|
-| `investigar`, `revisar` | só ler | até 3 |
-| `editar` | ler, editar e rodar comandos | um por vez, e o principal espera |
+| Papel                   | Pode                         | Ao mesmo tempo                   |
+| ----------------------- | ---------------------------- | -------------------------------- |
+| `investigar`, `revisar` | só ler                       | até 3                            |
+| `editar`                | ler, editar e rodar comandos | um por vez, e o principal espera |
 
 São até 6 por tarefa, dentro do mesmo prazo dela. Um subagente não cria outros. Se um não resolver, o principal pode pedir de novo com um modelo mais forte. A tarefa só vira PR se ele tiver lido o relato de quem editou.
 
@@ -94,11 +158,11 @@ O motivo de cada escolha aparece ao passar o mouse sobre o subagente no painel.
 
 ### O que vai para fora
 
-| Para | O que é enviado |
-|---|---|
-| Google (Gemini) | o papel e um resumo de até 300 caracteres da parte, com segredos conhecidos ocultados |
-| OpenAI (Codex) | o pedido completo da parte e o código que o subagente ler |
-| Anthropic (Claude) | o mesmo, quando o escolhido é um Claude |
+| Para               | O que é enviado                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| Google (Gemini)    | o papel e um resumo de até 300 caracteres da parte, com segredos conhecidos ocultados |
+| OpenAI (Codex)     | o pedido completo da parte e o código que o subagente ler                             |
+| Anthropic (Claude) | o mesmo, quando o escolhido é um Claude                                               |
 
 O agente é instruído a não pôr código, nomes nem nada da sua memória no resumo. Isso reduz o risco, não elimina. Se o código de um repositório não pode ir para a OpenAI, use `--sem-gpt`.
 
@@ -124,14 +188,14 @@ No `config.json`, todos opcionais:
 
 Um índice no seu Mac com o que você já resolveu e como gosta de trabalhar. O app o atualiza sozinho, mesmo com o agente pausado.
 
-| O que entra | De onde |
-|---|---|
-| Notas e regras | memória do Claude Code, `CLAUDE.md`, `AGENTS.md`, `.kiro/steering`, perfil aceito |
-| Conversas | Claude Code, Codex e Kiro: só o seu pedido e a resposta final |
-| Projetos | README, `docs/` e os seus commits com explicação, nas pastas em que você conversou com um assistente |
-| Agente | o que ele publicou, concluiu sem mudar ou você desfez |
-| Agenda | app Calendário do Mac, 12 meses para cada lado, sem feriados e aniversários. Só se você permitir |
-| E-mail | Gmail, últimos 12 meses, sem promoções, redes sociais, fóruns, spam e lixeira. Só nas contas que você conectar |
+| O que entra    | De onde                                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| Notas e regras | memória do Claude Code, `CLAUDE.md`, `AGENTS.md`, `.kiro/steering`, a parte de trabalho do perfil              |
+| Conversas      | Claude Code, Codex e Kiro: só o seu pedido e a resposta final                                                  |
+| Projetos       | README, `docs/` e os seus commits com explicação, nas pastas em que você conversou com um assistente           |
+| Agente         | o que ele publicou, concluiu sem mudar ou você desfez                                                          |
+| Agenda         | app Calendário do Mac, 12 meses para cada lado, sem feriados e aniversários. Só se você permitir               |
+| E-mail         | Gmail, últimos 12 meses, sem promoções, redes sociais, fóruns, spam e lixeira. Só nas contas que você conectar |
 
 Segredos com formato conhecido são apagados antes de gravar. A filtragem é por padrão de texto e pode deixar passar algo.
 
@@ -146,15 +210,15 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 
 ### Onde ele é usado, e o que vai para o Claude
 
-| Uso | O que é enviado |
-|---|---|
-| Buscar (CLI ou janela) | nada |
-| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda** |
-| **Conversar…** no app | o que você escrever e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela |
-| Tarefas do agente | até 5 trechos do repositório da tarefa e o perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido |
-| Claude Code, `buscar_memoria` | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda |
-| Claude Code, `buscar_pessoal` | os trechos de e-mail e agenda que ele pedir |
-| Destilar o perfil | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados |
+| Uso                                                   | O que é enviado                                                                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Buscar (CLI ou janela)                                | nada                                                                                                                                                                            |
+| **Perguntar…** no app, botão "Responder com o Claude" | a pergunta, o perfil e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda**                                                                                        |
+| **Conversar…** no app                                 | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela           |
+| Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido |
+| Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                          |
+| Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                     |
+| Destilar o perfil                                     | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados                                                                                     |
 
 Um PR de repositório público pode citar o que o agente leu. Ele é instruído a não copiar, mas revise.
 
@@ -188,13 +252,37 @@ Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a ab
 
 ### Perfil
 
+O que o assistente sabe de você, item por item: gostos, rotina, pessoas importantes, objetivos, o que te irrita e como você trabalha. Fica em `conhecimento/perfil.json`, que só você lê.
+
+Em **Assistente… › Perfil**, no menu do app, você vê cada item e de onde ele veio, corrige, acrescenta, apaga um ou apaga tudo. Texto vazio apaga o item, e um segredo com formato conhecido é ocultado ao gravar. O que você corrige vale a partir da próxima conversa ou tarefa.
+
+**Apresentação.** Com o perfil vazio, a aba começa com cinco perguntas curtas. Depois, sugere o que o Mac já sabe, e só entra o que você marcar:
+
+| De onde                             | O que sugere                                                           | O que sai do Mac                                  |
+| ----------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
+| Agenda, últimos 90 dias             | o que se repete, como rotina, e quem aparece em 3 compromissos ou mais | nada                                              |
+| Notas e conversas com o Claude Code | o mesmo que o `memoria perfil`                                         | o mesmo que o `memoria perfil`, e usa o seu plano |
+
+Confira os textos da agenda antes de marcar: convites são escritos por outras pessoas. Para começar de novo, use **Refazer apresentação**.
+
+**Aprender nas conversas.** Depois de cada resposta em **Conversar…**, ele anota o que você contou sobre você e mostra "Anotei: … · Desfazer". Quem decide é o modelo da Apple, no próprio Mac, e ele só recebe as suas mensagens: nada do que o Claude escreveu ou leu, para um e-mail ou uma página não conseguirem plantar fatos sobre você. Pedidos e perguntas não viram item. Sem a Apple Intelligence, o perfil só muda pela janela. Para conferir com frases de exemplo, sem gastar nada: `swift run diagnostico aprendiz`.
+
+| Vai para                        | O quê                                                                                                      |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Conversar…** e **Perguntar…** | o perfil inteiro                                                                                           |
+| Tarefas do agente e índice      | só a parte de trabalho, porque o PR pode ser público. Assim `buscar_memoria` nunca traz pessoas nem rotina |
+
+A parte de trabalho pode sair das suas notas e conversas com o Claude Code:
+
 ```sh
 swift run memoria perfil previa      # mostra o que seria enviado, sem enviar
 swift run memoria perfil             # gera perfil.proposto.md, usando o seu plano
-swift run memoria perfil aceitar     # só então o agente passa a usar
+swift run memoria perfil aceitar     # troca pela proposta o que veio de uma proposta anterior
 ```
 
-Cada item cita de onde saiu. Leia e edite a proposta antes de aceitar. Não há geração automática.
+Cada item da proposta cita de onde saiu. Leia e edite antes de aceitar. Não há geração automática. Aceitar não mexe no que você escreveu ou corrigiu.
+
+O `perfil.md` das versões anteriores é trazido na primeira leitura, como itens de trabalho, e fica guardado como `perfil.importado.md`.
 
 ### Ajustes e o que fica guardado
 

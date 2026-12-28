@@ -15,6 +15,10 @@ public protocol ArquivoDeChats: Sendable {
 public actor Atendente {
     public enum Atividade: Hashable, Sendable {
         case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo
+        /// O que ele está fazendo no Mac, pronto para mostrar: "Lendo ~/Downloads".
+        case noMac(String)
+        /// Há um cartão esperando a sua aprovação.
+        case esperandoVoce
     }
 
     /// O que a janela mostra.
@@ -52,6 +56,12 @@ public actor Atendente {
     private let escopo: @Sendable (String) async -> String
     private let estadoDoAgente: @Sendable () async -> Estado
     private let criarTarefa: @Sendable (Evento) async throws -> Void
+    /// O perfil inteiro vai em cada sessão nova: uma correção vale a partir da conversa seguinte.
+    private let caderno: Caderno?
+    /// Sem ele, o perfil só muda pela janela.
+    private let aprendiz: (any Aprendiz)?
+    /// Sem ele, o chat não alcança arquivos nem Terminal.
+    private let mac: AcessoAoMac?
     private let prazo: Duration
     private let agora: @Sendable () -> Date
 
@@ -59,6 +69,8 @@ public actor Atendente {
     private var sessoes: [Chat.ID: Sessao] = [:]
     /// Cresce a cada resposta. Uma ferramenta atrasada de uma resposta já interrompida não mexe na seguinte.
     private var vez = 0
+    /// O aprendizado roda depois da resposta, sem segurar a conversa. Um de cada vez.
+    private var aprendendo: Task<Void, Never>?
 
     /// O retrato a cada mudança.
     public nonisolated let mudancas: AsyncStream<Retrato>
@@ -69,8 +81,10 @@ public actor Atendente {
         motor: any MotorDeConversa, buscador: any Buscador, arquivo: any ArquivoDeChats, repositorios: [Repositorio], pasta: URL,
         escopo: @escaping @Sendable (String) async -> String = { $0.lowercased() },
         estadoDoAgente: @escaping @Sendable () async -> Estado, criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
+        caderno: Caderno? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         prazo: Duration = .seconds(300), agora: @escaping @Sendable () -> Date = { .now }
     ) {
+        self.mac = mac
         self.motor = motor
         self.buscador = buscador
         self.arquivo = arquivo
@@ -79,6 +93,8 @@ public actor Atendente {
         self.escopo = escopo
         self.estadoDoAgente = estadoDoAgente
         self.criarTarefa = criarTarefa
+        self.caderno = caderno
+        self.aprendiz = aprendiz
         self.prazo = prazo
         self.agora = agora
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -130,6 +146,28 @@ public actor Atendente {
         }
         if sessoes[id] != nil { citar(id) }
         retrato.respondendo = nil
+        guardar(id)
+        if aviso == nil { aprenderDepois(em: id, resposta: resposta.id) }
+    }
+
+    /// Volta o perfil ao que era antes da anotação, a menos que você já tenha mexido no item.
+    public func desfazer(_ anotacao: Perfil.Item.ID, em id: Chat.ID) async {
+        guard let caderno, let feita = posicao(id).flatMap({ retrato.chats[$0].mensagens.compactMap(\.anotacoes).joined().first { $0.id == anotacao } }),
+              !feita.desfeita
+        else { return }
+        do {
+            let voltou = try await caderno.desfazer(feita)
+            mudar(id) { chat in
+                for mensagem in chat.mensagens.indices {
+                    guard let lugar = chat.mensagens[mensagem].anotacoes?.firstIndex(where: { $0.id == anotacao }) else { continue }
+                    chat.mensagens[mensagem].anotacoes?[lugar].desfeita = true
+                }
+            }
+            if voltou { sessoes[id]?.recados.append("A pessoa desfez a anotação \"\(feita.item.texto)\" no perfil.") }
+            retrato.erro = voltou ? nil : "Você mudou esse item depois, então ele ficou como está. Corrija em Assistente…."
+        } catch {
+            retrato.erro = "Não consegui desfazer: \(error)"
+        }
         guardar(id)
     }
 
@@ -202,8 +240,17 @@ public actor Atendente {
     private func dizer(_ texto: String, em id: Chat.ID, depoisDe anteriores: [Mensagem]) async throws {
         var antes = ""
         if sessoes[id] == nil {
-            let ferramentas = Balcao(chat: id, atendente: self)
-            let nova = try await motor.abrir(instrucoes: Instrucoes.doChat(repositorios: repositorios), pasta: pasta, ferramentas: ferramentas)
+            let ferramentas = Balcao(chat: id, atendente: self, capacidades: mac == nil ? [] : [.mac])
+            let perfil = await caderno?.texto(para: .assistente)
+            let instrucoes = if let mac {
+                Instrucoes.doAssistente(repositorios: repositorios, perfil: perfil, casa: mac.casa)
+            } else {
+                Instrucoes.doChat(repositorios: repositorios, perfil: perfil)
+            }
+            let alcance = mac.map { mac in
+                Alcance(nativas: mac.nativas, sandbox: mac.sandbox) { [weak self] acao in await self?.autorizarNoMac(acao, em: id) ?? false }
+            }
+            let nova = try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: ferramentas, alcance: alcance)
             let conhecidas = anteriores.flatMap(\.fontes).map { ($0.numero, $0) }
             sessoes[id] = Sessao(id: nova, fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }))
             antes = Instrucoes.retomar(anteriores)
@@ -244,13 +291,14 @@ public actor Atendente {
         case .texto(let pedaco):
             retrato.atividade = .escrevendo
             mudarResposta(id) { $0.texto += pedaco }
-        case .ferramenta(let nome):
+        case .ferramenta(let nome, let titulo):
             retrato.atividade = switch nome {
             case "buscar_memoria": .procurando
             case "buscar_pessoal": .lendoPessoal
             case "ver_agente": .vendoAgente
             case "propor_tarefa": .propondo
-            default: .pensando
+            case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
+            default: Self.noMac(nome, titulo: titulo, casa: mac?.casa).map(Atividade.noMac) ?? .pensando
             }
             // O que vier depois da ferramenta é outro parágrafo.
             mudarResposta(id) { if !$0.texto.isEmpty, !$0.texto.hasSuffix("\n\n") { $0.texto += "\n\n" } }
@@ -266,12 +314,121 @@ public actor Atendente {
         }
     }
 
+    // MARK: No Mac
+
+    /// Uma permissão pedida fora de uma resposta em andamento é de uma resposta que já acabou: é não.
+    private func autorizarNoMac(_ acao: Acao, em id: Chat.ID) async -> Bool {
+        await autorizarNoMac([acao], resumo: acao.descricao, em: id)[0]
+    }
+
+    private func autorizarNoMac(_ acoes: [Acao], resumo: String, em id: Chat.ID) async -> [Bool] {
+        guard let mac, retrato.respondendo == id, let chat = posicao(id).map({ retrato.chats[$0] }) else { return acoes.map { _ in false } }
+        // O revisor vê só o que você escreveu: nem as respostas do Claude nem o que as ferramentas trouxeram.
+        let suas = chat.mensagens.filter { $0.autor == .voce }.reversed().map(\.texto)
+        let contexto = Porteiro.Contexto(conversa: id, titulo: chat.titulo, leuPessoal: chat.leuPessoal, intencao: suas) { [weak self] in
+            await self?.esperarVoce(em: id)
+        }
+        return await mac.porteiro.autorizar(acoes, resumo: resumo, pasta: pasta, contexto: contexto)
+    }
+
+    private func esperarVoce(em id: Chat.ID) {
+        guard retrato.respondendo == id else { return }
+        retrato.atividade = .esperandoVoce
+        avisar.yield(retrato)
+    }
+
+    private func moverParaLixeira(_ caminhos: [String], em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let mac else { throw FerramentaIndisponivel() }
+        let completos = caminhos.map { $0 == "~" || $0.hasPrefix("~/") ? mac.casa + $0.dropFirst() : $0 }
+        let resumo = completos.count == 1 ? "Mover \(completos[0]) para a Lixeira"
+            : "Mover \(completos.count) itens para a Lixeira: " + completos.prefix(5).joined(separator: ", ") + (completos.count > 5 ? "…" : "")
+        let liberados = await autorizarNoMac(completos.map { .lixeira(caminho: $0) }, resumo: resumo, em: id)
+        try conferir(vez, id)
+        var (movidos, recusados, falhas) = ([String](), [String](), [String]())
+        for (caminho, liberado) in zip(completos, liberados) {
+            guard liberado else { recusados.append(caminho); continue }
+            do {
+                try mac.lixeira.mover(URL(fileURLWithPath: caminho))
+                movidos.append(caminho)
+            } catch {
+                falhas.append("\(caminho): \(error.localizedDescription)")
+            }
+        }
+        return [
+            movidos.isEmpty ? nil : "Foram para a Lixeira: \(movidos.joined(separator: ", ")).",
+            recusados.isEmpty ? nil : "Não foram, porque a pessoa recusou ou o app não deixa: \(recusados.joined(separator: ", ")).",
+            falhas.isEmpty ? nil : "Falharam: \(falhas.joined(separator: "; ")).",
+        ].compactMap(\.self).joined(separator: "\n")
+    }
+
+    /// O que mostrar enquanto ele usa uma ferramenta do Claude Code, com `~` no lugar da pasta pessoal.
+    static func noMac(_ nome: String, titulo: String?, casa: String?) -> String? {
+        guard let titulo, !titulo.isEmpty else { return nil }
+        func curto(_ texto: String) -> String {
+            let semCasa = casa.map { texto.replacingOccurrences(of: $0, with: "~") } ?? texto
+            let linha = semCasa.split(whereSeparator: \.isNewline).first.map(String.init) ?? semCasa
+            return linha.count > 80 ? linha.prefix(79) + "…" : linha
+        }
+        func depois(_ prefixo: String) -> String { curto(titulo.hasPrefix(prefixo) ? String(titulo.dropFirst(prefixo.count)) : titulo) }
+        return switch nome {
+        case "Read": "Lendo \(depois("Read "))"
+        case "Write": "Gravando \(depois("Write "))"
+        case "Edit": "Editando \(depois("Edit "))"
+        case "Glob", "Grep": "Procurando: \(curto(titulo))"
+        case "Bash": titulo == "Terminal" ? "No Terminal" : "No Terminal: \(curto(titulo))"
+        default: nil
+        }
+    }
+
+    // MARK: Aprender
+
+    /// Quantas falas suas vão junto, para o aprendiz entender a nova.
+    private static let falasDeContexto = 2
+
+    /// Só as suas falas chegam ao aprendiz: o que o Claude escreveu ou leu fica de fora.
+    private func aprenderDepois(em id: Chat.ID, resposta: Mensagem.ID) {
+        guard aprendiz != nil, caderno != nil, let posicao = posicao(id) else { return }
+        let falas = retrato.chats[posicao].mensagens.filter { $0.autor == .voce }.suffix(Self.falasDeContexto + 1).map(\.texto)
+        let anterior = aprendendo
+        aprendendo = Task {
+            await anterior?.value
+            await self.aprender(falas, em: id, resposta: resposta)
+        }
+    }
+
+    private func aprender(_ falas: [String], em id: Chat.ID, resposta: Mensagem.ID) async {
+        guard let aprendiz, let caderno, !falas.isEmpty else { return }
+        do {
+            let fatos = try await aprendiz.aprender(de: falas, pergunta: nil, perfil: try await caderno.atual())
+            let anotacoes = try await caderno.anotar(fatos, origem: .conversa(id: id))
+            guard !anotacoes.isEmpty, posicao(id) != nil else { return }
+            mudar(id) { chat in
+                guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+                chat.mensagens[lugar].anotacoes = (chat.mensagens[lugar].anotacoes ?? []) + anotacoes
+            }
+            // O perfil do prompt é o do começo da sessão.
+            sessoes[id]?.recados.append("Anotei no perfil: " + anotacoes.map { "\"\($0.item.texto)\"" }.joined(separator: ", ") + ".")
+            guardar(id)
+        } catch {
+            // Aprender é um extra: uma falha não muda a conversa.
+        }
+    }
+
+    /// Para os testes: espera o aprendizado em andamento.
+    func aprendido() async { await aprendendo?.value }
+
     // MARK: Ferramentas do Claude
 
     /// Leva as ferramentas de uma conversa ao motor. O Claude não escolhe em qual conversa está.
     private struct Balcao: FerramentasDoChat {
         let chat: Chat.ID
         let atendente: Atendente
+        let capacidades: Set<CapacidadeDoChat>
+
+        func moverParaLixeira(_ caminhos: [String]) async throws -> String {
+            try await atendente.moverParaLixeira(caminhos, em: chat)
+        }
 
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
             try await atendente.buscarMemoria(pergunta, projeto: projeto, limite: limite, em: chat)

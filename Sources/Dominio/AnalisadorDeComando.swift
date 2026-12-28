@@ -24,7 +24,7 @@ enum AnalisadorDeComando {
         "cargo": ["build", "test", "check", "clippy", "fmt"],
         "swift": ["build", "test"],
     ]
-    private static let operadores = CharacterSet(charactersIn: ";|&<>(){}`$\\\n\r")
+    static let operadores = CharacterSet(charactersIn: ";|&<>(){}`$\\\n\r")
 
     static func avaliar(_ texto: String, pasta: URL) -> Veredito {
         guard let etapas = etapas(de: texto) else {
@@ -62,7 +62,7 @@ enum AnalisadorDeComando {
     }
 
     /// `--pre` e `--hostname-bin` executam um programa, e `-z` chama descompactadores.
-    private static func buscaSimples(_ argumentos: [String]) -> Bool {
+    static func buscaSimples(_ argumentos: [String]) -> Bool {
         !argumentos.contains { argumento in
             if argumento.hasPrefix("--") { return ["--pre", "--hostname-bin", "--search-zip"].contains { argumento.hasPrefix($0) } }
             return argumento.hasPrefix("-") && argumento.contains("z")
@@ -97,9 +97,35 @@ enum AnalisadorDeComando {
         return Caminhos.relativo(valor, a: pasta) != nil
     }
 
+    /// Sem o comentário: do `#` que começa uma palavra, fora de aspas, até o fim. Vale para uma linha só.
+    static func semComentario(_ texto: String) -> String {
+        var aspas: Character?
+        var escapado = false
+        var comecoDePalavra = true
+        for posicao in texto.indices {
+            let caractere = texto[posicao]
+            // `\ ` e `\#` são texto: nem separam palavras nem começam comentário.
+            let literal = escapado
+            escapado = false
+            if !literal {
+                if caractere == "\\", aspas != "'" {
+                    escapado = true
+                } else if let abertas = aspas {
+                    if caractere == abertas { aspas = nil }
+                } else if caractere == "'" || caractere == "\"" {
+                    aspas = caractere
+                } else if caractere == "#", comecoDePalavra {
+                    return texto[..<posicao].trimmingCharacters(in: .whitespaces)
+                }
+            }
+            comecoDePalavra = !literal && !escapado && aspas == nil && (caractere.isWhitespace || caractere == "|" || caractere == "&")
+        }
+        return texto
+    }
+
     /// Divide em comandos ligados por `&&` ou `|`, cada um em palavras. Nulo quando há qualquer outra coisa que
     /// o shell interpretaria: nesse caso, o que está escrito não é o que vai rodar.
-    private static func etapas(de texto: String) -> [[String]]? {
+    static func etapas(de texto: String) -> [[String]]? {
         var etapas: [[String]] = []
         var palavras: [String] = []
         var atual = ""

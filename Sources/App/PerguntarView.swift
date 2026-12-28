@@ -48,8 +48,9 @@ final class Pergunta {
         let pergunta = perguntada
         comecar(.respondendo) {
             // Motor próprio: não disputa a conexão com uma tarefa do agente.
+            let perfil = Painel.perfil(para: .assistente)
             let resposta = try await Configuracao.carregar().comMotorAvulso { motor, pasta in
-                try await Conversa.responder(pergunta, com: achados, motor: motor, em: pasta)
+                try await Conversa.responder(pergunta, com: achados, perfil: perfil, motor: motor, em: pasta)
             }
             return { self.resposta = resposta }
         }

@@ -148,17 +148,21 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
 
     // MARK: Conversa
 
-    public func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat) async throws -> String {
+    public func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat, alcance: Alcance?) async throws -> String {
         do {
             let conexao = try await conectar()
             _ = try await conferirConta(conexao)
             try await conferirUso(conexao)
             let servidor = UUID().uuidString
-            servidores[servidor] = ServidorDoChat(ferramentas: ferramentas)
+            let doChat = ServidorDoChat(ferramentas: ferramentas)
+            servidores[servidor] = doChat
             do {
-                let tarefa = Tarefa(instrucoes: "", pasta: pasta, ferramentas: [])
+                let tarefa = Tarefa(
+                    instrucoes: "", pasta: pasta, ferramentas: alcance?.nativas ?? [], guardarSessao: false, sandbox: alcance?.sandbox
+                )
                 let id = try await abrirSessao(conexao, tarefa, servidor: (servidor, ServidorDoChat.nome), sistema: instrucoes)
-                sessoes[id] = Sessao(autorizar: { _ in false }, doApp: ServidorDoChat.ferramentas, conversa: (conexao, servidor))
+                let autorizar: @Sendable (Acao) async -> Bool = alcance?.autorizar ?? { @Sendable _ in false }
+                sessoes[id] = Sessao(autorizar: autorizar, doApp: doChat.nomesNaSessao, conversa: (conexao, servidor))
                 return id
             } catch {
                 servidores[servidor] = nil
@@ -275,22 +279,25 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             "maxTurns": 80,
         ]
         // Só conversa: pode ter trecho de e-mail, e o Claude Code guardaria uma cópia em ~/.claude/projects.
-        if ferramentas.isEmpty { opcoes["persistSession"] = false }
+        if ferramentas.isEmpty || !tarefa.guardarSessao { opcoes["persistSession"] = false }
         if let esforco = tarefa.esforco { opcoes["effort"] = .texto(esforco.rawValue) }
         if ajustes.sandbox {
+            let daSessao = tarefa.sandbox
+            var arquivos: [String: JSON] = [
+                "denyRead": .lista(PastasProtegidas.lista.map(JSON.texto)),
+                "allowWrite": .lista((ajustes.pastasGravaveis.map(\.path) + (daSessao?.gravaveis ?? [])).map(JSON.texto)),
+            ]
+            if let semEscrita = daSessao?.semEscrita, !semEscrita.isEmpty { arquivos["denyWrite"] = .lista(semEscrita.map(JSON.texto)) }
             opcoes["sandbox"] = [
                 "enabled": true,
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": false,
-                "allowUnsandboxedCommands": false,
+                "allowUnsandboxedCommands": .logico(daSessao?.podeSair ?? false),
                 "network": [
-                    "allowedDomains": .lista(ajustes.dominiosLiberados.map(JSON.texto)),
+                    "allowedDomains": .lista((daSessao?.dominios ?? ajustes.dominiosLiberados).map(JSON.texto)),
                     "allowLocalBinding": true,
                 ],
-                "filesystem": [
-                    "denyRead": .lista(PastasProtegidas.lista.map(JSON.texto)),
-                    "allowWrite": .lista(ajustes.pastasGravaveis.map { .texto($0.path) }),
-                ],
+                "filesystem": .objeto(arquivos),
             ]
         }
         return .objeto(opcoes)
@@ -346,7 +353,11 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             // Só o texto depois da última ferramenta é o resumo.
             sessoes[id]?.texto = ""
             let nome = novidade["_meta"]["claudeCode"]["toolName"].comoTexto ?? ""
-            sessoes[id]?.aoReceber?(.ferramenta(nome.components(separatedBy: "__").last ?? nome))
+            sessoes[id]?.aoReceber?(.ferramenta(nome.components(separatedBy: "__").last ?? nome, titulo: novidade["title"].comoTexto))
+        case "tool_call_update":
+            // O primeiro aviso sai com a entrada ainda chegando. O título completo vem depois.
+            guard let titulo = novidade["title"].comoTexto, let nome = novidade["_meta"]["claudeCode"]["toolName"].comoTexto else { return }
+            sessoes[id]?.aoReceber?(.ferramenta(nome.components(separatedBy: "__").last ?? nome, titulo: titulo))
         default: break
         }
     }
@@ -381,7 +392,11 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
         let entrada = chamada["rawInput"]
         let caminho = entrada["file_path"].comoTexto ?? entrada["path"].comoTexto
         switch ferramenta {
-        case "Bash": return entrada["command"].comoTexto.map(Acao.comando) ?? .outra(ferramenta: "Bash sem comando")
+        case "Bash":
+            guard let comando = entrada["command"].comoTexto else { return .outra(ferramenta: "Bash sem comando") }
+            return entrada["dangerouslyDisableSandbox"].comoLogico == true ? .comandoForaDoSandbox(comando) : .comando(comando)
+        // O sandbox pergunta antes de um comando alcançar um domínio fora da lista.
+        case "SandboxNetworkAccess": return entrada["host"].comoTexto.map { .rede(host: $0) } ?? .outra(ferramenta: ferramenta)
         case "Edit", "Write": return caminho.map { .edicao(caminho: $0) } ?? .outra(ferramenta: ferramenta)
         case "Read", "Glob", "Grep": return .leitura(caminho: caminho ?? ".")
         default: return .outra(ferramenta: ferramenta)

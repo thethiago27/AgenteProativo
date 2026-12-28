@@ -25,7 +25,8 @@ let package = Package(
         // Indexa e busca o seu conhecimento local pela linha de comando.
         .executableTarget(name: "memoria", dependencies: ["Dominio", "Aplicacao", "Infra"], path: "Sources/Memoria"),
         // Confere login, modo de permissão, uso do plano e GitHub, sem gastar limite.
-        .executableTarget(name: "diagnostico", dependencies: ["Infra", "TriagemApple"], path: "Sources/Diagnostico"),
+        // Os casos do `diagnostico revisor` são lidos da pasta do código, ao lado dele.
+        .executableTarget(name: "diagnostico", dependencies: ["Infra", "TriagemApple"], path: "Sources/Diagnostico", exclude: ["casos-do-revisor.json"]),
         .testTarget(name: "NucleoTests", dependencies: ["Dominio", "Aplicacao"]),
         .testTarget(name: "AdaptadorTests", dependencies: ["Dominio", "Aplicacao", "Infra"], exclude: ["servidor-falso.mjs", "openai-falsa.mjs"]),
     ]

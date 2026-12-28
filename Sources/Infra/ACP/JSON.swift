@@ -15,6 +15,7 @@ public enum JSON: Hashable, Sendable {
 
     var comoTexto: String? { if case .texto(let valor) = self { valor } else { nil } }
     var comoNumero: Double? { if case .numero(let valor) = self { valor } else { nil } }
+    var comoLogico: Bool? { if case .logico(let valor) = self { valor } else { nil } }
     var comoLista: [JSON] { if case .lista(let valor) = self { valor } else { [] } }
 }
 

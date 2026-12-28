@@ -5,51 +5,25 @@ import Foundation
 import FoundationNetworking
 #endif
 
-public struct ErroGemini: Error, Hashable, CustomStringConvertible {
-    public let description: String
-}
-
 /// Pergunta ao Gemini Decisions qual modelo combina com uma subtarefa. Ele só pontua opções, não gera texto.
 ///
 /// Saem daqui o papel e o resumo da subtarefa, com segredos ocultados. As instruções completas nunca são enviadas.
 public struct DecisorGemini: DecisorDeModelo {
     public static let padrao = "gemini-decision-1"
-    private static let endereco = URL(string: "https://generativelanguage.googleapis.com/v1beta/decisions")!
 
     private let modelo: String
-    private let chave: @Sendable () throws -> String
-    private let enviar: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let cliente: ClienteGemini
 
     public init(
         modelo: String = padrao, chave: @escaping @Sendable () throws -> String,
         enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
     ) {
         self.modelo = modelo
-        self.chave = chave
-        self.enviar = enviar
+        cliente = ClienteGemini(chave: chave, enviar: enviar)
     }
 
     public func opinar(_ subtarefa: Subtarefa, entre candidatos: [ModeloDeSubagente]) async throws -> Parecer {
-        var pedido = URLRequest(url: Self.endereco, timeoutInterval: 10)
-        pedido.httpMethod = "POST"
-        pedido.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        pedido.setValue(try chave(), forHTTPHeaderField: "x-goog-api-key")
-        pedido.httpBody = try JSONEncoder().encode(corpo(subtarefa, candidatos))
-
-        let (dados, resposta): (Data, URLResponse)
-        do {
-            (dados, resposta) = try await enviar(pedido)
-        } catch let erro as URLError where erro.code == .cancelled {
-            throw CancellationError()
-        } catch let erro as URLError {
-            throw ErroGemini(description: "sem conexão (\(erro.code.rawValue))")
-        }
-        let json = (try? JSONDecoder().decode(JSON.self, from: dados)) ?? .nulo
-        let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw ErroGemini(description: "HTTP \(status): \((json["error"]["message"].comoTexto ?? "sem detalhe").prefix(200))")
-        }
-        return try Self.ler(json, candidatos)
+        try Self.ler(try await cliente.decidir(corpo(subtarefa, candidatos)), candidatos)
     }
 
     // MARK: Pedido e resposta
@@ -89,7 +63,6 @@ public struct DecisorGemini: DecisorDeModelo {
     }
 
     static func ler(_ json: JSON, _ candidatos: [ModeloDeSubagente]) throws -> Parecer {
-        if let motivo = json["prompt_feedback"]["block_reason"].comoTexto { throw ErroGemini(description: "bloqueado (\(motivo))") }
         let (escolha, dificuldade) = (json["answers"]["modelo"], json["answers"]["dificuldade"])
         guard let modelo = escolha["choice"].comoTexto, candidatos.contains(where: { $0.id == modelo }),
               let confianca = escolha["confidence"].comoNumero, let nota = dificuldade["score"].comoNumero

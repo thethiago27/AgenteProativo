@@ -73,6 +73,9 @@ struct ConversarView: View {
                     ForEach(chat.mensagens) { mensagem in
                         MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
                     }
+                    ForEach(painel.pedidos.filter { $0.conversa == chat.id }) { pedido in
+                        PedidoNaConversaView(pedido: pedido) { painel.responder(pedido, $0) }
+                    }
                     if conversas.respondendoAqui {
                         HStack {
                             ProgressView().controlSize(.small)
@@ -105,6 +108,8 @@ struct ConversarView: View {
         case .lendoPessoal: "Lendo e-mail e agenda"
         case .vendoAgente: "Vendo o que o agente fez"
         case .propondo: "Montando a tarefa"
+        case .noMac(let texto): texto
+        case .esperandoVoce: "Esperando você aprovar"
         }
     }
 
@@ -157,9 +162,57 @@ private struct MensagemView: View {
                 if let aviso = mensagem.aviso {
                     Label(aviso, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
+                ForEach(mensagem.anotacoes ?? []) { anotacao in
+                    AnotacaoView(anotacao: anotacao) { conversas.desfazer(anotacao) }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// O que ele quer fazer no Mac e precisa do seu sim. Sem resposta em 5 minutos, é não.
+private struct PedidoNaConversaView: View {
+    let pedido: Pedido
+    let responder: (Resposta) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Posso fazer isto?", systemImage: "hand.raised").font(.callout.weight(.medium))
+            Text(pedido.acao).font(.callout.monospaced()).textSelection(.enabled)
+            Text(pedido.motivo).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button("Permitir") { responder(.aprovado) }.buttonStyle(.borderedProminent)
+                Button("Recusar") { responder(.recusado) }
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
+    }
+}
+
+/// O que ele anotou no perfil com o que você contou. Desfazer volta o item ao que era.
+private struct AnotacaoView: View {
+    let anotacao: Perfil.Anotacao
+    let desfazer: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "person.text.rectangle").foregroundStyle(.secondary)
+            Text("Anotei: \(anotacao.item.texto) (\(anotacao.item.categoria.titulo.lowercased()))")
+                .strikethrough(anotacao.desfeita)
+                .foregroundStyle(.secondary)
+            if anotacao.desfeita {
+                Text("· Desfeito").foregroundStyle(.tertiary)
+            } else {
+                Text("·").foregroundStyle(.secondary)
+                Button("Desfazer", action: desfazer).buttonStyle(.link)
+            }
+        }
+        .font(.caption)
+        .help(anotacao.antes.map { "Antes: \($0.texto)" } ?? "Item novo no perfil")
     }
 }
 

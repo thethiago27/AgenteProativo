@@ -21,10 +21,14 @@ public struct Tarefa: Sendable {
     public let somenteLeitura: Bool
     /// Quem ele pode despachar. Só o agente principal tem uma.
     public let equipe: Equipe?
+    /// Falso não deixa cópia da conversa em `~/.claude/projects`. Uma sessão sem ferramentas nunca deixa.
+    public let guardarSessao: Bool
+    /// Nulo usa o do motor: grava só na pasta da tarefa e alcança só os domínios do `config.json`.
+    public let sandbox: SandboxDaSessao?
 
     public init(
         instrucoes: String, pasta: URL, ferramentas: [String]? = nil, modelo: String? = nil, esforco: Esforco? = nil,
-        somenteLeitura: Bool = false, equipe: Equipe? = nil
+        somenteLeitura: Bool = false, equipe: Equipe? = nil, guardarSessao: Bool = true, sandbox: SandboxDaSessao? = nil
     ) {
         self.instrucoes = instrucoes
         self.pasta = pasta
@@ -33,6 +37,28 @@ public struct Tarefa: Sendable {
         self.esforco = esforco
         self.somenteLeitura = somenteLeitura
         self.equipe = equipe
+        self.guardarSessao = guardarSessao
+        self.sandbox = sandbox
+    }
+}
+
+/// O sandbox de uma sessão que mexe fora da pasta dela. Ele limita só os comandos do Terminal: ler e editar arquivos
+/// passa pelo `autorizar`.
+public struct SandboxDaSessao: Hashable, Sendable {
+    /// Onde os comandos gravam, além da pasta da sessão.
+    public var gravaveis: [String]
+    /// Onde nenhum comando grava, mesmo dentro das graváveis. Aceita `~`.
+    public var semEscrita: [String]
+    /// Os únicos domínios que os comandos alcançam.
+    public var dominios: [String]
+    /// Um comando pode pedir para rodar sem o sandbox. O pedido chega ao `autorizar` como `Acao.comandoForaDoSandbox`.
+    public var podeSair: Bool
+
+    public init(gravaveis: [String] = [], semEscrita: [String] = [], dominios: [String] = [], podeSair: Bool = false) {
+        self.gravaveis = gravaveis
+        self.semEscrita = semEscrita
+        self.dominios = dominios
+        self.podeSair = podeSair
     }
 }
 
@@ -51,8 +77,9 @@ public protocol MotorDeSubagentes: MotorDeAgente {
 /// O que chega enquanto o Claude responde numa conversa.
 public enum Novidade: Hashable, Sendable {
     case texto(String)
-    /// Começou a usar uma ferramenta, pelo nome curto.
-    case ferramenta(String)
+    /// Está usando uma ferramenta, pelo nome curto. `titulo` é o que ela faz, como "Read ~/Downloads". Chega de novo
+    /// quando o título fica completo.
+    case ferramenta(String, titulo: String? = nil)
 }
 
 /// A sessão não existe mais: o processo caiu ou foi encerrado. Abra outra e conte de novo o que foi dito.
@@ -61,10 +88,26 @@ public struct SessaoPerdida: Error, Hashable, CustomStringConvertible {
     public init() {}
 }
 
+/// O que uma conversa alcança além das ferramentas do app: arquivos e Terminal do Mac.
+public struct Alcance: Sendable {
+    /// Do Claude Code, como `Read` e `Bash`. As da internet ficam de fora: quem abre páginas é o app.
+    public var nativas: [String]
+    public var sandbox: SandboxDaSessao?
+    /// Consultado a cada ferramenta nativa que pede permissão.
+    public var autorizar: @Sendable (Acao) async -> Bool
+
+    public init(nativas: [String], sandbox: SandboxDaSessao?, autorizar: @escaping @Sendable (Acao) async -> Bool) {
+        self.nativas = nativas
+        self.sandbox = sandbox
+        self.autorizar = autorizar
+    }
+}
+
 /// Uma conversa de várias mensagens. O modelo só alcança as ferramentas entregues ao abrir.
 public protocol MotorDeConversa: Sendable {
-    /// Devolve o id da sessão, que vale até `fechar` ou `encerrar`.
-    func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat) async throws -> String
+    /// Devolve o id da sessão, que vale até `fechar` ou `encerrar`. Sem `alcance`, só as ferramentas do app.
+    /// A conversa nunca fica guardada no Claude Code: pode ter e-mail, e o app já guarda a dele.
+    func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat, alcance: Alcance?) async throws -> String
     /// Volta quando a resposta termina. Cancelar a tarefa interrompe a resposta, e a sessão continua valendo.
     func dizer(_ texto: String, em sessao: String, aoReceber: @escaping @Sendable (Novidade) -> Void) async throws
     func fechar(_ sessao: String) async
@@ -74,10 +117,29 @@ public protocol MotorDeConversa: Sendable {
 
 /// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
 public protocol FerramentasDoChat: Sendable {
+    /// O que esta conversa alcança além das quatro de sempre. Cada uma acrescenta ferramentas.
+    var capacidades: Set<CapacidadeDoChat> { get }
     func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String
     func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String
     func verAgente() async throws -> String
     func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String
+    /// Só com `.mac`.
+    func moverParaLixeira(_ caminhos: [String]) async throws -> String
+}
+
+public enum CapacidadeDoChat: Hashable, Sendable {
+    /// Arquivos e Terminal do Mac, com a Lixeira.
+    case mac
+}
+
+public struct FerramentaIndisponivel: Error, CustomStringConvertible {
+    public let description = "Esta ferramenta não está ligada nesta conversa."
+    public init() {}
+}
+
+extension FerramentasDoChat {
+    public var capacidades: Set<CapacidadeDoChat> { [] }
+    public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
 }
 
 public struct Parecer: Hashable, Sendable {
@@ -139,16 +201,24 @@ public protocol Oficina: Sendable {
 
 public struct Pedido: Hashable, Identifiable, Sendable {
     public let id: UUID
-    public let repositorio: Repositorio
+    /// O da tarefa. Nulo quando quem pede é o assistente, numa conversa.
+    public let repositorio: Repositorio?
+    /// A conversa em que o pedido aparece, como um cartão.
+    public let conversa: Chat.ID?
+    /// O título da tarefa ou da conversa.
     public let tarefa: String
     public let acao: String
     public let motivo: String
     /// O subagente que pediu. Nulo quando é o agente principal.
     public let quem: String?
 
-    public init(id: UUID = UUID(), repositorio: Repositorio, tarefa: String, acao: String, motivo: String, quem: String? = nil) {
+    public init(
+        id: UUID = UUID(), repositorio: Repositorio? = nil, conversa: Chat.ID? = nil, tarefa: String, acao: String, motivo: String,
+        quem: String? = nil
+    ) {
         self.id = id
         self.repositorio = repositorio
+        self.conversa = conversa
         self.tarefa = tarefa
         self.acao = acao
         self.motivo = motivo

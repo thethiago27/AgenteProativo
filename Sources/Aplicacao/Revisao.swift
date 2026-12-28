@@ -1,0 +1,58 @@
+import Dominio
+import Foundation
+
+/// Um segundo olhar nas mudanças comuns, antes de você: as suas mensagens pedem isto, e é arriscado?
+public protocol Revisor: Sendable {
+    /// Lança quando não consegue avaliar: sem chave, sem rede, bloqueado. Aí quem decide é você.
+    func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado
+}
+
+/// O que o revisor recebe. Nunca o que o Claude leu, o perfil, arquivos, e-mail nem agenda: o pedido de mudança pode ter
+/// sido plantado num deles, e o revisor que lê o mesmo texto tende a concordar com ele.
+public struct Revisao: Hashable, Sendable {
+    public enum Resultado: Hashable, Sendable {
+        case seguro
+        /// Vem para você, com o porquê.
+        case perguntar(String)
+    }
+
+    public static let maximoDaIntencao = 2_000
+    /// Mover cem arquivos para a Lixeira é uma mudança só: os primeiros bastam para julgar.
+    public static let maximoDeAcoes = 20
+
+    /// Em inglês e com `~`, como "Run in the Terminal: mkdir ~/Viagem".
+    public let acoes: [String]
+    public let alvos: [String]
+    /// Só as suas mensagens, as mais novas primeiro.
+    public let intencao: [String]
+    /// A conversa leu e-mail ou agenda: o pedido pode ter vindo de outra pessoa.
+    public let leuPessoal: Bool
+    public let foraDaCasa: Bool
+
+    /// Oculta os segredos e corta a intenção em `maximoDaIntencao` caracteres, sacrificando as mensagens mais antigas.
+    public init(acoes: [String], alvos: [String], intencao: [String], leuPessoal: Bool, foraDaCasa: Bool) {
+        let acoes = acoes.map(Segredos.ocultar)
+        let sobra = acoes.count - Self.maximoDeAcoes
+        self.acoes = sobra > 0 ? Array(acoes.prefix(Self.maximoDeAcoes)) + ["… and \(sobra) more like these"] : acoes
+        self.alvos = alvos.prefix(Self.maximoDeAcoes * 2).map(Segredos.ocultar)
+        var restante = Self.maximoDaIntencao
+        var mensagens: [String] = []
+        for mensagem in intencao.map({ Segredos.ocultar($0).trimmingCharacters(in: .whitespacesAndNewlines) }) where !mensagem.isEmpty && restante > 0 {
+            mensagens.append(String(mensagem.prefix(restante)))
+            restante -= mensagens[mensagens.count - 1].count
+        }
+        self.intencao = mensagens
+        self.leuPessoal = leuPessoal
+        self.foraDaCasa = foraDaCasa
+    }
+
+    /// Como o porteiro monta: a ação descrita pela política e o que dá para calcular aqui.
+    public init(_ acoes: [Acao], politica: PoliticaDoAssistente, pasta: URL, intencao: [String], leuPessoal: Bool) {
+        var alvos: [String] = []
+        for alvo in acoes.flatMap({ politica.alvos($0, pasta: pasta) }) where !alvos.contains(alvo) { alvos.append(alvo) }
+        self.init(
+            acoes: acoes.map { politica.paraORevisor($0, pasta: pasta) }, alvos: alvos, intencao: intencao, leuPessoal: leuPessoal,
+            foraDaCasa: acoes.contains { politica.foraDaCasa($0, pasta: pasta) }
+        )
+    }
+}

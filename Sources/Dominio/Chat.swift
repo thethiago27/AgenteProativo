@@ -73,6 +73,8 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var propostas: [Proposta] = []
     /// Por que a resposta não chegou ao fim. Nulo quando chegou.
     public var aviso: String?
+    /// O que o assistente anotou no perfil depois desta resposta. Opcional para abrir conversas de versões antigas.
+    public var anotacoes: [Perfil.Anotacao]?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id
