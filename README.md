@@ -28,7 +28,7 @@ Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagent
 ## As telas
 
 - **Agente Proativo** é a janela principal, onde você [conversa](#conversar). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta o [perfil](#perfil), as [fontes](#e-mail-e-agenda), o que está na [memória](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
+- **Ajustes** (⌘,) junta a [memória e a personalidade](#memória-e-personalidade), as [fontes](#e-mail-e-agenda), o que está no [índice](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
@@ -55,7 +55,7 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Na janela principal, você fala com o Claude em várias mensagens. Ele conhece o seu [perfil](#perfil), consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
+Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
 
 Sem o bloco [`assistente`](#assistente) no `config.json`, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
 
@@ -76,7 +76,7 @@ O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `us
 
 ## Assistente
 
-Com o bloco `assistente` no `config.json`, a conversa passa a alcançar o Mac e a internet, a criar [rotinas](#rotinas) e, se você quiser, a [tomar a iniciativa](#iniciativa). Sem ele, o chat continua como acima. O que ele sabe de você está no [perfil](#perfil).
+Com o bloco `assistente` no `config.json`, a conversa passa a alcançar o Mac e a internet, a criar [rotinas](#rotinas) e, se você quiser, a [tomar a iniciativa](#iniciativa). Sem ele, o chat continua como acima. A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](#memória-e-personalidade).
 
 ```sh
 scripts/instalar-assistente.sh       # chave do Gemini, que o revisor usa, e o bloco no config.json
@@ -247,7 +247,9 @@ Depois de mudar o `config.json`, reabra o app.
 | A iniciativa                 | **Ajustes** › **Iniciativa**                                                                                                 |
 | Uma rotina                   | **Pausar** ou **Apagar**, em **Ajustes** › **Rotinas**                                                                       |
 | O que ele faz sem perguntar  | **Esquecer tudo**, em **Ajustes** › **Permissões**. O que o revisor achar seguro ainda passa: sem a chave do Gemini, nem isso |
-| O que ele sabe de você       | apague um item ou tudo, em **Ajustes** › **Perfil**                                                                          |
+| O que ele sabe de você       | edite ou use **Apagar memória…**, em **Ajustes** › **Memória**                                                               |
+| Atualização automática da memória | ponha `"personalidade": { "atualizarMemoria": false }` no `config.json`                                                 |
+| Ajuste automático da personalidade | ponha `"personalidade": { "mudarAlma": false }` no `config.json`                                                       |
 | O Gmail                      | **Desconectar**, em **Ajustes** › **Fontes**                                                                                 |
 | A agenda, as pastas e avisos | Ajustes do Sistema do macOS, em Privacidade e Segurança ou em Notificações                                                   |
 
@@ -257,7 +259,7 @@ Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os
 
 | Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Anthropic (Claude)           | o que você escreve, o perfil e tudo o que o Claude ler para responder: memória, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código e a parte de trabalho do perfil | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas e na iniciativa     |
+| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md` e tudo o que o Claude ler para responder: memória, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código e só as seções de trabalho do `MEMORIA.md` (nunca `SOUL.md`). Na consolidação e na revisão da personalidade, as conversas novas (e as Leituras só na consolidação da memória) | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, na iniciativa, no Consolidador e no Lapidador |
 | Google (Gemini Decisions)    | a ação e as suas mensagens, para o [revisor](#revisor), o texto que chega da internet e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes)                                | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
 | OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem                                                                                                  | com o login do ChatGPT                                                               |
 | O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login                                                                                                                                    | quando ele abre uma página                                                           |
@@ -348,7 +350,7 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 
 ### O que está guardado
 
-A aba **Memória**, em **Ajustes**, mostra quantas coisas há de cada tipo e a lista delas, da mais nova para a mais antiga, com a data, o projeto e o arquivo de origem. Os e-mails e a agenda aparecem só com o título e a data. Ela não mostra o texto nem tem busca: quem consulta o conteúdo é o modelo, quando você conversa. **Conferir agora** relê o que mudou.
+A aba **Índice**, em **Ajustes**, mostra quantas coisas há de cada tipo e a lista delas, da mais nova para a mais antiga, com a data, o projeto e o arquivo de origem. Os e-mails e a agenda aparecem só com o título e a data. Ela não mostra o texto nem tem busca: quem consulta o conteúdo é o modelo, quando você conversa. **Conferir agora** relê o que mudou.
 
 ### Onde ele é usado, e o que vai para o Claude
 
@@ -391,39 +393,42 @@ Depois que uma sessão do Claude Code lê e-mail ou agenda, o resto dela não en
 
 Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a abrir o índice novo.
 
-### Perfil
+### Memória e Personalidade
 
-O que o assistente sabe de você, item por item: gostos, rotina, pessoas importantes, objetivos, o que te irrita e como você trabalha. Fica em `conhecimento/perfil.json`, que só você lê.
+Dois arquivos em Markdown, em `~/Library/Application Support/AgenteProativo/conhecimento/` (permissão 0600, fora do alcance das ferramentas do assistente e do sandbox), entram no começo de cada conversa:
 
-Em **Ajustes** › **Perfil**, você vê cada item e de onde ele veio, corrige, acrescenta, apaga um ou apaga tudo. Texto vazio apaga o item, e um segredo com formato conhecido é ocultado ao gravar. O que você corrige vale a partir da próxima conversa ou tarefa.
+- **`MEMORIA.md`**: tudo o que o assistente sabe de você — Fatos, Gostos, O que irrita, Rotina, Pessoas importantes, Objetivos, Compromissos, Trabalho e "Trabalho, das suas notas". Substitui o `perfil.json`.
+- **`SOUL.md`**: a personalidade do assistente — Fixo, Princípios, Jeito de falar e Limites. As regras de segurança do app sempre valem mais do que o `SOUL.md`. A seção **Fixo** só você muda.
 
-**Apresentação.** Com o perfil vazio, a aba começa com cinco perguntas curtas. Depois, sugere o que o Mac já sabe, e só entra o que você marcar:
+Em **Ajustes** › **Memória** e **Ajustes** › **Personalidade**, você vê e edita os arquivos inteiros, abre no seu editor padrão com **Abrir no editor**, acompanha as mudanças recentes com **Desfazer** e, na aba Personalidade, pode voltar a qualquer uma das últimas 30 versões (**Voltar a esta versão**). Se o arquivo mudou no disco enquanto você editava, salvar oferece **Recarregar** ou **Sobrescrever** sem perder nada. Todas as mudanças automáticas mexem por tópico e preservam o resto do arquivo byte a byte.
 
-| De onde                             | O que sugere                                                           | O que sai do Mac                                  |
-| ----------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| Agenda, últimos 90 dias             | o que se repete, como rotina, e quem aparece em 3 compromissos ou mais | nada                                              |
-| Notas e conversas com o Claude Code | o mesmo que o `memoria perfil`                                         | o mesmo que o `memoria perfil`, e usa o seu plano |
+**Apresentação.** Enquanto o `MEMORIA.md` não tem nenhum tópico, a aba Memória começa com cinco perguntas curtas e sugestões da agenda e das notas. Para repetir, use **Refazer apresentação**. **Apagar memória…** volta ao modelo inicial, limpa o histórico de versões e descarta as leituras em memória.
 
-Confira os textos da agenda antes de marcar: convites são escritos por outras pessoas. Para começar de novo, use **Refazer apresentação**.
+**Aprender nas conversas e Consolidador.** Depois de cada resposta, o modelo da Apple anota fatos rápidos no próprio Mac ("Anotei: … · Desfazer"). Depois que a conversa fica parada (Descanso) ou quando o app abre, o **Consolidador** pede ao Claude (respeitando `usoMaximoDoPlano`, sem ferramentas) mudanças em JSON para atualizar o `MEMORIA.md` a partir das mensagens, decisões em cartões e leituras da conversa (guardadas só na memória, até 30.000 caracteres). Fatos vindos de leitura recebem procedência (`Isso veio de …, registrado em …`) e nunca entram nas seções de trabalho; `"Trabalho, das suas notas"` é intocável; conversas que leram texto suspeito enviam só as suas mensagens. Acima de 12.000 caracteres ele pede para condensar tópicos parecidos e remover vencidos.
 
-**Aprender nas conversas.** Depois de cada resposta numa conversa, ele anota o que você contou sobre você e mostra "Anotei: … · Desfazer". Quem decide é o modelo da Apple, no próprio Mac, e ele só recebe as suas mensagens: nada do que o Claude escreveu ou leu, para um e-mail ou uma página não conseguirem plantar fatos sobre você. Pedidos e perguntas não viram item. Sem a Apple Intelligence, o perfil só muda pela janela. Para conferir com frases de exemplo, sem gastar nada: `swift run diagnostico aprendiz`.
+**Lapidador (personalidade).** Depois de uma passada do Consolidador, se passaram pelo menos 24 horas (configurável) e há conversas novas sem texto suspeito, o **Lapidador** revisa o `SOUL.md` só com as suas mensagens e respostas do assistente — sem leituras nem `MEMORIA.md`, sem tocar na seção **Fixo** e descartando a revisão inteira se o arquivo passaria de 6.000 caracteres. Quando muda algo, chega uma notificação com o resumo.
 
-| Vai para                        | O quê                                                                                                      |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Conversas, rotinas e iniciativa | o perfil inteiro                                                                                           |
-| Tarefas do agente e índice      | só a parte de trabalho, porque o PR pode ser público. Assim `buscar_memoria` nunca traz pessoas nem rotina |
+| Vai para                        | O quê                                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Conversas, rotinas e iniciativa | `SOUL.md` (até 6.000 caracteres) e `MEMORIA.md` (até 16.000 caracteres), limpos de comentários, seções vazias, segredos e marcas    |
+| Tarefas do agente e índice      | só as seções de trabalho ("Trabalho" e "Trabalho, das suas notas", até 2.000 caracteres), nunca o `SOUL.md`                         |
+| Gemini (revisor) e OpenAI (busca) | nada — nem `MEMORIA.md` nem `SOUL.md` saem para eles                                                                              |
 
-A parte de trabalho pode sair das suas notas e conversas com o Claude Code:
+Ajustes opcionais no `config.json`:
+
+```json
+"personalidade": { "atualizarMemoria": true, "mudarAlma": true, "intervaloDaAlmaEmHoras": 24 }
+```
+
+A seção `"Trabalho, das suas notas"` pode sair das suas notas e conversas com o Claude Code:
 
 ```sh
 swift run memoria perfil previa      # mostra o que seria enviado, sem enviar
 swift run memoria perfil             # gera perfil.proposto.md, usando o seu plano
-swift run memoria perfil aceitar     # troca pela proposta o que veio de uma proposta anterior
+swift run memoria perfil aceitar     # troca só os tópicos de "Trabalho, das suas notas"
 ```
 
-Cada item da proposta cita de onde saiu. Leia e edite antes de aceitar. Não há geração automática. Aceitar não mexe no que você escreveu ou corrigiu.
-
-O `perfil.md` das versões anteriores é trazido na primeira leitura, como itens de trabalho, e fica guardado como `perfil.importado.md`.
+Na primeira leitura, um `perfil.json` ou `perfil.md` de versões anteriores é migrado automaticamente para `MEMORIA.md` e renomeado para `perfil.importado.json` / `perfil.importado.md`.
 
 ### Ajustes e o que fica guardado
 

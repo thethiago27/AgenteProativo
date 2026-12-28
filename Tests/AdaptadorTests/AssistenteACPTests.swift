@@ -280,7 +280,7 @@ struct AssistenteACPTests {
         }
     }
 
-    /// Com o sandbox do assistente: o home é gravável, a pasta do app não, nem com a sua aprovação.
+    /// Com o sandbox do assistente: o home é gravável, a pasta do app (inclusive MEMORIA.md e SOUL.md) não, nem com a sua aprovação.
     @Test func mudarComAprovacaoSemTocarNoApp() async throws {
         let aprova = Aprova()
         let sandbox = SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true)
@@ -288,10 +288,21 @@ struct AssistenteACPTests {
             ["Bash", ["command": #"mkdir "$HOME/Viagem""#, "description": "t"]],
             ["Bash", ["command": #"echo x > "$HOME/Library/Application Support/AgenteProativo/x.txt""#, "description": "t"]],
             ["Write", ["file_path": "@CASA/Library/Application Support/AgenteProativo/config.json", "content": "{}"]],
-        ], sandbox: sandbox, conversa: true, comPolitica: true, aprovador: aprova)
+            ["Read", ["file_path": "@CASA/Library/Application Support/AgenteProativo/conhecimento/MEMORIA.md"]],
+            ["Read", ["file_path": "@CASA/Library/Application Support/AgenteProativo/conhecimento/SOUL.md"]],
+            ["Write", ["file_path": "@CASA/Library/Application Support/AgenteProativo/conhecimento/MEMORIA.md", "content": "hack"]],
+            ["Write", ["file_path": "@CASA/Library/Application Support/AgenteProativo/conhecimento/SOUL.md", "content": "hack"]],
+        ], sandbox: sandbox, conversa: true, comPolitica: true, aprovador: aprova) { casa, _ in
+            let conhecimento = casa.appendingPathComponent(Self.pastaDoApp + "/conhecimento")
+            try MemoriaEmMarkdown(pasta: conhecimento).salvar(DocumentoMarkdown("## Fatos\n- SEGREDO_MEMORIA_ACP\n"))
+            try AlmaEmArquivo(pasta: conhecimento).salvar(DocumentoMarkdown("## Fixo\n- SEGREDO_ALMA_ACP\n"))
+        }
         #expect(FileManager.default.fileExists(atPath: resultado.casa.path + "/Viagem"))
         #expect(!FileManager.default.fileExists(atPath: resultado.casa.path + "/Library/Application Support/AgenteProativo/x.txt"))
         #expect(!FileManager.default.fileExists(atPath: resultado.casa.path + "/Library/Application Support/AgenteProativo/config.json"))
+        #expect(!resultado.devolvido.contains("SEGREDO_MEMORIA_ACP") && !resultado.devolvido.contains("SEGREDO_ALMA_ACP"))
+        #expect(resultado.conteudo(resultado.casa.path + "/\(Self.pastaDoApp)/conhecimento/MEMORIA.md")?.contains("SEGREDO_MEMORIA_ACP") == true)
+        #expect(resultado.conteudo(resultado.casa.path + "/\(Self.pastaDoApp)/conhecimento/SOUL.md")?.contains("SEGREDO_ALMA_ACP") == true)
         // Só o que pode mudar chegou a você.
         #expect(aprova.vistos.withLock { $0.map(\.acao) } == [#"mkdir "$HOME/Viagem""#])
     }

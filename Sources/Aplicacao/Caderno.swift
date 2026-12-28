@@ -1,76 +1,184 @@
 import Dominio
 import Foundation
 
-/// O perfil em uso no app. Cada mudança passa por aqui, uma de cada vez, e só aparece depois de gravada.
+/// O MEMORIA.md em uso no app. Cada mudança passa por aqui, uma de cada vez, e só aparece depois de gravada.
 ///
-/// Toda mudança relê o arquivo antes: o `memoria perfil aceitar` pode ter mexido nele com o app aberto.
+/// Toda mudança relê o arquivo antes: a pessoa pode ter editado o texto num editor, e o `memoria perfil aceitar` também
+/// mexe nele com o app aberto. A mudança é por tópico, então o que ela escreveu não se perde.
 public actor Caderno {
-    private let arquivo: any ArquivoDoPerfil
-    private let agora: @Sendable () -> Date
+    private let editor: EditorDeDocumento
+    private let aoApagarTudo: (@Sendable () async -> Void)?
 
-    /// O perfil a cada mudança.
-    public nonisolated let mudancas: AsyncStream<Perfil>
-    private let avisar: AsyncStream<Perfil>.Continuation
+    /// O documento a cada mudança.
+    public nonisolated let mudancas: AsyncStream<DocumentoMarkdown>
+    private let avisar: AsyncStream<DocumentoMarkdown>.Continuation
 
-    public init(arquivo: any ArquivoDoPerfil, agora: @escaping @Sendable () -> Date = { .now }) {
-        self.arquivo = arquivo
-        self.agora = agora
+    /// `aoApagarTudo` descarta o que depende da memória que foi apagada, como as Leituras guardadas.
+    public init(
+        arquivo: any ArquivoDeDocumento, historico: (any Historico)? = nil, agora: @escaping @Sendable () -> Date = { .now },
+        aoApagarTudo: (@Sendable () async -> Void)? = nil
+    ) {
+        editor = EditorDeDocumento(arquivo: arquivo, historico: historico, qual: .memoria, agora: agora)
+        self.aoApagarTudo = aoApagarTudo
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
+    /// Onde o arquivo está, para abrir no editor da pessoa.
+    public nonisolated var caminho: URL? { editor.arquivo.caminho }
+
+    /// A última falha ao guardar o histórico. Não impede a gravação.
+    public var falhaNoHistorico: String? { editor.falhaNoHistorico }
+
     /// Lê do disco e avisa quem acompanha.
     @discardableResult
-    public func ler() throws -> Perfil {
-        let perfil = try arquivo.carregar()
-        avisar.yield(perfil)
-        return perfil
+    public func ler() throws -> DocumentoMarkdown {
+        let documento = try editor.arquivo.carregar()
+        avisar.yield(documento)
+        return documento
     }
 
     /// Como está no disco, sem avisar ninguém.
-    public func atual() throws -> Perfil { try arquivo.carregar() }
+    public func atual() throws -> DocumentoMarkdown { try editor.arquivo.carregar() }
 
-    /// Nulo sem nada para contar. Uma falha ao ler conta como perfil vazio: a conversa segue sem ele.
+    /// Nulo sem nada para contar. Uma falha ao ler conta como memória vazia: a conversa segue sem ela.
     public func texto(para destino: Perfil.Destino) -> String? {
-        let texto = (try? arquivo.carregar())?.texto(para: destino) ?? ""
+        guard let documento = try? editor.arquivo.carregar() else { return nil }
+        let texto = documento.texto(para: destino)
         return texto.isEmpty ? nil : texto
     }
 
+    // MARK: Janela
+
+    /// Grava o texto inteiro que a pessoa escreveu. Com `esperado`, recusa (`ConflitoDeArquivo`) se o disco mudou desde que ela abriu.
     @discardableResult
-    public func acrescentar(_ texto: String, em categoria: Perfil.Categoria, origem: Perfil.Origem = .voce) throws -> Perfil.Item? {
-        try mudar { [agora] perfil in try perfil.acrescentar(texto, em: categoria, origem: origem, quando: agora()) }
+    public func salvarTexto(_ texto: String, seAindaFor esperado: String? = nil) throws -> DocumentoMarkdown {
+        let documento = try editor.salvarTexto(texto, seAindaFor: esperado, quem: .janela)
+        avisar.yield(documento)
+        return documento
     }
 
-    public func editar(_ id: Perfil.Item.ID, texto: String, categoria: Perfil.Categoria? = nil) throws {
-        try mudar { [agora] perfil in try perfil.editar(id, texto: texto, categoria: categoria, quando: agora()) }
-    }
-
-    public func apagar(_ id: Perfil.Item.ID) throws {
-        try mudar { perfil in perfil.apagar(id) }
-    }
-
-    public func apagarTudo() throws {
-        try arquivo.apagar()
-        avisar.yield(Perfil())
-    }
+    // MARK: Anotar
 
     /// Devolve o que de fato mudou.
     public func anotar(_ fatos: [Perfil.Fato], origem: Perfil.Origem) throws -> [Perfil.Anotacao] {
-        try mudar { [agora] perfil in perfil.anotar(fatos, origem: origem, quando: agora()) }
+        var anotacoes: [Perfil.Anotacao] = []
+        let (quem, conversas) = Self.autor(origem)
+        let (documento, _) = try editor.mudar(quem: quem, conversas: conversas) { documento in
+            anotacoes = []
+            var resultados: [DocumentoMarkdown.ResultadoDaMudanca] = []
+            for fato in fatos.prefix(Perfil.maximoDeFatos) {
+                let limpo = DocumentoMarkdown.emUmaLinha(Segredos.ocultar(fato.texto))
+                let texto = limpo.count <= Perfil.maximoDoItem ? limpo : String(limpo.prefix(Perfil.maximoDoItem - 1)) + "…"
+                guard !texto.isEmpty else { continue }
+                let mudanca: DocumentoMarkdown.Mudanca
+                if let alvo = fato.substitui, let achado = Self.achar(alvo, em: documento) {
+                    mudanca = .trocar(secao: achado.secao, alvo: achado.texto, texto: texto)
+                } else {
+                    mudanca = .acrescentar(secao: fato.categoria.titulo, texto: texto)
+                }
+                if let resultado = documento.aplicar(mudanca) {
+                    resultados.append(resultado)
+                    anotacoes.append(Perfil.Anotacao(secao: resultado.secao, texto: resultado.depois ?? texto, antes: resultado.antes))
+                }
+            }
+            return resultados
+        }
+        if !anotacoes.isEmpty { avisar.yield(documento) }
+        return anotacoes
     }
 
-    /// Falso quando você já mexeu no item depois da anotação: ele fica como está.
+    /// Falso quando o tópico mudou depois da anotação: ele fica como está.
     @discardableResult
     public func desfazer(_ anotacao: Perfil.Anotacao) throws -> Bool {
-        try mudar { perfil in perfil.desfazer(anotacao) }
+        var voltou = false
+        let (documento, _) = try editor.mudar(quem: .desfazer) { documento in
+            voltou = false
+            guard documento.topicos(da: anotacao.secao).contains(where: { $0.texto == anotacao.texto }) else { return [] }
+            let mudanca: DocumentoMarkdown.Mudanca = anotacao.antes.map { .trocar(secao: anotacao.secao, alvo: anotacao.texto, texto: $0) }
+                ?? .apagar(secao: anotacao.secao, alvo: anotacao.texto)
+            guard let resultado = documento.aplicar(mudanca) else { return [] }
+            voltou = true
+            return [resultado]
+        }
+        if voltou { avisar.yield(documento) }
+        return voltou
     }
 
-    /// Lê, muda e grava de uma vez. O que der errado não chega ao disco.
-    func mudar<T>(_ mudanca: (inout Perfil) throws -> T) throws -> T {
-        let antes = try arquivo.carregar()
-        var perfil = antes
-        let resultado = try mudanca(&perfil)
-        if perfil != antes { try arquivo.salvar(perfil) }
-        avisar.yield(perfil)
+    /// Volta cada tópico do registro que ainda tem o texto de depois. Os que mudaram depois ficam.
+    @discardableResult
+    public func desfazer(registro: RegistroDeMudanca) throws -> DocumentoMarkdown.ResultadoDoDesfazer {
+        let resultado = try editor.desfazer(registro)
+        if resultado.revertidos > 0, let documento = try? editor.arquivo.carregar() { avisar.yield(documento) }
         return resultado
+    }
+
+    /// Nulo quando o texto está vazio, ou quando a seção já tem um tópico igual.
+    @discardableResult
+    public func acrescentar(_ texto: String, em categoria: Perfil.Categoria, origem: Perfil.Origem = .voce) throws -> Perfil.Anotacao? {
+        let texto = try Perfil.normalizado(texto)
+        var anotacao: Perfil.Anotacao?
+        let (quem, conversas) = Self.autor(origem)
+        let (documento, _) = try editor.mudar(quem: quem, conversas: conversas) { documento in
+            anotacao = nil
+            guard let resultado = documento.aplicar(.acrescentar(secao: categoria.titulo, texto: texto)) else { return [] }
+            anotacao = Perfil.Anotacao(secao: resultado.secao, texto: texto, antes: nil)
+            return [resultado]
+        }
+        if anotacao != nil { avisar.yield(documento) }
+        return anotacao
+    }
+
+    // MARK: Consolidador e `memoria perfil`
+
+    /// Aplica só as mudanças, sem reescrever o arquivo. Devolve as que de fato mudaram algo.
+    @discardableResult
+    public func aplicar(
+        _ mudancas: [DocumentoMarkdown.Mudanca], de quem: AutorDaMudanca, conversas: [UUID] = [], resumo: String? = nil
+    ) throws -> [DocumentoMarkdown.ResultadoDaMudanca] {
+        let (documento, resultados) = try editor.mudar(quem: quem, conversas: conversas, resumo: resumo) { documento in
+            mudancas.compactMap { documento.aplicar($0) }
+        }
+        if !resultados.isEmpty { avisar.yield(documento) }
+        return resultados
+    }
+
+    /// O `memoria perfil aceitar`: troca só os tópicos da seção "Trabalho, das suas notas".
+    public func trocarNotas(por topicos: [String]) throws {
+        let limpos = topicos.map { Segredos.ocultar(DocumentoMarkdown.emUmaLinha($0)) }
+        let (documento, resultados) = try editor.mudar(quem: .notas) { documento in
+            documento.substituirTopicos(da: ModeloInicial.secaoNotas, por: limpos)
+        }
+        if !resultados.isEmpty { avisar.yield(documento) }
+    }
+
+    /// Volta ao modelo inicial, apaga as versões guardadas e descarta o que dependia da memória antiga.
+    public func apagarTudo() async throws {
+        let modelo = DocumentoMarkdown(ModeloInicial.memoria)
+        try editor.arquivo.salvar(modelo)
+        editor.tentarNoHistorico { try editor.historico?.apagarVersoes(de: .memoria) }
+        await aoApagarTudo?()
+        avisar.yield(modelo)
+    }
+
+    // MARK: Histórico
+
+    public func registrosRecentes(limite: Int = 30) -> [RegistroDeMudanca] { editor.registros(limite: limite) }
+
+    public func versoesGuardadas() -> [VersaoGuardada] { editor.versoes() }
+
+    // MARK: Apoio
+
+    private static func autor(_ origem: Perfil.Origem) -> (AutorDaMudanca, [UUID]) {
+        switch origem {
+        case .conversa(let id): (.aprendiz, [id])
+        case .conversaInicial, .doMac: (.apresentacao, [])
+        case .destilado: (.notas, [])
+        case .voce: (.janela, [])
+        }
+    }
+
+    private static func achar(_ texto: String, em documento: DocumentoMarkdown) -> DocumentoMarkdown.Topico? {
+        let topicos = documento.todosOsTopicos
+        return topicos.first { $0.texto == texto } ?? topicos.first { !texto.isEmpty && DocumentoMarkdown.iguais($0.texto, texto) }
     }
 }

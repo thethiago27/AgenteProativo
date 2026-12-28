@@ -7,7 +7,7 @@ import Foundation
 /// não conseguem plantar "fatos" sobre você.
 public protocol Aprendiz: Sendable {
     /// `falas` são suas, da mais antiga para a mais nova, e só a última é nova. `pergunta` é a do app, na apresentação.
-    func aprender(de falas: [String], pergunta: String?, perfil: Perfil) async throws -> [Perfil.Fato]
+    func aprender(de falas: [String], pergunta: String?, memoria: DocumentoMarkdown) async throws -> [Perfil.Fato]
 }
 
 /// Os moldes que você aprovou. Fica fora do alcance do assistente: ele não consegue se dar permissão.
@@ -22,11 +22,19 @@ public protocol Lixeira: Sendable {
     func mover(_ arquivo: URL) throws
 }
 
-/// Onde o perfil fica guardado.
-public protocol ArquivoDoPerfil: Sendable {
-    /// Vazio quando ainda não há perfil.
-    func carregar() throws -> Perfil
-    func salvar(_ perfil: Perfil) throws
-    /// Apaga o perfil e o que sobrou das versões antigas dele.
-    func apagar() throws
+/// O arquivo no disco mudou desde que foi aberto no editor: a gravação foi recusada.
+public struct ConflitoDeArquivo: Error, Hashable, CustomStringConvertible {
+    public let description = "O arquivo mudou no disco desde que foi aberto."
+    public init() {}
+}
+
+/// Onde o SOUL.md e o MEMORIA.md ficam guardados.
+public protocol ArquivoDeDocumento: Sendable {
+    /// Onde ele está, para abrir no editor da pessoa. Nulo nos falsos.
+    var caminho: URL? { get }
+    /// Cria o arquivo do modelo inicial, ou do que havia antes, quando ele não existe.
+    func carregar() throws -> DocumentoMarkdown
+    func salvar(_ documento: DocumentoMarkdown) throws
+    /// Só grava se o texto no disco ainda for `esperado`. Senão, lança `ConflitoDeArquivo`.
+    func salvar(_ documento: DocumentoMarkdown, seAindaFor esperado: String) throws
 }

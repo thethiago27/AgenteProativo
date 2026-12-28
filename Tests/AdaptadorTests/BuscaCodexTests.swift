@@ -23,10 +23,17 @@ struct BuscaCodexTests {
             let pedido = try #require(diario.first?["tudo"].comoTexto)
             #expect(pedido.contains("novidades do swift 7") && pedido.contains("web__run"))
             #expect(diario.filter { $0["busca"] != .nulo }.count == 1)
-            // Nem a pasta, nem o usuário, nem o fuso.
+            // Nem a pasta, nem o usuário, nem o fuso, nem um marcador da memória/alma.
+            let marcadorMemoria = "MARCADOR_MEMORIA_CODEX_9911"
+            let marcadorAlma = "MARCADOR_ALMA_CODEX_8822"
+            let conhecimento = bancada.casa.appendingPathComponent("Library/Application Support/AgenteProativo/conhecimento")
+            try MemoriaEmMarkdown(pasta: conhecimento).salvar(DocumentoMarkdown("## Fatos\n- \(marcadorMemoria)\n"))
+            try AlmaEmArquivo(pasta: conhecimento).salvar(DocumentoMarkdown("## Jeito de falar\n- \(marcadorAlma)\n"))
             for linha in diario {
                 let saiu = (linha["tudo"].comoTexto ?? "") + (linha["busca"].comoTexto ?? "")
-                for dado in [bancada.casa.lastPathComponent, NSHomeDirectory(), NSUserName(), TimeZone.current.identifier] { #expect(!saiu.contains(dado), "saiu \(dado)") }
+                for dado in [bancada.casa.lastPathComponent, NSHomeDirectory(), NSUserName(), TimeZone.current.identifier, marcadorMemoria, marcadorAlma] {
+                    #expect(!saiu.contains(dado), "saiu \(dado)")
+                }
             }
         }
     }

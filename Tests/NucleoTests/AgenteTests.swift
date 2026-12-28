@@ -36,20 +36,29 @@ import Testing
         #expect(texto.components(separatedBy: "</memoria>").count == 2)
     }
 
-    @Test func aTarefaRecebeSoAParteDeTrabalhoDoPerfil() async throws {
-        let perfil = Perfil(itens: [
-            Perfil.Item(categoria: .pessoas, texto: "A Ana é a sócia", origem: .conversaInicial, criado: relogio.agora),
-            Perfil.Item(categoria: .trabalho, texto: "Prefere mudanças pequenas", origem: .destilado, criado: relogio.agora),
-            Perfil.Item(categoria: .rotina, texto: "Treina às 7h", origem: .voce, criado: relogio.agora),
-        ])
+    @Test func aTarefaRecebeSoAParteDeTrabalhoDoPerfilENuncaAAlma() async throws {
+        let memoria = DocumentoMarkdown("""
+            ## Pessoas importantes
+            - A Ana é a sócia
+
+            ## Trabalho
+            - Prefere mudanças pequenas
+
+            ## Trabalho, das suas notas
+            - Usa Swift Testing
+
+            ## Rotina
+            - Treina às 7h
+            """)
         let instrucoes = Mutex("")
         let motor = MotorFalso(recebeu: { tarefa in instrucoes.withLock { $0 = tarefa.instrucoes } })
-        let agente = try agente([evento("ci-1")], motor: motor, perfil: perfil.texto(para: .tarefa))
+        let agente = try agente([evento("ci-1")], motor: motor, perfil: memoria.texto(para: .tarefa))
         try await agente.ciclo()
 
         let texto = instrucoes.withLock { $0 }
-        #expect(texto.contains("Como o dono do repositório trabalha:\n- Prefere mudanças pequenas"))
+        #expect(texto.contains("Como o dono do repositório trabalha:\n- Prefere mudanças pequenas\n- Usa Swift Testing"))
         #expect(!texto.contains("Ana") && !texto.contains("7h"))
+        #expect(!texto.contains("<alma>") && !texto.contains("SOUL.md"))
     }
 
     @Test func semMemoriaOuComFalhaATarefaSegueSemOBloco() async throws {

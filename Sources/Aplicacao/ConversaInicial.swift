@@ -1,7 +1,7 @@
 import Dominio
 import Foundation
 
-/// Um item que o Mac sugere para o perfil. Só entra se você marcar.
+/// Um tópico que o Mac sugere para a memória. Só entra se você marcar.
 public struct Sugestao: Hashable, Identifiable, Sendable {
     public let categoria: Perfil.Categoria
     public let texto: String
@@ -18,7 +18,7 @@ public struct Sugestao: Hashable, Identifiable, Sendable {
 
     /// Os tópicos que o `Destilador` tirou das suas notas e conversas com o Claude Code.
     public static func doDestilador(_ markdown: String) -> [Sugestao] {
-        Perfil.importar(markdown, em: .now).map { Sugestao(categoria: .trabalho, texto: $0.texto, fonte: "notas") }
+        Perfil.importarTopicos(markdown).map { Sugestao(categoria: .trabalho, texto: $0, fonte: "notas") }
     }
 }
 
@@ -48,14 +48,14 @@ public struct ConversaInicial: Sendable {
         self.aprendiz = aprendiz
     }
 
-    /// Devolve o que entrou no perfil.
+    /// Devolve o que entrou na memória.
     public func responder(_ pergunta: Pergunta, com resposta: String) async throws -> [Perfil.Anotacao] {
         let resposta = resposta.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resposta.isEmpty else { return [] }
         var fatos: [Perfil.Fato] = []
         if let aprendiz {
             do {
-                fatos = try await aprendiz.aprender(de: [resposta], pergunta: pergunta.texto, perfil: caderno.atual())
+                fatos = try await aprendiz.aprender(de: [resposta], pergunta: pergunta.texto, memoria: caderno.atual())
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -67,7 +67,7 @@ public struct ConversaInicial: Sendable {
         return try await caderno.anotar(fatos, origem: .conversaInicial)
     }
 
-    /// Só o que você marcou. Devolve quantos entraram: o que o perfil já tinha fica de fora.
+    /// Só o que você marcou. Devolve quantos entraram: o que a memória já tinha fica de fora.
     public func aceitar(_ sugestoes: [Sugestao]) async throws -> Int {
         var entraram = 0
         for sugestao in sugestoes {

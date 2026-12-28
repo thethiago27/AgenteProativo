@@ -8,23 +8,22 @@ private final class AprendizDaApresentacao: Aprendiz {
     let resposta: @Sendable (String, String?) throws -> [Perfil.Fato]
     let registro = Mutex<[(falas: [String], pergunta: String?)]>([])
     init(_ resposta: @escaping @Sendable (String, String?) throws -> [Perfil.Fato]) { self.resposta = resposta }
-    func aprender(de falas: [String], pergunta: String?, perfil: Perfil) async throws -> [Perfil.Fato] {
+    func aprender(de falas: [String], pergunta: String?, memoria: DocumentoMarkdown) async throws -> [Perfil.Fato] {
         registro.withLock { $0.append((falas, pergunta)) }
         return try resposta(falas.last ?? "", pergunta)
     }
 }
 
 @Suite struct ConversaInicialTests {
-    private let arquivo = PerfilFalso()
+    private let arquivo = DocumentoFalso(ModeloInicial.memoria)
     private var caderno: Caderno { Caderno(arquivo: arquivo) }
     private let pessoas = ConversaInicial.perguntas[2]
 
     @Test func semAprendizARespostaValeComoVoceEscreveu() async throws {
         let inicial = ConversaInicial(caderno: caderno, aprendiz: nil)
         let anotadas = try await inicial.responder(pessoas, com: "  A Ana, minha sócia ")
-        #expect(anotadas.map(\.item.texto) == ["A Ana, minha sócia"])
-        #expect(try arquivo.carregar().itens.map { [$0.categoria.rawValue, $0.texto] } == [["pessoas", "A Ana, minha sócia"]])
-        #expect(try arquivo.carregar().itens.first?.origem == .conversaInicial)
+        #expect(anotadas.map(\.texto) == ["A Ana, minha sócia"])
+        #expect(arquivo.documento.topicos(da: "Pessoas importantes").map(\.texto) == ["A Ana, minha sócia"])
         // Em branco é pular.
         #expect(try await inicial.responder(pessoas, com: " \n").isEmpty)
     }
@@ -42,9 +41,9 @@ private final class AprendizDaApresentacao: Aprendiz {
         _ = try await inicial.responder(ConversaInicial.perguntas[4], com: "fila quebra meu dia")
         // Quando ele não acha nada, vale a resposta, na categoria da pergunta.
         _ = try await inicial.responder(ConversaInicial.perguntas[3], com: "Correr uma maratona")
-        #expect(try arquivo.carregar().itens.map { [$0.categoria.rawValue, $0.texto] } == [
-            ["pessoas", "A filha se chama Bia"], ["irritacoes", "fila quebra meu dia"], ["objetivos", "Correr uma maratona"],
-        ])
+        #expect(arquivo.documento.topicos(da: "Pessoas importantes").map(\.texto) == ["A filha se chama Bia"])
+        #expect(arquivo.documento.topicos(da: "O que irrita").map(\.texto) == ["fila quebra meu dia"])
+        #expect(arquivo.documento.topicos(da: "Objetivos").map(\.texto) == ["Correr uma maratona"])
     }
 
     @Test func soEntraOQueVoceMarcouComOrigemDoMac() async throws {
@@ -52,11 +51,12 @@ private final class AprendizDaApresentacao: Aprendiz {
         #expect(destilado.map(\.texto) == ["Usa SwiftPM", "Testa antes"])
         #expect(destilado.allSatisfy { $0.categoria == .trabalho && $0.fonte == "notas" })
 
-        try await caderno.acrescentar("Usa SwiftPM", em: .trabalho)
+        _ = try await caderno.acrescentar("Usa SwiftPM", em: .trabalho)
         let agenda = Sugestao(categoria: .rotina, texto: "Toda terça às 10h: Time", fonte: "agenda")
         let entraram = try await ConversaInicial(caderno: caderno, aprendiz: nil).aceitar(destilado + [agenda])
         #expect(entraram == 2)
-        #expect(try arquivo.carregar().itens.map(\.origem) == [.voce, .doMac(fonte: "notas"), .doMac(fonte: "agenda")])
+        #expect(arquivo.documento.topicos(da: "Trabalho").map(\.texto) == ["Usa SwiftPM", "Testa antes"])
+        #expect(arquivo.documento.topicos(da: "Rotina").map(\.texto) == ["Toda terça às 10h: Time"])
     }
 }
 

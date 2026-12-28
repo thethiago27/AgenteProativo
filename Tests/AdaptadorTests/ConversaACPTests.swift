@@ -31,6 +31,7 @@ struct ConversaACPTests {
     /// O que só o assistente tem.
     private struct DoAssistente {
         let caderno: Caderno
+        let personalidade: Personalidade
         let mac: AcessoAoMac
         let navegador: Navegador
         let agendador: Agendador
@@ -72,7 +73,8 @@ struct ConversaACPTests {
                 motor: motor, consultas: consultas, arquivo: ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")),
                 repositorios: [Repositorio("dono/site")!], pasta: pasta,
                 criarTarefa: { evento in tarefas.lista.withLock { $0.append(evento) } },
-                caderno: assistente?.caderno, mac: assistente?.mac, navegador: assistente?.navegador, agendador: assistente?.agendador, prazo: .seconds(60)
+                caderno: assistente?.caderno, personalidade: assistente?.personalidade, mac: assistente?.mac,
+                navegador: assistente?.navegador, agendador: assistente?.agendador, prazo: .seconds(60)
             )
         }
 
@@ -266,11 +268,14 @@ struct ConversaACPTests {
             "Vai fazer 6 graus. Criei a pasta e o lembrete.",
         ], assistente: { casa in
             let app = casa.appendingPathComponent("app")
-            let perfil = PerfilEmArquivo(pasta: app)
-            try perfil.salvar(Perfil(itens: [Perfil.Item(categoria: .gostos, texto: "Sente muito frio", origem: .conversaInicial, criado: .now)]))
+            let memoria = MemoriaEmMarkdown(pasta: app)
+            let alma = AlmaEmArquivo(pasta: app)
+            try memoria.salvar(DocumentoMarkdown("## Gostos\n- Sente muito frio\n"))
+            try alma.salvar(DocumentoMarkdown("## Jeito de falar\n- Tom calmo e breve\n"))
             let politica = PoliticaDoAssistente(casa: casa.path, protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
             return DoAssistente(
-                caderno: Caderno(arquivo: perfil),
+                caderno: Caderno(arquivo: memoria),
+                personalidade: Personalidade(arquivo: alma),
                 mac: AcessoAoMac(
                     porteiro: Porteiro(politica: politica, aprovador: voce, revisor: revisor), nativas: Configuracao.ferramentasDoMac,
                     sandbox: SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true),
@@ -287,8 +292,9 @@ struct ConversaACPTests {
             let chat = try cena.chat(id)
             #expect(chat.mensagens.compactMap(\.aviso) == [])
             #expect(chat.mensagens.last?.texto == "Vai fazer 6 graus. Criei a pasta e o lembrete.")
-            // O perfil chega ao Claude, e não à busca.
-            #expect(cena.diario.first?["sistema"].comoTexto?.contains("Sente muito frio") == true)
+            // A memória e a alma chegam ao Claude, e não à busca nem ao revisor.
+            let sistema = cena.diario.first?["sistema"].comoTexto ?? ""
+            #expect(sistema.contains("Sente muito frio") && sistema.contains("Tom calmo e breve"))
             #expect(web.consultas.withLock { $0 } == ["previsão do tempo Gramado sexta"])
             #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("6 graus e chuva") == true)
             var ehPasta: ObjCBool = false
