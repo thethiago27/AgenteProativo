@@ -8,6 +8,7 @@ struct AssistenteView: View {
     var body: some View {
         TabView {
             Tab("Perfil", systemImage: "person.text.rectangle") { PerfilView(painel: painel) }
+            Tab("Rotinas", systemImage: "bell.badge") { RotinasView(painel: painel) }
             Tab("Permissões", systemImage: "checkmark.shield") { PermissoesView(painel: painel) }
         }
         .frame(minWidth: 560, minHeight: 460)

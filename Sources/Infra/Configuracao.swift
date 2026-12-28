@@ -211,6 +211,21 @@ public struct Configuracao: Codable, Sendable {
         return Navegador(busca: busca, leitor: LeitorHTTP(), revisor: revisor)
     }
 
+    /// Nulo quando falta o `acessoAoMac`, que tem o porteiro. `notificar` é quem mostra a notificação.
+    public func agendador(notificar: @escaping @Sendable (_ titulo: String, _ texto: String) async -> Bool) -> Agendador? {
+        guard assistente != nil, sandbox else { return nil }
+        return Agendador(
+            arquivo: RotinasEmArquivo(arquivo: Self.pasta.appendingPathComponent("rotinas.json")),
+            limites: limitesDasRotinas, notificar: notificar
+        )
+    }
+
+    public var limitesDasRotinas: LimitesDasRotinas {
+        LimitesDasRotinas(
+            intervaloMinimo: assistente?.rotinas?.intervaloMinimoEmMinutos ?? 30, expiraEmDias: assistente?.rotinas?.expiraEmDias ?? 30
+        )
+    }
+
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.
     public var revisor: RevisorGemini {
         RevisorGemini(

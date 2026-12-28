@@ -115,6 +115,7 @@ struct ConversarView: View {
         case .lendoPessoal: "Lendo e-mail e agenda"
         case .vendoAgente: "Vendo o que o agente fez"
         case .propondo: "Montando a tarefa"
+        case .agendando: "Marcando o lembrete"
         case .noMac(let texto): texto
         case .naWeb(let site): site.map { "Abrindo \($0)" } ?? "Pesquisando na internet"
         case .esperandoVoce: "Esperando você aprovar"
@@ -165,6 +166,9 @@ private struct MensagemView: View {
                 if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto, comLinks: !chat.semLinks) }
                 ForEach(mensagem.propostas) { proposta in
                     PropostaView(painel: painel, conversas: conversas, proposta: proposta)
+                }
+                ForEach(mensagem.rotinas ?? []) { cartao in
+                    RotinaNaConversaView(cartao: cartao, conversas: conversas, existe: painel.rotinas.contains { $0.id == cartao.id })
                 }
                 if !mensagem.fontes.isEmpty { FontesCitadas(fontes: mensagem.fontes) }
                 if let aviso = mensagem.aviso {
@@ -221,6 +225,52 @@ private struct AnotacaoView: View {
         }
         .font(.caption)
         .help(anotacao.antes.map { "Antes: \($0.texto)" } ?? "Item novo no perfil")
+    }
+}
+
+/// Se você pediu, a rotina já foi criada e dá para desfazer. Se a ideia foi dele, nada acontece até você confirmar.
+private struct RotinaNaConversaView: View {
+    let cartao: CartaoDeRotina
+    let conversas: Conversas
+    /// Um lembrete some depois de avisar, e você pode tê-lo apagado na aba Rotinas.
+    let existe: Bool
+
+    private var horario: String { cartao.rotina.horario(agora: .now) }
+
+    var body: some View {
+        switch cartao.situacao {
+        case .aguardando:
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Crio este lembrete?", systemImage: "bell.badge").font(.callout.weight(.medium))
+                Text(cartao.rotina.titulo).textSelection(.enabled)
+                if !cartao.rotina.objetivo.isEmpty { Text(cartao.rotina.objetivo).font(.callout).textSelection(.enabled) }
+                Text(horario.prefix(1).uppercased() + horario.dropFirst()).font(.callout).foregroundStyle(.secondary)
+                if let motivo = cartao.motivo { Text(motivo).font(.caption).foregroundStyle(.secondary) }
+                HStack {
+                    Button("Criar lembrete") { conversas.confirmar(cartao) }.buttonStyle(.borderedProminent)
+                    Button("Descartar") { conversas.descartar(cartao) }
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+        case .criada, .descartada, .desfeita:
+            HStack(spacing: 4) {
+                Image(systemName: "bell.badge").foregroundStyle(.secondary)
+                Text("\(cartao.situacao == .descartada ? "Lembrete" : "Criei"): \(cartao.rotina.titulo), \(horario)")
+                    .strikethrough(cartao.situacao != .criada)
+                    .foregroundStyle(.secondary)
+                if cartao.situacao != .criada {
+                    Text(cartao.situacao == .desfeita ? "· Desfeito" : "· Descartado").foregroundStyle(.tertiary)
+                } else if existe {
+                    Text("·").foregroundStyle(.secondary)
+                    Button("Desfazer") { conversas.desfazer(cartao) }.buttonStyle(.link)
+                }
+            }
+            .font(.caption)
+            .help(cartao.rotina.objetivo)
+        }
     }
 }
 

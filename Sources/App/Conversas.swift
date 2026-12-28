@@ -69,6 +69,21 @@ final class Conversas {
         Task { await atendente?.desfazer(anotacao.id, em: id) }
     }
 
+    func confirmar(_ cartao: CartaoDeRotina) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.confirmarRotina(cartao.id, em: id) }
+    }
+
+    func descartar(_ cartao: CartaoDeRotina) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.descartarRotina(cartao.id, em: id) }
+    }
+
+    func desfazer(_ cartao: CartaoDeRotina) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.desfazerRotina(cartao.id, em: id) }
+    }
+
     func janela(aberta: Bool) {
         janelaAberta = aberta
         // Uma resposta em andamento termina e fica guardada.

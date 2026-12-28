@@ -97,12 +97,13 @@ private final class AprendizFalso: Aprendiz {
 
     private func atendente(
         _ motor: MotorDeConversaFalso, estado: Estado = Estado(), perfil: PerfilFalso? = nil, aprendiz: (any Aprendiz)? = nil,
-        mac: AcessoAoMac? = nil, navegador: Navegador? = nil, prazo: Duration = .seconds(5)
+        mac: AcessoAoMac? = nil, navegador: Navegador? = nil, agendador: Agendador? = nil, prazo: Duration = .seconds(5)
     ) -> Atendente {
         Atendente(
             motor: motor, buscador: buscador, arquivo: arquivo, repositorios: [repositorio], pasta: URL(fileURLWithPath: "/tmp"),
             estadoDoAgente: { estado }, criarTarefa: { [tarefas] evento in tarefas.valor.withLock { $0.append(evento) } },
-            caderno: perfil.map { Caderno(arquivo: $0) }, aprendiz: aprendiz, mac: mac, navegador: navegador, prazo: prazo
+            caderno: perfil.map { Caderno(arquivo: $0) }, aprendiz: aprendiz, mac: mac, navegador: navegador, agendador: agendador,
+            prazo: prazo
         )
     }
 
@@ -392,7 +393,7 @@ private final class AprendizFalso: Aprendiz {
             """#
         let chat = try JSONDecoder().decode(Chat.self, from: Data(antiga.utf8))
         #expect(chat.mensagens.map(\.texto) == ["oi", "olá"])
-        #expect(chat.mensagens.allSatisfy { $0.anotacoes == nil })
+        #expect(chat.mensagens.allSatisfy { $0.anotacoes == nil && $0.rotinas == nil })
     }
 
     @Test func noModoAssistenteEleOlhaOMacSemAbrirOProtegido() async throws {
@@ -520,6 +521,111 @@ private final class AprendizFalso: Aprendiz {
         await #expect(throws: CancellationError.self) { try await ferramentas.abrirPagina("https://swift.org/blog") }
         await #expect(throws: CancellationError.self) { try await ferramentas.pesquisar("x") }
         #expect(aprovador.pedidos.count == 1)
+    }
+
+    // MARK: Rotinas
+
+    private func agendador(_ rotinas: RotinasFalsas, _ relogio: Relogio = Relogio()) -> Agendador {
+        Agendador(arquivo: rotinas, notificar: { _, _ in true }, agora: { relogio.agora }, fuso: { saoPaulo })
+    }
+
+    /// O `Relogio` começa numa sexta-feira, 15 de janeiro de 2027, às 5h.
+    private static let boleto = PedidoDeRotina(titulo: "Pagar o boleto", objetivo: "O da luz", cron: "0 9 16 1 *", umaVez: true)
+    private var cartoes: [CartaoDeRotina] { guardado?.mensagens.compactMap(\.rotinas).flatMap(\.self) ?? [] }
+
+    @Test func oQueVocePediuNasceValendoEODesfazerApaga() async throws {
+        let revisor = RevisorFalso()
+        let rotinas = RotinasFalsas()
+        let motor = MotorDeConversaFalso([{ ferramentas, falar in
+            #expect(ferramentas.capacidades == [.mac, .rotinas])
+            await anotar { try await ferramentas.criarRotina(Self.boleto) }
+            falar(.texto("Criei."))
+        }])
+        let atendente = atendente(motor, mac: mac(revisor: revisor), agendador: agendador(rotinas))
+        await atendente.enviar("me lembre amanhã às 9h de pagar o boleto", em: id)
+
+        #expect(respostas.valor.withLock { $0.first?.hasPrefix("Lembrete criado: uma vez só, em sábado, 16 de janeiro de 2027, 09:00.") } == true)
+        #expect(motor.instrucoes[0].contains("`criar_rotina`"))
+        // O Claude precisa da hora para entender "daqui a pouco".
+        #expect(motor.recebidas[0].contains(/\(Hoje é .+ de \d{4}, \d{2}:\d{2}\.\)/))
+        let criada = try #require(rotinas.rotinas.first)
+        #expect(criada.pedido == "me lembre amanhã às 9h de pagar o boleto" && criada.origem == .pedido)
+        #expect(cartoes.map(\.situacao) == [.criada] && cartoes.first?.motivo == nil)
+        // O revisor vê o que você escreveu e o lembrete, e nada do que o Claude disse.
+        #expect(revisor.revisoes.map(\.intencao) == [["me lembre amanhã às 9h de pagar o boleto"]])
+        #expect(revisor.revisoes.first?.acoes.first?.hasSuffix("Title: Pagar o boleto. Text: O da luz") == true)
+
+        await atendente.desfazerRotina(criada.id, em: id)
+        #expect(rotinas.rotinas.isEmpty && cartoes.map(\.situacao) == [.desfeita])
+        await atendente.enviar("ok", em: id)
+        #expect(motor.recebidas[1].contains("A pessoa desfez o lembrete \"Pagar o boleto\"."))
+    }
+
+    @Test func aIdeiaDeleViraUmCartaoESoValeQuandoVoceConfirma() async throws {
+        let rotinas = RotinasFalsas()
+        let atendente = atendente(MotorDeConversaFalso([{ ferramentas, _ in
+            await anotar { try await ferramentas.criarRotina(Self.boleto) }
+            await anotar { try await ferramentas.criarRotina(PedidoDeRotina(titulo: "Beber água", objetivo: "", cron: "0 * * * *", umaVez: false)) }
+        }]), mac: mac(revisor: RevisorFalso(.success(.perguntar("O revisor não viu nas suas mensagens um pedido para isto")))), agendador: agendador(rotinas))
+        await atendente.enviar("a conta de luz vence sábado", em: id)
+
+        #expect(rotinas.rotinas.isEmpty)
+        #expect(respostas.valor.withLock { $0.first?.hasPrefix("Ainda não foi criado. Apareceu um cartão") } == true)
+        #expect(cartoes.map(\.situacao) == [.aguardando, .aguardando] && cartoes.first?.motivo == "O revisor não viu nas suas mensagens um pedido para isto")
+
+        await atendente.confirmarRotina(cartoes[0].id, em: id)
+        await atendente.confirmarRotina(cartoes[0].id, em: id)
+        await atendente.descartarRotina(cartoes[1].id, em: id)
+        #expect(rotinas.rotinas.map(\.titulo) == ["Pagar o boleto"] && rotinas.rotinas.first?.origem == .sugestao)
+        #expect(cartoes.map(\.situacao) == [.criada, .descartada])
+        // Descartado não volta.
+        await atendente.confirmarRotina(cartoes[1].id, em: id)
+        #expect(rotinas.rotinas.count == 1)
+    }
+
+    @Test func umCartaoConfirmadoTardeDemaisNaoViraLembreteParaOAnoQueVem() async throws {
+        let (rotinas, relogio) = (RotinasFalsas(), Relogio())
+        let atendente = atendente(MotorDeConversaFalso([{ ferramentas, _ in
+            await anotar { try await ferramentas.criarRotina(Self.boleto) }
+        }]), mac: mac(), agendador: agendador(rotinas, relogio))
+        await atendente.enviar("oi", em: id)
+        #expect(cartoes.first?.motivo == "Não há revisor para conferir se você pediu")
+        relogio.avancar(3 * 86_400)
+        await atendente.confirmarRotina(cartoes[0].id, em: id)
+        #expect(rotinas.rotinas.isEmpty && cartoes.map(\.situacao) == [.aguardando])
+    }
+
+    /// O texto do lembrete pode citar o e-mail, que não vai ao Google, e a ideia pode ser de quem escreveu.
+    @Test(arguments: [true, false]) func depoisDeEmailOuDeTextoSuspeitoNadaNasceSozinho(pessoal: Bool) async throws {
+        var chat = Chat(id: id, criado: .now)
+        if pessoal { chat.marcarPessoal() } else { chat.marcarSuspeito() }
+        try arquivo.salvar(chat)
+        let (revisor, rotinas) = (RevisorFalso(), RotinasFalsas())
+        await atendente(MotorDeConversaFalso([{ ferramentas, _ in
+            await anotar { try await ferramentas.criarRotina(Self.boleto) }
+        }]), mac: mac(revisor: revisor), agendador: agendador(rotinas)).enviar("me lembre amanhã às 9h de pagar o boleto", em: id)
+        #expect(revisor.revisoes.isEmpty && rotinas.rotinas.isEmpty && cartoes.map(\.situacao) == [.aguardando])
+    }
+
+    @Test func umHorarioErradoVoltaAoClaudeSemCartao() async throws {
+        let revisor = RevisorFalso()
+        await atendente(MotorDeConversaFalso([{ ferramentas, _ in
+            for cron in ["9h", "*/5 * * * *", "0 9 30 2 *"] {
+                await anotar { try await ferramentas.criarRotina(PedidoDeRotina(titulo: "t", objetivo: "", cron: cron, umaVez: false)) }
+            }
+        }]), mac: mac(revisor: revisor), agendador: agendador(RotinasFalsas())).enviar("me lembre", em: id)
+        let lidas = respostas.valor.withLock { $0 }
+        #expect(lidas[0].hasPrefix("O horário precisa de 5 campos") && lidas[1] == "Ela rodaria a cada 5 minutos, e o mínimo é 30." && lidas[2].hasPrefix("Esse dia não existe"))
+        #expect(revisor.revisoes.isEmpty && cartoes.isEmpty)
+    }
+
+    @Test func semOAssistenteNaoHaRotinas() async throws {
+        let motor = MotorDeConversaFalso([{ ferramentas, _ in
+            #expect(ferramentas.capacidades.isEmpty)
+            await anotar { try await ferramentas.criarRotina(Self.boleto) }
+        }])
+        await atendente(motor, agendador: agendador(RotinasFalsas())).enviar("oi", em: id)
+        #expect(respostas.valor.withLock { $0 } == [FerramentaIndisponivel().description] && !motor.instrucoes[0].contains("criar_rotina"))
     }
 
     // MARK: Texto suspeito e trecho pessoal

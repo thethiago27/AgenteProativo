@@ -139,8 +139,12 @@ enum Instrucoes {
             """
     }
 
-    static func dia(_ data: Date) -> String {
-        data.formatted(Date.FormatStyle(locale: Locale(identifier: "pt_BR")).weekday(.wide).day().month(.wide).year())
+    static func dia(_ data: Date, fuso: TimeZone = .autoupdatingCurrent) -> String {
+        data.formatted(Date.FormatStyle(locale: Locale(identifier: "pt_BR"), timeZone: fuso).weekday(.wide).day().month(.wide).year())
+    }
+
+    static func hora(_ data: Date, fuso: TimeZone = .autoupdatingCurrent) -> String {
+        data.formatted(Date.FormatStyle(locale: Locale(identifier: "pt_BR"), timeZone: fuso).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
     }
 
     // MARK: Chat
@@ -164,7 +168,7 @@ enum Instrucoes {
 
     /// O chat que alcança o Mac. `casa` é a pasta pessoal. `pesquisa` diz se dá para pesquisar na internet ou só abrir
     /// páginas; nulo, nem isso.
-    static func doAssistente(repositorios: [Repositorio], perfil: String?, casa: String, pesquisa: Bool? = nil) -> String {
+    static func doAssistente(repositorios: [Repositorio], perfil: String?, casa: String, pesquisa: Bool? = nil, rotinas: Bool = false) -> String {
         """
         Você é o assistente pessoal de quem está falando com você, dentro do Agente Proativo, um app deste Mac. Converse \
         em português, de forma direta, sem enrolar.
@@ -180,7 +184,7 @@ enum Instrucoes {
         - O que roda sozinho depois (.zshrc e outros arquivos do shell, .gitconfig, LaunchAgents) o Terminal não grava: \
         mude com Edit.
         \(pesquisa.map(internet) ?? "- Não há internet nesta conversa.")
-        \(ferramentasDoApp)
+        \(ferramentasDoApp)\(rotinas ? Self.rotinas : "")
 
         Repositórios em que o agente trabalha: \(repositorios.map(\.description).joined(separator: ", ")).
 
@@ -212,6 +216,13 @@ enum Instrucoes {
             """
     }
 
+    private static let rotinas = """
+
+        - `criar_rotina`: agenda um lembrete, que chega como notificação neste Mac. Use quando a pessoa pedir para ser lembrada de \
+        algo. Se a ideia for sua, ela recebe um cartão para confirmar. Só diga que está criado se a resposta da ferramenta disser, e \
+        repita o dia e a hora. Para ver, mudar ou apagar, ela abre Assistente… › Rotinas.
+        """
+
     private static let ferramentasDoApp = """
         - `buscar_memoria`: notas, regras, conversas com assistentes, documentação e commits. Busque antes de responder sobre o \
         trabalho, as decisões ou as preferências da pessoa, e busque de novo com outras palavras se não achar.
@@ -237,10 +248,11 @@ enum Instrucoes {
     static func retomar(_ mensagens: [Mensagem], maximo: Int = 24_000) -> String {
         var partes: [String] = []
         var sobra = maximo
-        let mensagens = mensagens.filter { !$0.texto.isEmpty || !$0.propostas.isEmpty }
+        let mensagens = mensagens.filter { !$0.texto.isEmpty || !$0.propostas.isEmpty || $0.rotinas != nil }
         for mensagem in mensagens.reversed() {
             var parte = (mensagem.autor == .voce ? "Pessoa: " : "Você: ") + mensagem.texto
             for proposta in mensagem.propostas { parte += "\n(Cartão \"\(proposta.titulo)\" em \(proposta.repositorio): \(proposta.situacao.rawValue))" }
+            for cartao in mensagem.rotinas ?? [] { parte += "\n(Lembrete \"\(cartao.rotina.titulo)\", \(cartao.rotina.cron.descricao): \(cartao.situacao.rawValue))" }
             guard parte.count <= sobra else { break }
             sobra -= parte.count
             partes.insert(parte, at: 0)
