@@ -1,9 +1,17 @@
+import Foundation
+
+
 /// O que nenhum comando de uma tarefa pode ler, seja qual for o motor. É o sandbox de cada um que garante.
 /// O assistente também não lê: para ele, quem garante na leitura de arquivos é a `PoliticaDoAssistente`.
 enum PastasProtegidas {
+    /// Tudo o que o app guarda: conversas, índice, perfil, configuração, aprovações, rotinas, logs e o login do ChatGPT.
+    /// Fechada inteira, e não arquivo por arquivo: assim um arquivo novo já nasce protegido.
+    static let doApp = "~/Library/Application Support/AgenteProativo"
+
     static let lista = [
+        doApp,
         "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
-        "~/.kube", "~/Library/Keychains", "~/Library/Application Support/AgenteProativo/estado.json",
+        "~/.kube", "~/Library/Keychains",
         // Com o home gravável, o sandbox deixaria de esconder estas sozinho.
         "~/.azure", "~/.okta", "~/.vault-token", "~/.terraform.d", "~/.terraformrc",
         // O que você digitou no Terminal, inclusive senhas coladas por engano.
@@ -14,21 +22,14 @@ enum PastasProtegidas {
         "~/Library/Application Support/Arc", "~/Library/Safari", "~/Library/Cookies", "~/Library/Mail", "~/Library/Messages",
         // Suas conversas com assistentes e o índice feito delas: código da tarefa não lê.
         "~/.claude", "~/.claude.json", "~/.codex", "~/.kiro",
-        "~/Library/Application Support/AgenteProativo/conhecimento",
-        // Suas conversas no app, que podem citar e-mails.
-        "~/Library/Application Support/AgenteProativo/chats",
-        // O login do ChatGPT usado pelos subagentes.
-        "~/Library/Application Support/AgenteProativo/codex",
-        // O que o assistente aprendeu que pode fazer sozinho, as rotinas e o que a iniciativa já disse.
-        "~/Library/Application Support/AgenteProativo/aprovacoes.json",
-        "~/Library/Application Support/AgenteProativo/rotinas.json",
-        "~/Library/Application Support/AgenteProativo/iniciativa.json",
         // O que o agente roda é filho deste app e pode herdar a permissão de calendário dele.
         "~/Library/Calendars", "~/Library/Group Containers/group.com.apple.calendar",
     ]
 
-    /// Onde o assistente não grava, nem com a sua aprovação: as protegidas e a pasta do app inteira, onde estão a
-    /// configuração, o sandbox e o que ele pode fazer sozinho.
-    /// As cópias em que as tarefas trabalham também: mexer nelas mudaria o que vira PR.
-    static let semEscrita = lista + ["~/Library/Application Support/AgenteProativo", "~/Library/Caches/AgenteProativo/tarefas"]
+    /// Onde o assistente não grava, nem com a sua aprovação: as protegidas, as cópias em que as tarefas trabalham, porque
+    /// mexer nelas mudaria o que vira PR, e o próprio app, que tem todas estas travas.
+    static let semEscrita = lista + ["~/Library/Caches/AgenteProativo/tarefas"] + pacote(Bundle.main.bundleURL)
+
+    /// Vazio quando o programa não é um app empacotado, como nos testes.
+    static func pacote(_ url: URL) -> [String] { url.pathExtension == "app" ? [url.path] : [] }
 }

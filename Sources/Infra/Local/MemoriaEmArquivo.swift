@@ -14,7 +14,6 @@ public struct MemoriaEmArquivo: Memoria {
     }
 
     public func salvar(_ estado: Estado) throws {
-        try FileManager.default.createDirectory(at: arquivo.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(estado).write(to: arquivo, options: .atomic)
+        try ArquivoSoSeu.gravar(JSONEncoder().encode(estado), em: arquivo)
     }
 }

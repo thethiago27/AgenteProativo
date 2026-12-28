@@ -23,7 +23,12 @@
 - A aba Memória mostra o que está indexado, por tipo, sem o texto.
 - A janela Perguntar saiu: quem consulta a memória é o Claude, quando você conversa.
 - Os menus e os textos do sistema aparecem em português.
+- O assistente procura arquivos com `grep`, `find` e `mdfind`, e não mais com as buscas do Claude Code.
+- `scripts/diagnostico.sh` confere também a Apple Intelligence, a chave do Gemini, o login do ChatGPT e as permissões de avisos, de agenda e de pastas. Com `--gemini`, faz uma ou duas perguntas ao Gemini.
 
 ### Corrigido
 
+- As buscas do Claude Code liam pastas protegidas quando o assistente procurava na pasta pessoal inteira, como as conversas com assistentes. Elas saíram, e as do Terminal são barradas pelo sandbox.
+- Um programa rodado pelo assistente podia ler o `config.json` e os logs do app. Agora a pasta do app inteira fica fechada, também para as tarefas, e ele não escreve no próprio app.
+- As conversas, o estado do agente e os logs novos do app só podem ser lidos pela sua conta do Mac.
 - O projeto volta a compilar com o SDK atual: um nome repetido em `ConversaInicial.swift` e um parâmetro de `GenerationOptions` em `AprendizApple.swift`.

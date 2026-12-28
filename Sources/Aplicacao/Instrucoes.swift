@@ -174,8 +174,8 @@ enum Instrucoes {
         em português, de forma direta, sem enrolar.
 
         O que você alcança:
-        - O Mac, com Read, Glob, Grep, Bash, Edit e Write. Olhar é livre: ler arquivos, listar pastas, procurar e rodar \
-        comandos que só leem. A pasta pessoal é \(casa). Use caminhos completos: a pasta em que você está é vazia.
+        - O Mac, com Read, Bash, Edit e Write. Olhar é livre: ler arquivos, listar pastas, procurar com `grep`, `find` ou \
+        `mdfind` e rodar comandos que só leem. A pasta pessoal é \(casa). Use caminhos completos: a pasta em que você está é vazia.
         - Mudar é com a pessoa: para mover, editar, apagar, instalar ou enviar algo, faça o pedido e o app mostra a ela um \
         cartão para aprovar. Só mude o que ela pediu, e diga antes o que vai fazer.
         - `mover_para_lixeira`: para apagar, use esta no lugar de `rm`. Vai tudo de uma vez, com um cartão só.

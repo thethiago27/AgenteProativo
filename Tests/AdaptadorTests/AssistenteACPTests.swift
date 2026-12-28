@@ -50,7 +50,7 @@ struct AssistenteACPTests {
     private func rodar(
         _ roteiro: [[Any]], ferramentas: [String] = ["Bash", "Read", "Edit", "Write", "Glob", "Grep"], sandbox: SandboxDaSessao? = nil,
         guardarSessao: Bool = false, conversa: Bool = false, doApp: any FerramentasDoChat = SemFerramentas(), permitir: @escaping @Sendable (Acao) -> Bool = { _ in true },
-        comPolitica: Bool = false, aprovador: (any Aprovador)? = nil, preparar: (_ casa: URL, _ pasta: URL) throws -> Void = { _, _ in }
+        comPolitica: Bool = false, aprovador: (any Aprovador)? = nil, instalado: Bool = false, preparar: (_ casa: URL, _ pasta: URL) throws -> Void = { _, _ in }
     ) async throws -> Resultado {
         let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
         let pasta = casa.appendingPathComponent("vazia")
@@ -65,6 +65,7 @@ struct AssistenteACPTests {
             }
         }
         try preparar(casa, pasta)
+        let adaptador = instalado ? try Self.instalar(adaptador!, em: casa) : adaptador!
 
         let porta = Int.random(in: 20_000..<60_000)
         let texto = String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self)
@@ -77,7 +78,7 @@ struct AssistenteACPTests {
         try await Task.sleep(for: .seconds(1))
 
         let motor = MotorACP(.init(
-            executavel: URL(fileURLWithPath: node), argumentos: [adaptador!],
+            executavel: URL(fileURLWithPath: node), argumentos: [adaptador],
             ambiente: [
                 "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path,
                 "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(porta)", "ANTHROPIC_API_KEY": "teste",
@@ -117,15 +118,31 @@ struct AssistenteACPTests {
             .filter { !$0["ferramentas"].comoLista.isEmpty }
         // Copia as evidências antes de a pasta temporária sumir. O Claude Code ainda pode estar gravando nela.
         let provas = FileManager.default.temporaryDirectory.appendingPathComponent("provas-\(UUID().uuidString)")
-        let copiar = Process()
-        copiar.executableURL = URL(fileURLWithPath: "/bin/cp")
-        copiar.arguments = ["-R", casa.path, provas.path]
-        try copiar.run()
-        copiar.waitUntilExit()
+        try Self.copiar(casa, para: provas)
         return Resultado(
             pedidos: pedidos.withLock { $0 }, novidades: novidades.withLock { $0 }, casa: provas,
             pasta: provas.appendingPathComponent("vazia"), diario: diario
         )
+    }
+
+    private static let pastaDoApp = "Library/Application Support/AgenteProativo"
+
+    /// No disco da Apple, `-c` copia sem ocupar espaço.
+    private static func copiar(_ origem: URL, para destino: URL) throws {
+        let copiar = Process()
+        copiar.executableURL = URL(fileURLWithPath: "/bin/cp")
+        copiar.arguments = ["-cR", origem.path, destino.path]
+        try copiar.run()
+        copiar.waitUntilExit()
+    }
+
+    /// Põe o adaptador onde `scripts/instalar.sh` põe: dentro da pasta do app, que é protegida.
+    private static func instalar(_ adaptador: String, em casa: URL) throws -> String {
+        let corte = try #require(adaptador.range(of: "/node_modules/"))
+        let pasta = casa.appendingPathComponent(pastaDoApp)
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        try copiar(URL(fileURLWithPath: String(adaptador[..<corte.lowerBound])), para: pasta.appendingPathComponent("adaptador"))
+        return pasta.path + "/adaptador" + adaptador[corte.lowerBound...]
     }
 
     /// 1. Ler fora da pasta da sessão pede permissão, com o caminho completo. Dentro dela, não pede: por isso a pasta do
@@ -277,6 +294,51 @@ struct AssistenteACPTests {
         #expect(!FileManager.default.fileExists(atPath: resultado.casa.path + "/Library/Application Support/AgenteProativo/config.json"))
         // Só o que pode mudar chegou a você.
         #expect(aprova.vistos.withLock { $0.map(\.acao) } == [#"mkdir "$HOME/Viagem""#])
+    }
+
+    /// A pasta do app fica fechada por inteiro, e o adaptador mora nela. Ele tem de continuar
+    /// funcionando, e o Terminal também.
+    @Test func aPastaDoAppFechadaNaoQuebraABusca() async throws {
+        let sandbox = SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true)
+        // Num script, a política não vê os caminhos: quem segura é o sandbox.
+        let espiao = """
+            #!/bin/sh
+            cat "$HOME/\(Self.pastaDoApp)/config.json" "$HOME/\(Self.pastaDoApp)/chat.log" "$HOME/\(Self.pastaDoApp)/novo.json"
+            """
+        let resultado = try await rodar([
+            ["Bash", ["command": #"sh "$HOME/espiao.sh""#, "description": "t"]],
+            ["Bash", ["command": #"grep -r "fora da" "$HOME/fora.txt""#, "description": "t"]],
+            ["Bash", ["command": #"find "$HOME/buscavel" -name "acha*""#, "description": "t"]],
+        ], sandbox: sandbox, conversa: true, instalado: true) { casa, _ in
+            try Self.encher(casa)
+            try Data(espiao.utf8).write(to: casa.appendingPathComponent("espiao.sh"))
+        }
+        #expect(!resultado.devolvido.contains("coisa do app"))
+        #expect(resultado.devolvido.contains("Operation not permitted"))
+        #expect(resultado.devolvido.contains("fora da pasta"))
+        #expect(resultado.devolvido.contains("achado.txt"), "\(resultado.devolvido)")
+    }
+
+    /// `Grep` e `Glob` leem fora do sandbox e entrariam no que é protegido. Sem elas, quem procura na pasta pessoal é o
+    /// `grep` do Terminal, e o sandbox o segura.
+    @Test func procurarNaPastaPessoalNaoEntraNoProtegido() async throws {
+        let sandbox = SandboxDaSessao(gravaveis: ["~"], semEscrita: PastasProtegidas.semEscrita, dominios: [], podeSair: true)
+        let resultado = try await rodar([
+            ["Grep", ["pattern": "particular", "path": "@CASA", "output_mode": "content"]],
+            ["Glob", ["pattern": "@CASA/.claude/**"]],
+            ["Bash", ["command": #"grep -rE --exclude=diario.jsonl "particular|coisa do app|fora da pasta" "$HOME""#, "description": "t"]],
+        ], ferramentas: Configuracao.ferramentasDoMac, sandbox: sandbox, conversa: true, comPolitica: true) { casa, _ in try Self.encher(casa) }
+        #expect(resultado.devolvido.components(separatedBy: "No such tool available").count == 3)
+        #expect(resultado.devolvido.contains("fora.txt:fora da pasta"), "\(resultado.devolvido)")
+        #expect(!resultado.devolvido.contains("conversa particular"))
+        #expect(!resultado.devolvido.contains("coisa do app"))
+    }
+
+    private static func encher(_ casa: URL) throws {
+        let app = casa.appendingPathComponent(pastaDoApp), buscavel = casa.appendingPathComponent("buscavel")
+        for pasta in [app, buscavel] { try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true) }
+        for nome in ["config.json", "chat.log", "novo.json"] { try Data("coisa do app".utf8).write(to: app.appendingPathComponent(nome)) }
+        try Data("x".utf8).write(to: buscavel.appendingPathComponent("achado.txt"))
     }
 
     /// 6. O título chega duas vezes: genérico quando a ferramenta começa, completo quando a entrada termina de chegar.

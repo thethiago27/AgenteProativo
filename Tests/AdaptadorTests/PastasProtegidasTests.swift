@@ -1,0 +1,84 @@
+import Aplicacao
+import Dominio
+import Foundation
+import Testing
+@testable import Infra
+
+/// O que o app guarda no Mac fica fora do alcance do assistente e das tarefas, e só você lê.
+@Suite struct PastasProtegidasTests {
+    private let politica = PoliticaDoAssistente(protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
+
+    private func negado(_ acao: Acao) -> Bool {
+        if case .negar = politica.avaliar(acao, pasta: URL(fileURLWithPath: NSHomeDirectory())) { true } else { false }
+    }
+
+    /// `novo.json` não existe: um arquivo que o app ganhar amanhã já nasce protegido.
+    @Test(arguments: [
+        "config.json", "estado.json", "aprovacoes.json", "rotinas.json", "iniciativa.json", "chats/x.json", "conhecimento/indice.db",
+        "conhecimento/perfil.json", "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "codex.log", "adaptador/package.json",
+        "modelos/e5-small/x", "bin/memoria", "novo.json", ".rotinas.json.123", "",
+    ])
+    func nadaDoAppEhLidoNemMudado(_ nome: String) {
+        let caminho = PastasProtegidas.doApp + "/" + nome
+        for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .lixeira(caminho: caminho), .comando("cat '\(caminho)'")] {
+            #expect(negado(acao), "\(acao)")
+        }
+    }
+
+    /// Onde o app grava e o que as listas fecham são o mesmo lugar.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["AGENTE_PASTA"] == nil)) func aPastaDoAppEhADaLista() {
+        #expect(Configuracao.pasta.path == NSHomeDirectory() + PastasProtegidas.doApp.dropFirst())
+        #expect(ConhecimentoLocal.pasta.path.hasPrefix(Configuracao.pasta.path + "/"))
+        #expect(PastasProtegidas.lista.contains(PastasProtegidas.doApp) && PastasProtegidas.semEscrita.contains(PastasProtegidas.doApp))
+    }
+
+    /// Quem troca o app troca as travas dele.
+    @Test func oProprioAppNaoMuda() {
+        let app = "/Applications/AgenteProativo.app"
+        #expect(PastasProtegidas.pacote(URL(fileURLWithPath: app)) == [app])
+        #expect(PastasProtegidas.pacote(URL(fileURLWithPath: "/usr/local/bin")).isEmpty)
+        let politica = PoliticaDoAssistente(protegidas: [], semEscrita: PastasProtegidas.pacote(URL(fileURLWithPath: app)))
+        guard case .negar = politica.avaliar(.edicao(caminho: app + "/Contents/Info.plist"), pasta: URL(fileURLWithPath: "/tmp")) else {
+            Issue.record("o app devia ser intocável")
+            return
+        }
+    }
+
+    /// Um arquivo que uma versão antiga deixou aberto fecha na gravação seguinte.
+    @Test func oQueElaGravaSoVoceLe() throws {
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("so-seu-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        let estado = pasta.appendingPathComponent("estado.json"), log = pasta.appendingPathComponent("chat.log")
+        for antigo in [estado, log] {
+            #expect(FileManager.default.createFile(atPath: antigo.path, contents: Data("antes".utf8), attributes: [.posixPermissions: 0o644]))
+        }
+        let chat = Chat(id: UUID(), criado: .now)
+        try MemoriaEmArquivo(arquivo: estado).salvar(Estado())
+        try ChatsEmArquivo(pasta: pasta.appendingPathComponent("chats")).salvar(chat)
+        let saida = try #require(ConexaoJSONRPC.abrirLog(log))
+        try saida.write(contentsOf: Data("depois".utf8))
+        try saida.close()
+
+        #expect(try String(contentsOf: log, encoding: .utf8) == "depois")
+        for arquivo in [estado, log, pasta.appendingPathComponent("chats/\(chat.id.uuidString).json")] {
+            #expect(try FileManager.default.attributesOfItem(atPath: arquivo.path)[.posixPermissions] as? Int == 0o600, "\(arquivo.lastPathComponent)")
+        }
+    }
+
+    /// O macOS não diz antes se uma pasta está liberada: só dá para saber olhando.
+    @Test func dizQuePastasDaParaLer() throws {
+        let casa = FileManager.default.temporaryDirectory.appendingPathComponent("casa-\(UUID().uuidString)")
+        let mesa = casa.appendingPathComponent("Desktop")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mesa.path)
+            try? FileManager.default.removeItem(at: casa)
+        }
+        for pasta in [mesa, casa.appendingPathComponent("Downloads")] { try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true) }
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: mesa.path)
+
+        let pastas = PermissoesDoMac.pastas(casa: casa)
+        #expect(pastas.map(\.nome) == ["Downloads", "Mesa", "Documentos"])
+        #expect(pastas.map(\.situacao) == [.liberada, .negada, .ausente])
+    }
+}

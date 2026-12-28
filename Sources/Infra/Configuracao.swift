@@ -81,7 +81,7 @@ public struct Configuracao: Codable, Sendable {
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
-        return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/AgenteProativo")
+        return URL(fileURLWithPath: (PastasProtegidas.doApp as NSString).expandingTildeInPath)
     }
 
     /// Clones descartáveis e cache do npm. O caminho não tem espaços, que quebram alguns scripts de build.
@@ -183,6 +183,10 @@ public struct Configuracao: Codable, Sendable {
         "formulae.brew.sh", "ghcr.io", "pkg-containers.githubusercontent.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org",
     ]
 
+    /// Sem `Grep` e `Glob`, que leem fora do sandbox: procurar na pasta pessoal entraria nas pastas protegidas. Quem procura
+    /// é o `grep` e o `find` do Terminal.
+    static let ferramentasDoMac = ["Read", "Bash", "Edit", "Write"]
+
     /// Nulo sem o bloco `assistente`, ou com o sandbox desligado: sem ele, um comando alcançaria o Mac inteiro.
     /// `aprovador` é quem leva os cartões até você.
     public func acessoAoMac(aprovador: any Aprovador) -> AcessoAoMac? {
@@ -196,7 +200,7 @@ public struct Configuracao: Codable, Sendable {
         )
         return AcessoAoMac(
             porteiro: porteiro,
-            nativas: ["Read", "Glob", "Grep", "Bash", "Edit", "Write"],
+            nativas: Self.ferramentasDoMac,
             sandbox: SandboxDaSessao(
                 // O que roda ao abrir o Terminal ou ligar o Mac muda só pelo Edit, que pergunta sempre. Sem isto, um
                 // comando liberado por molde, ou um script que ele chama, gravaria ali sem você ver.

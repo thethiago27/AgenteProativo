@@ -3,6 +3,17 @@ import Dominio
 import SwiftUI
 
 @main
+enum Entrada {
+    @MainActor static func main() {
+        guard CommandLine.arguments.contains(argumentoDasPermissoes) else { return AgenteProativoApp.main() }
+        Task {
+            await conferirPermissoes()
+            exit(0)
+        }
+        RunLoop.main.run()
+    }
+}
+
 struct AgenteProativoApp: App {
     @NSApplicationDelegateAdaptor private var delegado: Delegado
     @State private var painel = Painel()

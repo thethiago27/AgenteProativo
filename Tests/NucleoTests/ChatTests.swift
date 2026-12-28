@@ -53,7 +53,7 @@ private final class AprendizFalso: Aprendiz {
     private func mac(aprovador: (any Aprovador)? = nil, revisor: (any Revisor)? = nil) -> AcessoAoMac {
         AcessoAoMac(
             porteiro: Porteiro(politica: PoliticaDoAssistente(casa: Self.casa, protegidas: ["~/.ssh"]), aprovador: aprovador, revisor: revisor),
-            nativas: ["Read", "Glob", "Grep", "Bash"], sandbox: SandboxDaSessao(dominios: ["pypi.org"]), casa: Self.casa, lixeira: lixeira
+            nativas: ["Read", "Bash"], sandbox: SandboxDaSessao(dominios: ["pypi.org"]), casa: Self.casa, lixeira: lixeira
         )
     }
     private var guardado: Chat? { arquivo.chats.withLock { $0[id] } }
@@ -353,8 +353,8 @@ private final class AprendizFalso: Aprendiz {
 
         #expect(respostas.valor.withLock { $0 } == [true, false, true, false])
         let alcance = try #require(motor.alcance)
-        #expect(alcance.nativas == ["Read", "Glob", "Grep", "Bash"] && alcance.sandbox?.dominios == ["pypi.org"])
-        #expect(motor.instrucoes.first?.contains("O Mac, com Read, Glob, Grep, Bash, Edit e Write") == true)
+        #expect(alcance.nativas == ["Read", "Bash"] && alcance.sandbox?.dominios == ["pypi.org"])
+        #expect(motor.instrucoes.first?.contains("O Mac, com Read, Bash, Edit e Write") == true)
         #expect(motor.instrucoes.first?.contains("A pasta pessoal é /Users/voce") == true)
         // Depois da resposta, um pedido atrasado é recusado.
         #expect(await alcance.autorizar(.leitura(caminho: "/Users/voce/Downloads/a.pdf")) == false)
@@ -727,7 +727,7 @@ private final class AprendizFalso: Aprendiz {
 
     @Test(arguments: [
         ("Read", "Read /Users/voce/Downloads/a.pdf", "Lendo ~/Downloads/a.pdf"), ("Bash", "Terminal", "No Terminal"),
-        ("Bash", "ls -la\nmais", "No Terminal: ls -la"), ("Grep", "grep -r todo /Users/voce/src", "Procurando: grep -r todo ~/src"),
+        ("Bash", "ls -la\nmais", "No Terminal: ls -la"), ("Bash", "grep -r todo /Users/voce/src", "No Terminal: grep -r todo ~/src"),
         ("Write", "Write /Users/voce/x.txt", "Gravando ~/x.txt"),
     ])
     func oQueEleFazApareceComTil(_ nome: String, _ titulo: String, _ esperado: String) {

@@ -27,14 +27,6 @@ import Testing
         #expect(throws: (any Error).self) { try arquivo.carregar() }
     }
 
-    @Test func oAssistenteNaoAlcancaOArquivo() {
-        let caminho = "~/Library/Application Support/AgenteProativo/iniciativa.json"
-        let politica = PoliticaDoAssistente(protegidas: PastasProtegidas.lista, semEscrita: PastasProtegidas.semEscrita)
-        for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .comando("cat '\(caminho)'"), .lixeira(caminho: caminho)] {
-            guard case .negar = politica.avaliar(acao, pasta: URL(fileURLWithPath: NSHomeDirectory())) else { Issue.record("\(acao) devia ser negado"); continue }
-        }
-    }
-
     @Test func soListaOQueChegouHaPouco() throws {
         let casa = try pastaNova()
         defer { try? FileManager.default.removeItem(at: casa) }
