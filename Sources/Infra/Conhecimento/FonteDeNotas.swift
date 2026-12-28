@@ -7,14 +7,14 @@ public struct FonteDeNotas: FonteDeConhecimento {
     public let nome = "notas"
     private let projetos: ProjetosLocais
     /// Só a parte de trabalho entra: assim nenhuma busca devolve pessoas, rotina ou gostos.
-    private let perfil: PerfilEmArquivo?
+    private let memoria: MemoriaEmMarkdown?
 
     private static let regrasGlobais = ["CLAUDE.md", ".claude/CLAUDE.md", ".codex/AGENTS.md"]
     private static let regrasDeProjeto = ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"]
 
-    public init(projetos: ProjetosLocais, perfil: PerfilEmArquivo? = nil) {
+    public init(projetos: ProjetosLocais, memoria: MemoriaEmMarkdown? = nil) {
         self.projetos = projetos
-        self.perfil = perfil
+        self.memoria = memoria
     }
 
     public func origens() async throws -> [Origem] {
@@ -24,10 +24,10 @@ public struct FonteDeNotas: FonteDeConhecimento {
         let casa = projetos.casa
         arquivos += Self.regrasGlobais.map { casa.appendingPathComponent($0) }
         arquivos += Self.markdowns(em: casa.appendingPathComponent(".kiro/steering"))
-        if let perfil {
-            // Traz o `perfil.md` antigo, se ainda não foi trazido.
-            _ = try? perfil.carregar()
-            arquivos.append(perfil.arquivo)
+        if let memoria {
+            // Traz o `perfil.json`/`perfil.md` antigo, se ainda não foi trazido.
+            _ = try? memoria.carregar()
+            arquivos.append(memoria.arquivo)
         }
 
         for projeto in projetos.doClaude {
@@ -56,8 +56,8 @@ public struct FonteDeNotas: FonteDeConhecimento {
     public func documentos(de origem: Origem) async throws -> [Documento] {
         let arquivo = URL(fileURLWithPath: origem.id)
         let data = try FileManager.default.attributesOfItem(atPath: arquivo.resolvingSymlinksInPath().path)[.modificationDate] as? Date
-        if let perfil, arquivo.standardizedFileURL.path == perfil.arquivo.standardizedFileURL.path {
-            let texto = try perfil.carregar().texto(para: .tarefa)
+        if let memoria, arquivo.standardizedFileURL.path == memoria.arquivo.standardizedFileURL.path {
+            let texto = try memoria.carregar().texto(para: .tarefa)
             return texto.isEmpty ? [] : [Documento(tipo: .estilo, titulo: "Perfil de trabalho", texto: texto, data: data ?? .now)]
         }
         let texto = try String(contentsOf: arquivo.resolvingSymlinksInPath(), encoding: .utf8)

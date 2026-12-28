@@ -57,4 +57,16 @@ import Testing
         let configuracao = try configuracao(#","subagentes":{"modelos":[{"id":"x","nome":"X","provedor":"gpt","faixa":1,"descricao":"d"}]}"#)
         #expect(configuracao.catalogo.map(\.id) == ["x"])
     }
+
+    /// Req 7.22, 8.2, 8.13: bloco `personalidade` opcional com padrões ligados/24h e controles individuais.
+    @Test func personalidadeTemPadroesEControlesNoConfig() throws {
+        let padrao = try configuracao()
+        #expect(padrao.atualizarMemoria && padrao.mudarAlma && padrao.intervaloDaAlmaEmHoras == 24)
+
+        let ajustada = try configuracao(#","personalidade":{"atualizarMemoria":false,"mudarAlma":false,"intervaloDaAlmaEmHoras":48}"#)
+        #expect(!ajustada.atualizarMemoria && !ajustada.mudarAlma && ajustada.intervaloDaAlmaEmHoras == 48)
+
+        let minimo = try configuracao(#","personalidade":{"intervaloDaAlmaEmHoras":0}"#)
+        #expect(minimo.intervaloDaAlmaEmHoras == 1)
+    }
 }

@@ -15,7 +15,13 @@ import Testing
         }
         // Um atalho dentro de Downloads que leva às chaves.
         try FileManager.default.createSymbolicLink(at: casa.appendingPathComponent("Downloads/atalho"), withDestinationURL: casa.appendingPathComponent(".ssh"))
-        let protegidas = ["~/.ssh", "~/Library/Keychains", "~/.zsh_history", "~/Library/Application Support/AgenteProativo/chats"]
+        let protegidas = [
+            "~/.ssh", "~/Library/Keychains", "~/.zsh_history", "~/Library/Application Support/AgenteProativo/chats",
+            "~/Library/Application Support/AgenteProativo/conhecimento/MEMORIA.md",
+            "~/Library/Application Support/AgenteProativo/conhecimento/SOUL.md",
+            "~/Library/Application Support/AgenteProativo/conhecimento/historico",
+            "~/Library/Application Support/AgenteProativo/conhecimento/consolidador.json",
+        ]
         politica = PoliticaDoAssistente(
             casa: casa.path, protegidas: protegidas, semEscrita: protegidas + ["~/Library/Application Support/AgenteProativo"]
         )
@@ -137,6 +143,18 @@ import Testing
             guard case .perguntar = avaliar(acao) else { Issue.record("\(acao) devia perguntar sempre"); continue }
         }
         for acao in [Acao.edicao(caminho: app), .edicao(caminho: "~/.ssh/config"), .lixeira(caminho: "~/.ssh/id_rsa"), .outra(ferramenta: "WebFetch")] {
+            guard case .negar = avaliar(acao) else { Issue.record("\(acao) devia ser negado"); continue }
+        }
+    }
+
+    @Test(arguments: [
+        "~/Library/Application Support/AgenteProativo/conhecimento/MEMORIA.md",
+        "~/Library/Application Support/AgenteProativo/conhecimento/SOUL.md",
+        "~/Library/Application Support/AgenteProativo/conhecimento/historico/SOUL/v1.md",
+        "~/Library/Application Support/AgenteProativo/conhecimento/consolidador.json",
+    ])
+    func almaEMemoriaSaoNegadosNaLeituraENaEscrita(_ caminho: String) {
+        for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .lixeira(caminho: caminho), .comando("cat '\(caminho)'")] {
             guard case .negar = avaliar(acao) else { Issue.record("\(acao) devia ser negado"); continue }
         }
     }

@@ -150,7 +150,7 @@ public actor Iniciativa {
         }
         let pedido = Instrucoes.pedido(panorama, chamadas: antes.chamadas, em: agora, fuso: fuso())
         return try await preparador.rodar(ajustes, pedido) { [rotinas = agendador != nil] in
-            Instrucoes.daIniciativa(perfil: $0, pesquisa: $1, rotinas: rotinas)
+            Instrucoes.daIniciativa(perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas)
         }
     }
 

@@ -15,13 +15,28 @@ import Testing
     /// `novo.json` não existe: um arquivo que o app ganhar amanhã já nasce protegido.
     @Test(arguments: [
         "config.json", "estado.json", "aprovacoes.json", "rotinas.json", "iniciativa.json", "chats/x.json", "conhecimento/indice.db",
-        "conhecimento/perfil.json", "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "codex.log", "adaptador/package.json",
+        "conhecimento/MEMORIA.md", "conhecimento/SOUL.md", "conhecimento/historico/SOUL/v1.md", "conhecimento/consolidador.json",
+        "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "personalidade.log", "codex.log", "adaptador/package.json",
         "modelos/e5-small/x", "bin/memoria", "novo.json", ".rotinas.json.123", "",
     ])
     func nadaDoAppEhLidoNemMudado(_ nome: String) {
         let caminho = PastasProtegidas.doApp + "/" + nome
         for acao in [Acao.leitura(caminho: caminho), .edicao(caminho: caminho), .lixeira(caminho: caminho), .comando("cat '\(caminho)'")] {
             #expect(negado(acao), "\(acao)")
+        }
+    }
+
+    /// Req 3.1, 3.2: os quatro caminhos novos de alma, memória, histórico e consolidador estão explícitos nas listas de leitura protegida e escrita negada.
+    @Test func almaEMemoriaEstaoExplicitamenteNasDuasListasProtegidas() {
+        let esperados = [
+            PastasProtegidas.doApp + "/conhecimento/MEMORIA.md",
+            PastasProtegidas.doApp + "/conhecimento/SOUL.md",
+            PastasProtegidas.doApp + "/conhecimento/historico",
+            PastasProtegidas.doApp + "/conhecimento/consolidador.json",
+        ]
+        for caminho in esperados {
+            #expect(PastasProtegidas.lista.contains(caminho), "faltou na lista protegida: \(caminho)")
+            #expect(PastasProtegidas.semEscrita.contains(caminho), "faltou na lista semEscrita: \(caminho)")
         }
     }
 

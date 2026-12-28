@@ -107,15 +107,14 @@ func perfil(_ acao: String?) async throws {
         print("Nada foi enviado. \(material.origens.count) itens, \(material.instrucoes.count) caracteres.\nLeia em \(arquivo.path)")
     case "aceitar":
         let proposto = ConhecimentoLocal.perfilProposto
-        let arquivo = ConhecimentoLocal.perfil
-        var atual = try arquivo.carregar()
-        // Troca só o que veio de uma proposta anterior. O que você escreveu ou corrigiu no app fica.
-        atual.trocarDestilados(por: Perfil.importar(try String(contentsOf: proposto, encoding: .utf8), em: .now))
-        try arquivo.salvar(atual)
+        let topicos = Perfil.importarTopicos(try String(contentsOf: proposto, encoding: .utf8))
+        let caderno = Caderno(arquivo: ConhecimentoLocal.memoria, historico: ConhecimentoLocal.historico)
+        // Troca só os tópicos da seção "Trabalho, das suas notas". O resto do arquivo fica idêntico.
+        try await caderno.trocarNotas(por: topicos)
         try FileManager.default.removeItem(at: proposto)
         print("""
-            Perfil aceito: \(arquivo.arquivo.path)
-            A parte de trabalho vale a partir da próxima tarefa do agente. Veja e corrija no app, em Ajustes › Perfil.
+            Memória atualizada: \(ConhecimentoLocal.memoria.arquivo.path)
+            A parte de trabalho vale a partir da próxima tarefa do agente. Veja e corrija no app, em Ajustes › Memória.
             """)
         try await indexar()
     case nil:

@@ -19,6 +19,6 @@ public struct ExecutorDeRotina: Sendable {
         ajustes.leuPessoal = rotina.leuPessoal == true
         // O texto dela e o último aviso vão para o Claude desde o começo.
         if ajustes.leuPessoal { for texto in [rotina.titulo, rotina.objetivo, rotina.ultimoAviso ?? ""] { ajustes.vestigios.guardar(texto) } }
-        return try await preparador.rodar(ajustes, Instrucoes.pedido(da: rotina, em: agora())) { Instrucoes.daRotina(perfil: $0, pesquisa: $1) }
+        return try await preparador.rodar(ajustes, Instrucoes.pedido(da: rotina, em: agora())) { Instrucoes.daRotina(perfil: $0, alma: $1, pesquisa: $2) }
     }
 }

@@ -5,6 +5,7 @@ import Dominio
 import Infra
 import Observation
 import ServiceManagement
+import Synchronization
 import TriagemApple
 
 /// Uma conta do Gmail como a aba Fontes a mostra.
@@ -35,12 +36,21 @@ final class Painel {
     private(set) var erroDoGmail: String?
     let conversas = Conversas()
     let acervo = Acervo()
-    /// O que o assistente sabe de você, como está no disco.
-    private(set) var perfil = Perfil()
-    /// Falso até a primeira leitura: antes dela, um perfil vazio não quer dizer nada.
-    private(set) var perfilLido = false
-    private(set) var erroDoPerfil: String?
-    let caderno = Caderno(arquivo: ConhecimentoLocal.perfil)
+    /// O que o assistente sabe de você (MEMORIA.md), como está no disco.
+    private(set) var documentoMemoria = DocumentoMarkdown(ModeloInicial.memoria)
+    /// Falso até a primeira leitura: antes dela, uma memória vazia não quer dizer nada.
+    private(set) var memoriaLida = false
+    private(set) var erroDaMemoria: String?
+    private(set) var falhaDoConsolidador: String?
+    private(set) var registrosDaMemoria: [RegistroDeMudanca] = []
+    /// A personalidade do assistente (SOUL.md), como está no disco.
+    private(set) var documentoAlma = DocumentoMarkdown(ModeloInicial.alma)
+    private(set) var almaLida = false
+    private(set) var erroDaAlma: String?
+    private(set) var registrosDaAlma: [RegistroDeMudanca] = []
+    private(set) var versoesDaAlma: [VersaoGuardada] = []
+    let caderno: Caderno
+    let personalidade = Personalidade(arquivo: ConhecimentoLocal.alma, historico: ConhecimentoLocal.historico)
     /// O que o assistente faz no Mac sem perguntar, porque você já aprovou algo igual. Nulo sem o bloco `assistente`.
     private(set) var porteiro: Porteiro?
     private(set) var liberadas: [Aprovacao] = []
@@ -57,9 +67,14 @@ final class Painel {
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
+    private var atendente: Atendente?
     private var aprovacoes: FilaDeAprovacoes?
     private var motor: MotorACP?
+    private var motorDaPersonalidade: MotorACP?
     private var codex: MotorCodex?
+    private var consolidador: Consolidador?
+    private var lapidador: Lapidador?
+    private var arquivoDoConsolidador: ConsolidadorEmArquivo?
     /// Nulo sem o bloco `assistente`.
     private var agendador: Agendador?
     private var iniciador: Iniciativa?
@@ -94,14 +109,31 @@ final class Painel {
     }
 
     init() {
+        let descartarLeituras = Mutex<(@Sendable () async -> Void)?>(nil)
+        let caderno = Caderno(
+            arquivo: ConhecimentoLocal.memoria, historico: ConhecimentoLocal.historico,
+            aoApagarTudo: {
+                let acao = descartarLeituras.withLock { $0 }
+                await acao?()
+            }
+        )
+        self.caderno = caderno
+        descartarLeituras.withLock {
+            $0 = { [weak self] in
+                let atendente = await MainActor.run { self?.atendente }
+                await atendente?.descartarTodasAsLeituras()
+            }
+        }
         // Sem Dock, inclusive ao rodar pelo Xcode.
         NSApplication.shared.setActivationPolicy(.accessory)
-        Task { [caderno] in for await novo in caderno.mudancas { self.receber(novo) } }
-        lerPerfil()
+        Task { [caderno] in for await novo in caderno.mudancas { self.receberMemoria(novo) } }
+        Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
+        lerMemoria()
+        lerAlma()
         iniciar()
     }
 
-    // MARK: Perfil
+    // MARK: Memória e Personalidade
 
     /// Nulo quando o assistente aprende nas conversas. Senão, por que não.
     var aprendizadoDesligado: String? { AprendizApple.indisponivel }
@@ -290,29 +322,165 @@ final class Painel {
         return try await Task.detached(priority: .userInitiated) { try AgendaDoMac.ler(periodo) }.value
     }
 
-    /// O `memoria perfil aceitar` pode ter mudado o arquivo com o app aberto.
-    func lerPerfil() { mexerNoPerfil { try await $0.ler() } }
-    func acrescentar(_ texto: String, em categoria: Perfil.Categoria) { mexerNoPerfil { _ = try await $0.acrescentar(texto, em: categoria) } }
-    func editar(_ item: Perfil.Item, texto: String) { mexerNoPerfil { try await $0.editar(item.id, texto: texto) } }
-    func apagar(_ item: Perfil.Item) { mexerNoPerfil { try await $0.apagar(item.id) } }
-    func apagarPerfil() { mexerNoPerfil { try await $0.apagarTudo() } }
-
-    private func mexerNoPerfil(_ operacao: @escaping @Sendable (Caderno) async throws -> Void) {
+    /// O `memoria perfil aceitar` ou um editor externo podem ter mudado o arquivo com o app aberto.
+    func lerMemoria() {
         Task { [caderno] in
             do {
-                try await operacao(caderno)
-                erroDoPerfil = nil
+                _ = try await caderno.ler()
+                erroDaMemoria = nil
             } catch {
-                erroDoPerfil = "\(error)"
+                erroDaMemoria = "\(error)"
             }
+            await atualizarHistoricoDaMemoria()
         }
     }
 
-    private func receber(_ novo: Perfil) {
+    func lerAlma() {
+        Task { [personalidade] in
+            do {
+                _ = try await personalidade.ler()
+                erroDaAlma = nil
+            } catch {
+                erroDaAlma = "\(error)"
+            }
+            await atualizarHistoricoDaAlma()
+        }
+    }
+
+    func salvarMemoria(_ texto: String, seAindaFor esperado: String?) async throws {
+        do {
+            _ = try await caderno.salvarTexto(texto, seAindaFor: esperado)
+            erroDaMemoria = nil
+            await atualizarHistoricoDaMemoria()
+        } catch is ConflitoDeArquivo {
+            throw ConflitoDeArquivo()
+        } catch {
+            erroDaMemoria = "\(error)"
+            throw error
+        }
+    }
+
+    func salvarAlma(_ texto: String, seAindaFor esperado: String?) async throws {
+        do {
+            _ = try await personalidade.salvarTexto(texto, seAindaFor: esperado)
+            erroDaAlma = nil
+            await atualizarHistoricoDaAlma()
+        } catch is ConflitoDeArquivo {
+            throw ConflitoDeArquivo()
+        } catch {
+            erroDaAlma = "\(error)"
+            throw error
+        }
+    }
+
+    func apagarMemoria() {
+        Task { [caderno] in
+            do {
+                try await caderno.apagarTudo()
+                erroDaMemoria = nil
+            } catch {
+                erroDaMemoria = "\(error)"
+            }
+            await atualizarHistoricoDaMemoria()
+        }
+    }
+
+    func recriarMemoria() {
+        Task { [caderno] in
+            do {
+                _ = try await caderno.salvarTexto(ModeloInicial.memoria, seAindaFor: nil)
+                erroDaMemoria = nil
+            } catch {
+                erroDaMemoria = "\(error)"
+            }
+            await atualizarHistoricoDaMemoria()
+        }
+    }
+
+    func recriarAlma() {
+        Task { [personalidade] in
+            do {
+                _ = try await personalidade.salvarTexto(ModeloInicial.alma, seAindaFor: nil)
+                erroDaAlma = nil
+            } catch {
+                erroDaAlma = "\(error)"
+            }
+            await atualizarHistoricoDaAlma()
+        }
+    }
+
+    func desfazerRegistroDaMemoria(_ registro: RegistroDeMudanca) async -> DocumentoMarkdown.ResultadoDoDesfazer? {
+        do {
+            let resultado = try await caderno.desfazer(registro: registro)
+            erroDaMemoria = nil
+            await atualizarHistoricoDaMemoria()
+            return resultado
+        } catch {
+            erroDaMemoria = "\(error)"
+            return nil
+        }
+    }
+
+    func desfazerRegistroDaAlma(_ registro: RegistroDeMudanca) async -> DocumentoMarkdown.ResultadoDoDesfazer? {
+        do {
+            let resultado = try await personalidade.desfazer(registro: registro)
+            erroDaAlma = nil
+            await atualizarHistoricoDaAlma()
+            return resultado
+        } catch {
+            erroDaAlma = "\(error)"
+            return nil
+        }
+    }
+
+    func voltarAlmaPara(_ versao: VersaoGuardada) {
+        Task { [personalidade] in
+            do {
+                try await personalidade.voltarA(versao: versao)
+                erroDaAlma = nil
+            } catch {
+                erroDaAlma = "\(error)"
+            }
+            await atualizarHistoricoDaAlma()
+        }
+    }
+
+    private func atualizarHistoricoDaMemoria() async {
+        registrosDaMemoria = await caderno.registrosRecentes()
+        falhaDoConsolidador = (try? arquivoDoConsolidador?.carregar())?.ultimaFalha
+    }
+
+    private func atualizarHistoricoDaAlma() async {
+        registrosDaAlma = await personalidade.registrosRecentes()
+        versoesDaAlma = await personalidade.versoesGuardadas()
+    }
+
+    private func receberMemoria(_ novo: DocumentoMarkdown) {
         // A parte de trabalho está no índice, para as buscas e as tarefas.
-        if perfilLido, novo.texto(para: .tarefa) != perfil.texto(para: .tarefa) { Task { await indexar() } }
-        perfil = novo
-        perfilLido = true
+        if memoriaLida, novo.texto(para: .tarefa) != documentoMemoria.texto(para: .tarefa) { Task { await indexar() } }
+        documentoMemoria = novo
+        memoriaLida = true
+        Task { await atualizarHistoricoDaMemoria() }
+    }
+
+    private func receberAlma(_ novo: DocumentoMarkdown) {
+        documentoAlma = novo
+        almaLida = true
+        Task { await atualizarHistoricoDaAlma() }
+    }
+
+    private func consolidar() async {
+        guard let consolidador else { return }
+        _ = await consolidador.rodar()
+        await atualizarHistoricoDaMemoria()
+        if let lapidador {
+            let resultado = await lapidador.rodar()
+            if case .aplicada(let resumo, _) = resultado {
+                _ = await avisos.lembrar(titulo: "Personalidade atualizada", texto: resumo)
+            }
+            await atualizarHistoricoDaAlma()
+        }
+        await motorDaPersonalidade?.encerrar()
     }
 
     // MARK: Ações da interface
@@ -413,6 +581,7 @@ final class Painel {
             for ciclo in ciclos { await ciclo.value }
             await conversas.encerrar()
             await motor?.encerrar()
+            await motorDaPersonalidade?.encerrar()
             await codex?.encerrar()
             NSApplication.shared.terminate(nil)
         }
@@ -471,15 +640,38 @@ final class Painel {
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
-                caderno: caderno, aprendiz: AprendizApple(), mac: mac, navegador: configuracao.navegador(codex: codex), agendador: agendador,
+                caderno: caderno, personalidade: personalidade, aprendiz: AprendizApple(), mac: mac,
+                navegador: configuracao.navegador(codex: codex), agendador: agendador,
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
-                prazo: mac == nil ? .seconds(300) : .seconds(1_200)
+                prazo: mac == nil ? .seconds(300) : .seconds(1_200),
+                aoDescansar: { [weak self] in await self?.consolidar() }
             )
+            self.atendente = atendente
             conversas.ligar(atendente)
+
+            let motorDaPersonalidade = configuracao.motorDaPersonalidade
+            let arquivoDoConsolidador = configuracao.arquivoDoConsolidador
+            self.motorDaPersonalidade = motorDaPersonalidade
+            self.arquivoDoConsolidador = arquivoDoConsolidador
+            consolidador = Consolidador(
+                motor: motorDaPersonalidade, caderno: caderno, arquivo: arquivoDoConsolidador, pasta: pasta,
+                conversas: { await atendente.conversas() },
+                leituras: { await atendente.leituras(de: $0) },
+                descartarLeituras: { await atendente.descartarLeituras($0) },
+                habilitado: { configuracao.atualizarMemoria }
+            )
+            lapidador = Lapidador(
+                motor: motorDaPersonalidade, personalidade: personalidade, arquivo: arquivoDoConsolidador, pasta: pasta,
+                conversas: { await atendente.conversas() },
+                habilitado: { configuracao.mudarAlma },
+                intervaloEmHoras: { configuracao.intervaloDaAlmaEmHoras }
+            )
+            Task { await self.consolidar() }
+
             if let agendador, let mac {
                 let preparador = Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: codex, comTeto: true),
-                    porteiro: mac.porteiro, caderno: caderno, pasta: pasta
+                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
                 )
                 prepararIniciativa(configuracao, preparador, agendador, agente)
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
@@ -500,7 +692,7 @@ final class Painel {
 
     /// Lido a cada uso: uma correção vale a partir da próxima tarefa ou conversa. Nulo sem nada para contar.
     nonisolated static func perfil(para destino: Perfil.Destino) -> String? {
-        let texto = (try? ConhecimentoLocal.perfil.carregar())?.texto(para: destino) ?? ""
+        let texto = (try? ConhecimentoLocal.memoria.carregar())?.texto(para: destino) ?? ""
         return texto.isEmpty ? nil : texto
     }
 

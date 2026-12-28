@@ -10,9 +10,10 @@ struct AjustesView: View {
     var body: some View {
         TabView {
             Tab("Geral", systemImage: "gearshape") { GeralView(painel: painel) }
-            Tab("Perfil", systemImage: "person.text.rectangle") { PerfilView(painel: painel) }
+            Tab("Memória", systemImage: "person.text.rectangle") { MemoriaArquivoView(painel: painel) }
+            Tab("Personalidade", systemImage: "sparkles") { PersonalidadeView(painel: painel) }
             Tab("Fontes", systemImage: "tray.and.arrow.down") { FontesView(painel: painel) }
-            Tab("Memória", systemImage: "books.vertical") { MemoriaView(painel: painel, acervo: painel.acervo) }
+            Tab("Índice", systemImage: "books.vertical") { MemoriaView(painel: painel, acervo: painel.acervo) }
             Tab("Iniciativa", systemImage: "lightbulb") { IniciativaView(painel: painel) }
             Tab("Rotinas", systemImage: "bell.badge") { RotinasView(painel: painel) }
             Tab("Permissões", systemImage: "checkmark.shield") { PermissoesView(painel: painel) }

@@ -66,6 +66,19 @@ public struct Configuracao: Codable, Sendable {
         public var modelos: [ModeloDeSubagente]?
     }
 
+    /// Tudo opcional: sem este bloco, tanto a memória quanto a personalidade se atualizam com os padrões de fábrica.
+    public struct AjustesDaPersonalidade: Codable, Hashable, Sendable {
+        public var atualizarMemoria: Bool?
+        public var mudarAlma: Bool?
+        public var intervaloDaAlmaEmHoras: Int?
+
+        public init(atualizarMemoria: Bool? = nil, mudarAlma: Bool? = nil, intervaloDaAlmaEmHoras: Int? = nil) {
+            self.atualizarMemoria = atualizarMemoria
+            self.mudarAlma = mudarAlma
+            self.intervaloDaAlmaEmHoras = intervaloDaAlmaEmHoras
+        }
+    }
+
     public var repositorios: [Repositorio]
     public var adaptador: Adaptador
     public var modelo: String
@@ -78,6 +91,8 @@ public struct Configuracao: Codable, Sendable {
     public var subagentes: AjustesDosSubagentes?
     /// Sem este bloco, o chat não alcança o Mac nem a internet, como antes.
     public var assistente: AjustesDoAssistente?
+    /// Sem este bloco, a memória e a personalidade se atualizam com os valores de fábrica (ligadas, alma a cada 24h).
+    public var personalidade: AjustesDaPersonalidade?
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
@@ -152,6 +167,14 @@ public struct Configuracao: Codable, Sendable {
     /// Para as rotinas e a iniciativa: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
     /// a da conversa nem a das tarefas.
     public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
+
+    /// Para o Consolidador e o Lapidador: respeita o teto do plano, sempre pelo Claude, com conexão própria.
+    public var motorDaPersonalidade: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "personalidade.log") }
+
+    public var atualizarMemoria: Bool { personalidade?.atualizarMemoria ?? true }
+    public var mudarAlma: Bool { personalidade?.mudarAlma ?? true }
+    public var intervaloDaAlmaEmHoras: Int { max(1, personalidade?.intervaloDaAlmaEmHoras ?? 24) }
+    public var arquivoDoConsolidador: ConsolidadorEmArquivo { ConsolidadorEmArquivo(arquivo: ConhecimentoLocal.estadoDoConsolidador) }
 
     private func motor(usoMaximo: Double, log: String) -> MotorACP {
         MotorACP(.init(

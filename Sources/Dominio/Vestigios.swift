@@ -13,9 +13,9 @@ public struct Vestigios: Sendable {
 
     public mutating func guardar(_ texto: String) { janelas.formUnion(Self.janelas(de: texto)) }
 
-    /// Menos a parte de trabalho, que também está na memória.
-    public mutating func guardar(_ perfil: Perfil) {
-        for item in perfil.itens where item.categoria != .trabalho { guardar(item.texto) }
+    /// Os tópicos pessoais do MEMORIA.md. Fica de fora a parte de trabalho, que também está no índice.
+    public mutating func guardar(_ memoria: DocumentoMarkdown) {
+        for topico in memoria.todosOsTopicos where !ModeloInicial.ehSecaoDeTrabalho(topico.secao) { guardar(topico.texto) }
     }
 
     /// O nome do site não conta, senão um e-mail que cite `developer.apple.com` marcaria todas as páginas dele. O que vem
