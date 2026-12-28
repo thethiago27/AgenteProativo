@@ -64,3 +64,40 @@ import Testing
         #expect(CofreDeToken.limpar(colado) == chave)
     }
 }
+
+#if canImport(Security)
+/// Com o Keychain de verdade, no serviço de teste. Rode com `AGENTE_PASTA` apontando para uma pasta temporária.
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AGENTE_PASTA"] != nil))
+struct CofreDeTokenTests {
+    @Test(arguments: [CofreDeToken.Chave.gemini, .github]) func guardaTrocaEApaga(_ chave: CofreDeToken.Chave) async throws {
+        func ler() throws -> String { try chave == .gemini ? CofreDeToken.gemini() : CofreDeToken.github() }
+        try await CofreDeToken.apagar(chave)
+        #expect(!CofreDeToken.tem(chave))
+        #expect(throws: TokenAusente.self) { try ler() }
+
+        // Como os scripts antigos criavam: a entrada é do Terminal, e não do app.
+        _ = try await Comando.rodar(
+            "/usr/bin/security", ["add-generic-password", "-U", "-s", "AgenteProativo.teste", "-a", chave.rawValue, "-w", "velha"], ambiente: [:]
+        )
+        #expect(CofreDeToken.tem(chave))
+        try await CofreDeToken.guardar("nova", como: chave)
+        #expect(try ler() == "nova")
+        try await CofreDeToken.guardar("outra", como: chave)
+        #expect(try ler() == "outra")
+
+        try await CofreDeToken.apagar(chave)
+        #expect(!CofreDeToken.tem(chave))
+        try await CofreDeToken.apagar(chave)
+    }
+
+    @Test func desconectarOGmailApagaMesmoOQueOutraVersaoCriou() async throws {
+        func contas() -> [String] { CofreDeToken.contasGoogle() }
+        _ = try await Comando.rodar(
+            "/usr/bin/security", ["add-generic-password", "-U", "-s", "AgenteProativo.teste", "-a", "gmail:a@exemplo.com", "-w", "{}"], ambiente: [:]
+        )
+        #expect(contas() == ["a@exemplo.com"])
+        try await CofreDeToken.apagarGoogle("a@exemplo.com")
+        #expect(contas().isEmpty)
+    }
+}
+#endif

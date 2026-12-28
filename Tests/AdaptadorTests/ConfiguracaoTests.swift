@@ -124,6 +124,15 @@ import Testing
         #expect(throws: AjustesDaIniciativa.Invalido.self) { try errado.ajustesDaIniciativa() }
     }
 
+    @Test(arguments: [("{ \"repositorios\": [], ", "JSON válido"), (#"{"repositorios":"x"}"#, "repositorios")])
+    func umArquivoComErroDizOQueHouve(_ texto: String, _ trecho: String) throws {
+        let arquivo = FileManager.default.temporaryDirectory.appendingPathComponent("config-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: arquivo) }
+        try Data(texto.utf8).write(to: arquivo)
+        let erro = #expect(throws: ConfiguracaoInvalida.self) { try Configuracao.carregar(de: arquivo) }
+        #expect(erro?.motivo.contains(trecho) == true)
+    }
+
     /// O código vai para a OpenAI: ter o Codex e o login da pesquisa não pode bastar.
     @Test func oGPTSoEntraNaEquipeQuandoVocePede() async throws {
         let gpt = try #require(ModeloDeSubagente.catalogo.first { $0.provedor == .gpt })

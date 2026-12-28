@@ -83,7 +83,8 @@ struct ConexoesView: View {
                 ProgressView().controlSize(.small)
                 Button("Cancelar") { conexoes.cancelarLogin() }
             } else {
-                situacao(.chatgpt)
+                // Sem o app pronto, ninguém está conferindo: a roda giraria para sempre.
+                if naoPreparou { Text("Não conferido").foregroundStyle(.secondary) } else { situacao(.chatgpt) }
                 if conexoes.situacao(.chatgpt).ligada {
                     Button("Sair") { conexoes.sairDoChatGPT() }
                 } else {

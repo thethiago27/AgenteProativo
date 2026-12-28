@@ -35,6 +35,7 @@
 
 ### Corrigido
 
+- Trocar ou apagar uma chave, e desconectar o Gmail, falhava quando ela tinha sido gravada pelo Terminal ou por outra compilação do app.
 - As buscas do Claude Code liam pastas protegidas quando o assistente procurava na pasta pessoal inteira, como as conversas com assistentes. Elas saíram, e as do Terminal são barradas pelo sandbox.
 - Um programa rodado pelo assistente podia ler o `config.json` e os logs do app. Agora a pasta do app inteira fica fechada, também para as tarefas, e ele não escreve no próprio app.
 - As conversas, o estado do agente e os logs novos do app só podem ser lidos pela sua conta do Mac.

@@ -21,6 +21,10 @@ import Infra
 @MainActor func conferirGemini(_ configuracao: Configuracao) async {
     let revisa = configuracao.assistente != nil && configuracao.sandbox
     guard revisa || configuracao.subagentes != nil else { return }
+    // Sem ela o app funciona, só pergunta mais. Quem pediu o teste com `--gemini` precisa dela.
+    if !comGemini, !CofreDeToken.tem(.gemini) {
+        return print("      Gemini: sem chave. Toda mudança nova e toda página vão perguntar. Para pôr uma: Ajustes › Conexões, no app")
+    }
     await conferir("Chave do Gemini") {
         _ = try CofreDeToken.gemini()
         return "no Keychain" + (comGemini ? "" : ". Para testar com uma pergunta curta: scripts/diagnostico.sh --gemini")

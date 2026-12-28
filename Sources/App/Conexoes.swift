@@ -142,7 +142,7 @@ final class Conexoes {
         guard !chave.isEmpty else { return false }
         return await pedir(.gemini) {
             try await ChaveDoGemini.conferir(chave)
-            try CofreDeToken.guardar(chave, como: .gemini)
+            try await CofreDeToken.guardar(chave, como: .gemini)
             // Vale já: o revisor lê a chave a cada uso.
             self.situacoes[.gemini] = .ligado("Chave no Keychain")
         }.value
@@ -150,7 +150,7 @@ final class Conexoes {
 
     func apagarGemini() {
         pedir(.gemini) {
-            try CofreDeToken.apagar(.gemini)
+            try await CofreDeToken.apagar(.gemini)
             self.situacoes[.gemini] = .desligado
         }
     }
@@ -162,7 +162,7 @@ final class Conexoes {
         guard !token.isEmpty else { return false }
         let deu = await pedir(.github) {
             _ = try await ClienteGitHub(token: { token }).usuario()
-            try CofreDeToken.guardar(token, como: .github)
+            try await CofreDeToken.guardar(token, como: .github)
         }.value
         if deu {
             await conferirGitHub()
@@ -173,7 +173,7 @@ final class Conexoes {
 
     func apagarGitHub() {
         pedir(.github) {
-            try CofreDeToken.apagar(.github)
+            try await CofreDeToken.apagar(.github)
             self.situacoes[.github] = .desligado
             self.repositorios = []
             self.semAcesso = [:]

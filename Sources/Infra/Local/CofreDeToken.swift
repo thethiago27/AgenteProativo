@@ -59,16 +59,25 @@ extension CofreDeToken {
     public static func tem(_ chave: Chave) -> Bool { SecItemCopyMatching(item(chave) as CFDictionary, nil) == errSecSuccess }
 
     /// Apaga a entrada antiga em vez de mudá-la: a que os scripts criavam é do Terminal, e o macOS perguntaria a cada leitura.
-    public static func guardar(_ segredo: String, como chave: Chave) throws {
-        try apagar(chave)
+    public static func guardar(_ segredo: String, como chave: Chave) async throws {
+        try await apagar(chave)
         let nome = chave == .github ? "Agente Proativo: GitHub" : "Agente Proativo: Gemini"
         let nova: [CFString: Any] = [kSecValueData: Data(segredo.utf8), kSecAttrLabel: nome]
         let codigo = SecItemAdd(item(chave).merging(nova) { $1 } as CFDictionary, nil)
         guard codigo == errSecSuccess else { throw ErroDoCofre(codigo: codigo) }
     }
 
-    public static func apagar(_ chave: Chave) throws {
-        let codigo = SecItemDelete(item(chave) as CFDictionary)
+    public static func apagar(_ chave: Chave) async throws { try await apagar(conta: chave.rawValue) }
+
+    private static func apagar(conta: String) async throws {
+        let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: servico, kSecAttrAccount: conta]
+        let codigo = SecItemDelete(item as CFDictionary)
+        // O macOS só deixa o app apagar o que esta mesma compilação criou. O que veio dos scripts antigos ou, sem certificado,
+        // de uma versão anterior do app, só o `security` apaga.
+        if codigo == errSecInvalidOwnerEdit {
+            _ = try await Comando.rodar("/usr/bin/security", ["delete-generic-password", "-s", servico, "-a", conta], ambiente: [:])
+            return
+        }
         guard codigo == errSecSuccess || codigo == errSecItemNotFound else { throw ErroDoCofre(codigo: codigo) }
     }
 }
@@ -107,9 +116,6 @@ extension CofreDeToken {
         guard codigo == errSecSuccess else { throw ErroDoCofre(codigo: codigo) }
     }
 
-    static func apagarGoogle(_ conta: String) throws {
-        let codigo = SecItemDelete(item(conta) as CFDictionary)
-        guard codigo == errSecSuccess || codigo == errSecItemNotFound else { throw ErroDoCofre(codigo: codigo) }
-    }
+    static func apagarGoogle(_ conta: String) async throws { try await apagar(conta: prefixo + conta) }
 }
 #endif

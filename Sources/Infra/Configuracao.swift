@@ -175,6 +175,8 @@ public struct Configuracao: Sendable {
         @unknown default: nil
         }
         let campo = contexto?.codingPath.map(\.stringValue).joined(separator: ".") ?? ""
+        // O arquivo inteiro não abriu. O texto do sistema vem em inglês e não diz onde, mas uma vírgula a mais é o caso comum.
+        if campo.isEmpty, case .dataCorrupted = erro { return "não é um JSON válido. Confira as vírgulas, as aspas e as chaves." }
         return (campo.isEmpty ? "" : "\(campo): ") + (contexto?.debugDescription ?? "\(erro)")
     }
 
