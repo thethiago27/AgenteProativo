@@ -90,12 +90,12 @@ A especificação parte do estado do código depois das Tasks 1 a 12 do `docs/pl
 2. WHEN o Atendente abre uma sessão, THE Instrucoes SHALL incluir o MEMORIA.md no bloco `<perfil>`, marcado como dado.
 3. WHEN o Perguntar… pede uma resposta ao Claude, THE Instrucoes SHALL incluir o SOUL.md no bloco `<alma>` e o MEMORIA.md no bloco `<perfil>`.
 4. WHEN o ExecutorDeRotina abre uma sessão, THE Instrucoes SHALL incluir o SOUL.md no bloco `<alma>` e o MEMORIA.md no bloco `<perfil>`.
-5. WHEN o Agente monta o prompt de uma tarefa de repositório, THE Instrucoes SHALL incluir só os Tópicos das Seções de trabalho, até 2.000 caracteres.
+5. WHEN o Agente monta o prompt de uma tarefa de repositório, THE Instrucoes SHALL incluir só os Tópicos das Seções de trabalho, até 15.000 caracteres.
 6. WHEN o Agente monta o prompt de uma tarefa de repositório, THE Instrucoes SHALL deixar o SOUL.md de fora.
 7. THE Instrucoes SHALL tirar dos dois arquivos os comentários HTML e as Seções sem conteúdo antes de incluí-los num prompt.
 8. THE Instrucoes SHALL aplicar `Segredos.ocultar` ao conteúdo dos dois arquivos antes de incluí-los num prompt.
 9. THE Instrucoes SHALL remover do conteúdo dos dois arquivos as marcas de bloco, inclusive a marca `alma`.
-10. IF o MEMORIA.md, depois de limpo, passar de 16.000 caracteres, THEN THE Instrucoes SHALL incluir só os Tópicos inteiros que cabem, na ordem do arquivo, e avisar no bloco que o resto ficou de fora.
+10. IF o MEMORIA.md, depois de limpo, passar de 60.000 caracteres, THEN THE Instrucoes SHALL incluir só os Tópicos inteiros que cabem, na ordem do arquivo, e avisar no bloco que o resto ficou de fora.
 11. IF o SOUL.md, depois de limpo, passar de 6.000 caracteres, THEN THE Instrucoes SHALL incluir só as linhas inteiras que cabem e avisar no bloco que o resto ficou de fora.
 12. WHEN o Atendente abre uma sessão nova, THE Atendente SHALL ler os dois arquivos do disco naquele momento.
 
@@ -153,7 +153,7 @@ A especificação parte do estado do código depois das Tasks 1 a 12 do `docs/pl
 17. THE Consolidador SHALL aplicar até 20 Mudanças por Passada, cada uma numa linha de até 800 caracteres, depois de `Segredos.ocultar`.
 18. IF o Tópico de uma troca ou remoção não está mais no arquivo na hora de aplicar, THEN THE Consolidador SHALL pular essa Mudança.
 19. THE Consolidador SHALL instruir o Claude a apagar os Tópicos que a pessoa pediu para esquecer.
-20. WHILE o MEMORIA.md passa de 12.000 caracteres, THE Consolidador SHALL pedir ao Claude, na Passada, que junte Tópicos parecidos e tire os vencidos.
+20. WHILE o MEMORIA.md passa de 45.000 caracteres, THE Consolidador SHALL pedir ao Claude, na Passada, que junte Tópicos parecidos e tire os vencidos.
 21. WHEN uma Passada termina bem, THE Consolidador SHALL gravar a Marca de cada conversa que ela incluiu.
 22. WHERE `personalidade.atualizarMemoria` é falso no `config.json`, THE Consolidador SHALL deixar de rodar Passadas.
 

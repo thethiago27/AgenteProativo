@@ -223,12 +223,20 @@ import Testing
         #expect(await consolidador.rodar() == .nadaPendente)
     }
 
-    /// Req 7.20: acima de 12.000 caracteres pede para juntar tópicos parecidos e tirar os vencidos.
-    @Test func memoriaGrandePedeCondensacao() async throws {
+    /// Req 7.20: só perto do teto pede para juntar tópicos parecidos e tirar os vencidos.
+    @Test func soAMemoriaPertoDoTetoPedeCondensacao() async throws {
         var grande = ModeloInicial.memoria
-        for i in 1...160 { grande += "- Fato número \(i): " + String(repeating: "a", count: 80) + "\n" }
+        for i in 1...300 { grande += "- Fato número \(i): " + String(repeating: "a", count: 80) + "\n" }
+        // O que ainda cabe inteiro nas conversas não é encolhido.
+        #expect(grande.count > 28_000 && Consolidador.limiarParaCondensar < DocumentoMarkdown.maximoParaOAssistente)
+        #expect(try await !pedeCondensacao(grande))
+        for i in 301...600 { grande += "- Fato número \(i): " + String(repeating: "a", count: 80) + "\n" }
         #expect(grande.count > Consolidador.limiarParaCondensar)
-        let arquivoMemoria = DocumentoFalso(grande)
+        #expect(try await pedeCondensacao(grande))
+    }
+
+    private func pedeCondensacao(_ memoria: String) async throws -> Bool {
+        let arquivoMemoria = DocumentoFalso(memoria)
         let conversa = chat(mensagens: [Mensagem(autor: .voce, texto: "oi", quando: relogio.agora)])
         let prompt = Caixa("")
         let consolidador = Consolidador(
@@ -237,7 +245,9 @@ import Testing
             conversas: { [conversa] }, agora: { [relogio] in relogio.agora }
         )
         _ = await consolidador.rodar()
-        #expect(prompt.valor.withLock { $0.contains("junte tópicos parecidos") && $0.contains("vencidos") })
+        let pedido = prompt.valor.withLock { $0 }
+        try #require(pedido.contains("Memória atual"))
+        return pedido.contains("junte tópicos parecidos") && pedido.contains("vencidos")
     }
 
     /// Req 7.22: com `atualizarMemoria` falso, não roda Passada nenhuma.

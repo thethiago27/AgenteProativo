@@ -48,7 +48,9 @@ public struct FonteDeNotas: FonteDeConhecimento {
                   atributos[.type] as? FileAttributeType == .typeRegular, vistos.insert(real.path).inserted
             else { return nil }
             let quando = (atributos[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-            let trabalho = trabalhoDasNotas[arquivo.deletingLastPathComponent().path] ?? ""
+            // O teto faz parte: quando ele muda, a parte de trabalho é indexada de novo, mesmo com o arquivo igual.
+            let trabalho = arquivo.standardizedFileURL.path == memoria?.arquivo.standardizedFileURL.path
+                ? "\(DocumentoMarkdown.maximoParaTarefa)" : trabalhoDasNotas[arquivo.deletingLastPathComponent().path] ?? ""
             return Origem(id: arquivo.path, assinatura: "\(quando)-\(atributos[.size] ?? 0)-\(trabalho)")
         }
     }

@@ -105,7 +105,45 @@ import Testing
         }
     }
 
-    /// Property 3: A visão de trabalho só tem seções de trabalho e cabe no teto de 2.000 (Req 2.8, 4.5).
+    /// Uma memória colada pela pessoa chega a uns 30 mil caracteres, 7 mil deles de trabalho. Nada disso pode ser cortado.
+    private static let memoriaGrande: DocumentoMarkdown = {
+        var texto = ""
+        for (secao, topicos) in zip(ModeloInicial.secoesDaMemoria, [50, 50, 10, 12, 12, 40, 50, 35, 35]) {
+            texto += "## \(secao)\n"
+            for numero in 1...topicos { texto += "- \(secao) \(numero): " + String(repeating: "x", count: 80) + "\n" }
+            texto += "\n"
+        }
+        return DocumentoMarkdown(texto)
+    }()
+
+    @Test func umaMemoriaGrandeChegaInteiraAConversaEATarefa() throws {
+        let memoria = Self.memoriaGrande
+        #expect(memoria.texto.count > 28_000)
+
+        let conversa = Instrucoes.blocoDoPerfil(memoria.texto(para: .assistente))
+        #expect(!conversa.contains(DocumentoMarkdown.avisoDeCorte))
+        for topico in memoria.todosOsTopicos { #expect(conversa.contains("- " + topico.texto)) }
+
+        let trabalho = memoria.todosOsTopicos.filter { ModeloInicial.ehSecaoDeTrabalho($0.secao) }
+        let evento = Evento(
+            id: "1", assunto: "a", repositorio: try #require(Repositorio("dono/repo")), tipo: .pedido, titulo: "t", detalhe: "d", url: "", autorConfiavel: true
+        )
+        let tarefa = Instrucoes.montar(para: evento, perfil: memoria.texto(para: .tarefa))
+        #expect(trabalho.count == 70)
+        for topico in trabalho { #expect(tarefa.contains("- " + topico.texto)) }
+        #expect(!tarefa.contains("Compromissos 1:"))
+    }
+
+    /// Acima do teto, a tarefa recebe só tópicos inteiros, na ordem do arquivo.
+    @Test func aParteDeTrabalhoECortadaPorTopicoInteiro() {
+        let linhas = (1...400).map { "- Regra \($0): " + String(repeating: "y", count: 90) }
+        let texto = DocumentoMarkdown("## Trabalho\n" + linhas.joined(separator: "\n")).texto(para: .tarefa)
+        let recebidas = texto.components(separatedBy: "\n")
+        #expect(texto.count <= DocumentoMarkdown.maximoParaTarefa && recebidas.count < linhas.count)
+        #expect(recebidas == Array(linhas.prefix(recebidas.count)))
+    }
+
+    /// Property 3: A visão de trabalho só tem seções de trabalho e cabe no teto (Req 2.8, 4.5).
     @Test func visaoDeTrabalhoSoComSecoesDeTrabalhoENoTeto() {
         verificarPropriedade("Property 3: visão de trabalho", iteracoes: 120) { g in
             let doc = g.documentoMarkdown(

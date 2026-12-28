@@ -101,7 +101,7 @@ Troca a representação do perfil por dois arquivos Markdown (SOUL.md e MEMORIA.
 
 - [x] 11. Consolidador: a memória se atualiza
   - [x] 11.1 Criar `Sources/Aplicacao/Consolidador.swift` e o estado
-    - Monta o material (memória numerada, data, mensagens das duas partes, cartões, Leituras; só mensagens da pessoa quando `leuSuspeito`; condensar acima de 12.000; instrução de esquecer), pede o JSON de mudanças a um motor de Teto do plano sem ferramentas em pasta vazia, valida, aplica, grava Marcas e devolve as conversas consumidas; trata formato inválido, plano no teto e 3 falhas seguidas; uma Passada por vez; estado em `conhecimento/consolidador.json`.
+    - Monta o material (memória numerada, data, mensagens das duas partes, cartões, Leituras; só mensagens da pessoa quando `leuSuspeito`; condensar acima de 45.000; instrução de esquecer), pede o JSON de mudanças a um motor de Teto do plano sem ferramentas em pasta vazia, valida, aplica, grava Marcas e devolve as conversas consumidas; trata formato inválido, plano no teto e 3 falhas seguidas; uma Passada por vez; estado em `conhecimento/consolidador.json`.
     - _Requirements: 7.1, 7.3, 7.4, 7.7, 7.8, 7.9, 7.10, 7.11, 7.12, 7.19, 7.20, 7.21_
   - [x]* 11.2 Property: resposta inválida não muda nada (Property 9)
     - _Requirements: 7.11_

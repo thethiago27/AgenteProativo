@@ -72,7 +72,8 @@ public actor Consolidador {
         case concluida(mudancas: Int, conversas: [Chat.ID])
     }
 
-    public static let limiarParaCondensar = 12_000
+    /// Perto do teto das conversas. Antes disso tudo cabe, e juntar tópicos só perderia o que a pessoa escreveu.
+    public static let limiarParaCondensar = DocumentoMarkdown.maximoParaOAssistente * 3 / 4
     public static let falhasParaDesistir = 3
 
     private struct Resposta: Decodable {

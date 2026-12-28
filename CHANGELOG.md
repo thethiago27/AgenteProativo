@@ -9,7 +9,7 @@
 - Uma conexão nova vale sem reabrir o app, assim que a tarefa ou a resposta em andamento acabar.
 - O assistente pesquisa na internet com a sua assinatura do ChatGPT, por uma sessão do Codex que só busca. Precisa do login do ChatGPT, em Ajustes › Conexões.
 - Dois arquivos em Markdown (`conhecimento/SOUL.md` e `conhecimento/MEMORIA.md`, permissão 0600, protegidos na leitura e na escrita) guardam a personalidade do assistente e tudo o que ele sabe de você, com edição por tópico sem reescrever o arquivo.
-- O **Consolidador** atualiza o `MEMORIA.md` em segundo plano depois que a conversa fica parada (Descanso) ou quando o app abre, usando o Claude dentro do teto do plano, com procedência obrigatória para fatos de leitura, proteção das seções de trabalho e condensação acima de 12.000 caracteres.
+- O **Consolidador** atualiza o `MEMORIA.md` em segundo plano depois que a conversa fica parada (Descanso) ou quando o app abre, usando o Claude dentro do teto do plano, com procedência obrigatória para fatos de leitura, proteção das seções de trabalho e condensação acima de 45.000 caracteres.
 - O **Lapidador** ajusta o `SOUL.md` de tempos em tempos (a cada 24h por padrão, configurável em `personalidade.intervaloDaAlmaEmHoras`), só com mensagens da conversa (sem leituras, sem `MEMORIA.md`, sem conversas suspeitas e sem tocar na seção `Fixo`), notificando com o resumo do que mudou.
 - Histórico de até 30 versões anteriores por arquivo (`conhecimento/historico/`, 0600), registro de mudanças recentes com **Desfazer** nas abas **Memória** e **Personalidade** e **Voltar a esta versão** na aba **Personalidade**.
 - Bloco opcional `personalidade` no `config.json` (`atualizarMemoria`, `mudarAlma`, `intervaloDaAlmaEmHoras`).
@@ -42,6 +42,7 @@
 
 ### Corrigido
 
+- Uma memória grande chegava cortada: as conversas recebiam só os primeiros 16.000 caracteres do `MEMORIA.md`, e as tarefas e o índice, 2.000 da parte de trabalho. Agora são 60.000 e 15.000. O Consolidador só pede para juntar tópicos acima de 45.000.
 - Trocar ou apagar uma chave, e desconectar o Gmail, falhava quando ela tinha sido gravada pelo Terminal ou por outra compilação do app.
 - As buscas do Claude Code liam pastas protegidas quando o assistente procurava na pasta pessoal inteira, como as conversas com assistentes. Elas saíram, e as do Terminal são barradas pelo sandbox.
 - Um programa rodado pelo assistente podia ler o `config.json` e os logs do app. Agora a pasta do app inteira fica fechada, também para as tarefas, e ele não escreve no próprio app.
