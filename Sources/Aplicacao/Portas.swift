@@ -14,18 +14,57 @@ public struct Tarefa: Sendable {
     public let pasta: URL
     /// Nulo usa as ferramentas de código do motor. Vazio não dá nenhuma: só pensar e responder.
     public let ferramentas: [String]?
+    /// Nulo usa o modelo configurado no motor.
+    public let modelo: String?
+    public let esforco: Esforco?
+    /// Investiga e revisa, mas não muda nada na pasta.
+    public let somenteLeitura: Bool
+    /// Quem ele pode despachar. Só o agente principal tem uma.
+    public let equipe: Equipe?
 
-    public init(instrucoes: String, pasta: URL, ferramentas: [String]? = nil) {
+    public init(
+        instrucoes: String, pasta: URL, ferramentas: [String]? = nil, modelo: String? = nil, esforco: Esforco? = nil,
+        somenteLeitura: Bool = false, equipe: Equipe? = nil
+    ) {
         self.instrucoes = instrucoes
         self.pasta = pasta
         self.ferramentas = ferramentas
+        self.modelo = modelo
+        self.esforco = esforco
+        self.somenteLeitura = somenteLeitura
+        self.equipe = equipe
     }
 }
 
-/// Quem pensa e mexe no código. Hoje é o Claude via ACP. Trocar por API é escrever outro adaptador.
+/// Quem pensa e mexe no código: o Claude via ACP ou o GPT via Codex. Trocar por API é escrever outro adaptador.
 public protocol MotorDeAgente: Sendable {
     /// Devolve o resumo escrito pelo agente. `autorizar` é consultado a cada ferramenta que pede permissão.
     func executar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool) async throws -> String
+}
+
+/// Um motor que roda o modelo que a tarefa pedir.
+public protocol MotorDeSubagentes: MotorDeAgente {
+    /// Dos modelos pedidos, os que dá para usar agora. Vazio sem login ou com o plano no teto.
+    func livres(_ modelos: [String]) async -> [String]
+}
+
+public struct Parecer: Hashable, Sendable {
+    public let modelo: String
+    /// De 0 a 1.
+    public let confianca: Double
+    /// De 1 a 4, na mesma escala de `ModeloDeSubagente.faixa`.
+    public let dificuldade: Int
+
+    public init(modelo: String, confianca: Double, dificuldade: Int) {
+        self.modelo = modelo
+        self.confianca = confianca
+        self.dificuldade = dificuldade
+    }
+}
+
+/// Opina sobre o melhor modelo para uma subtarefa. Só pode receber o papel e o resumo dela.
+public protocol DecisorDeModelo: Sendable {
+    func opinar(_ subtarefa: Subtarefa, entre candidatos: [ModeloDeSubagente]) async throws -> Parecer
 }
 
 public enum ErroDoMotor: Error, Equatable, CustomStringConvertible {
@@ -72,13 +111,16 @@ public struct Pedido: Hashable, Identifiable, Sendable {
     public let tarefa: String
     public let acao: String
     public let motivo: String
+    /// O subagente que pediu. Nulo quando é o agente principal.
+    public let quem: String?
 
-    public init(id: UUID = UUID(), repositorio: Repositorio, tarefa: String, acao: String, motivo: String) {
+    public init(id: UUID = UUID(), repositorio: Repositorio, tarefa: String, acao: String, motivo: String, quem: String? = nil) {
         self.id = id
         self.repositorio = repositorio
         self.tarefa = tarefa
         self.acao = acao
         self.motivo = motivo
+        self.quem = quem
     }
 }
 

@@ -21,6 +21,8 @@ Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 e
 
 O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
 
+Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional.
+
 ## O que ele faz
 
 | Evento | Reação |
@@ -39,6 +41,62 @@ O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado
 4. **Publicação**: só o app tem o token e só ele faz push. O `.git` fica fora da pasta do agente. Nada entra no branch principal sem o seu merge.
 
 O PR roda o CI do repositório com os segredos que o seu workflow expõe em `push`. Se isso preocupa, restrinja os segredos ao branch principal.
+
+## Subagentes
+
+O agente principal pode entregar partes de uma tarefa a outros modelos, do Claude e do GPT. Para cada parte, o [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) aponta o modelo mais leve que resolve.
+
+```sh
+scripts/instalar-subagentes.sh       # login do ChatGPT e chave do Gemini. Use --sem-gpt para ficar só no Claude
+scripts/testar-adaptador.sh          # confere permissões e sandbox também no Codex
+swift run diagnostico roteador       # 20 subtarefas de exemplo: que modelo sai para cada uma
+```
+
+Precisa do Codex 0.180.0 e de uma chave do Gemini em projeto com cobrança ativa. Para desligar, tire o bloco `subagentes` do `config.json`.
+
+| Papel | Pode | Ao mesmo tempo |
+|---|---|---|
+| `investigar`, `revisar` | só ler | até 3 |
+| `editar` | ler, editar e rodar comandos | um por vez, e o principal espera |
+
+São até 6 por tarefa, dentro do mesmo prazo dela. Um subagente não cria outros. Se um não resolver, o principal pode pedir de novo com um modelo mais forte. A tarefa só vira PR se ele tiver lido o relato de quem editou.
+
+### Como o modelo é escolhido
+
+1. O app tira da lista os modelos sem login ou com o plano acima de `usoMaximoDoPlano`.
+2. O Gemini escolhe entre os que sobraram e dá uma nota de dificuldade, que define o esforço.
+3. Com confiança abaixo de `confiancaMinima` (0,5), vale a faixa mais leve que a dificuldade pede e, dentro dela, a preferência do Gemini.
+4. Sem resposta do Gemini, vale o modelo do agente principal.
+
+O motivo de cada escolha aparece ao passar o mouse sobre o subagente no painel.
+
+### O que vai para fora
+
+| Para | O que é enviado |
+|---|---|
+| Google (Gemini) | o papel e um resumo de até 300 caracteres da parte, com segredos conhecidos ocultados |
+| OpenAI (Codex) | o pedido completo da parte e o código que o subagente ler |
+| Anthropic (Claude) | o mesmo, quando o escolhido é um Claude |
+
+O agente é instruído a não pôr código, nomes nem nada da sua memória no resumo. Isso reduz o risco, não elimina. Se o código de um repositório não pode ir para a OpenAI, use `--sem-gpt`.
+
+### Travas
+
+Todo comando e toda edição de um subagente passam pela mesma política e pelas mesmas aprovações do principal. O pedido mostra quem está pedindo.
+
+O Codex roda com uma pasta própria, em `~/Library/Application Support/AgenteProativo/codex`, sem ler nem mudar o seu `~/.codex`. O app só abre a sessão se ele confirmar que pede aprovação para tudo e que o sandbox está ligado. Um comando que peça para sair do sandbox é recusado antes de chegar a você, porque o pedido de aprovação do Codex não mostra essa diferença.
+
+Os comandos do Codex rodam **sem rede**. O principal precisa instalar as dependências antes, e um teste que abre porta local pode falhar só ali.
+
+### Ajustes
+
+No `config.json`, todos opcionais:
+
+```json
+"subagentes": { "codex": "/caminho/do/codex", "aoMesmoTempo": 3, "porTarefa": 6, "decisor": "gemini-decision-1", "confiancaMinima": 0.5 }
+```
+
+`decisor` aceita outro modelo do Gemini Decisions, como o `gemini-decision-2`. `modelos` troca a lista que vem em `Subagentes.swift`, com os mesmos campos.
 
 ## Conhecimento local
 
@@ -70,7 +128,7 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 |---|---|
 | Buscar (CLI ou janela) | nada |
 | **Perguntar…** no app, botão "Responder com o Claude" | a pergunta e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda** |
-| Tarefas do agente | até 5 trechos do repositório da tarefa e o perfil. Nunca e-mail nem agenda |
+| Tarefas do agente | até 5 trechos do repositório da tarefa e o perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido |
 | Claude Code, `buscar_memoria` | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda |
 | Claude Code, `buscar_pessoal` | os trechos de e-mail e agenda que ele pedir |
 | Destilar o perfil | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados |
@@ -127,21 +185,23 @@ Os assistentes apagam conversas antigas, e o índice as mantém. Por isso, apaga
 
 ## Limites do plano
 
-O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token.
+O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
 
 ## Estrutura
 
 ```
 Dominio       regras puras: política, eventos, estado
 Aplicacao     o ciclo do agente e as portas (protocolos)
-Infra         ACP, GitHub, git, Gmail, calendário, Keychain, disco
+Infra         ACP, Codex, Gemini, GitHub, git, Gmail, calendário, Keychain, disco
 TriagemApple  Foundation Models no aparelho
 App           barra de menu em SwiftUI
 Memoria       `memoria`: índice, busca, perfil e servidor MCP
 ```
 
-Para vigiar outra coisa, escreva outro `FonteDeEventos`. Para trocar a assinatura por API, escreva outro `MotorDeAgente`.
+Para vigiar outra coisa, escreva outro `FonteDeEventos`. Para trocar a assinatura por API, escreva outro `MotorDeAgente`. Para outro modelo nos subagentes, um `MotorDeSubagentes`.
 
-## Trocar a versão do adaptador
+## Trocar a versão do adaptador ou do Codex
 
 Mude `VERSAO` em `scripts/instalar.sh`, rode o script e depois `scripts/testar-adaptador.sh`. O adaptador abre sessões no modo `auto`, em que o Claude aprova as próprias permissões. O app troca para o manual, e esse teste é o que garante que a troca continua funcionando.
+
+Depois de atualizar o Codex, rode o mesmo teste. Se a versão nova não conhecer uma das travas, ele se recusa a abrir e só os modelos do Claude concorrem.

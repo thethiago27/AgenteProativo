@@ -1,3 +1,4 @@
+import Aplicacao
 import Dominio
 import Foundation
 import Infra
@@ -13,6 +14,11 @@ var falhou = false
         falhou = true
         print("falha \(nome): \(error)")
     }
+}
+
+if CommandLine.arguments.dropFirst().first == "roteador" {
+    await avaliarRoteador()
+    exit(falhou ? 1 : 0)
 }
 
 #if canImport(FoundationModels)
@@ -46,6 +52,26 @@ do {
         return "\(diagnostico.conta), modo manual aceito, uso: \(uso.isEmpty ? "não informado" : uso)"
     }
     await motor.encerrar()
+    if configuracao.subagentes != nil {
+        if let codex = configuracao.codex {
+            await conferir("Codex") {
+                let diagnostico = try await codex.diagnosticar(pasta: pasta)
+                let uso = diagnostico.uso.map { "\($0.nome) \(Int($0.percentual))%" }.joined(separator: ", ")
+                let modelos = configuracao.catalogo.filter { $0.provedor == .gpt }
+                let livres = await codex.livres(modelos.map(\.id))
+                let nomes = modelos.filter { livres.contains($0.id) }.map(\.nome).joined(separator: ", ")
+                return "\(diagnostico.conta), travas aceitas, uso: \(uso.isEmpty ? "não informado" : uso), livres: \(nomes.isEmpty ? "nenhum" : nomes)"
+            }
+        } else {
+            print("      Codex: sem `codex` no config.json. Só os modelos do Claude concorrem.")
+        }
+        // Uma pergunta de verdade, com um texto fixo. Custa uma fração de centavo na sua chave.
+        await conferir("Gemini") {
+            let subtarefa = Subtarefa(papel: .editar, resumo: "Trocar o valor de uma constante de configuração.", instrucoes: "")
+            let parecer = try await configuracao.decisor.opinar(subtarefa, entre: configuracao.catalogo)
+            return "respondeu \(parecer.modelo), confiança \(Int(parecer.confianca * 100))%"
+        }
+    }
     for repositorio in configuracao.repositorios {
         await conferir("GitHub \(repositorio)") {
             let principal = try await configuracao.github.branchPrincipal(de: repositorio)

@@ -16,7 +16,7 @@ enum AnalisadorDeComando {
     ]
     /// Livres. `nil` aceita qualquer argumento que não aponte para fora da pasta.
     private static let livres: [String: Set<String>?] = [
-        "ls": nil, "cat": nil, "head": nil, "tail": nil, "wc": nil, "grep": nil, "pwd": nil,
+        "ls": nil, "cat": nil, "head": nil, "tail": nil, "wc": nil, "grep": nil, "pwd": nil, "nl": nil,
         "pytest": nil, "vendor/bin/phpunit": nil, "./vendor/bin/phpunit": nil,
         "git": ["status", "diff", "log", "show", "blame", "ls-files", "rev-parse"],
         "npm": ["test", "run", "ci"], "pnpm": ["test", "run"], "yarn": ["test", "run"],
@@ -27,14 +27,19 @@ enum AnalisadorDeComando {
     private static let operadores = CharacterSet(charactersIn: ";|&<>(){}`$\\\n\r")
 
     static func avaliar(_ texto: String, pasta: URL) -> Veredito {
-        if let proibido = palavraProibida(em: texto) { return .negar("\(proibido) não é permitido ao agente") }
-
-        let etapas = texto.components(separatedBy: "&&").map { $0.trimmingCharacters(in: .whitespaces) }
-        for etapa in etapas {
-            guard etapa.rangeOfCharacter(from: operadores) == nil, let palavras = separar(etapa),
-                  let programa = palavras.first
-            else { return .perguntar("Comando composto") }
-            let argumentos = Array(palavras.dropFirst())
+        guard let etapas = etapas(de: texto) else {
+            // Com `;`, `$(...)` e afins não dá para saber tudo o que roda. Procura o proibido em qualquer posição.
+            for trecho in texto.components(separatedBy: operadores) {
+                let palavras = trecho.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\"")) }
+                if let proibido = proibido(em: palavras) { return .negar("\(proibido) não é permitido ao agente") }
+            }
+            return .perguntar("Comando composto")
+        }
+        for palavras in etapas {
+            if let proibido = proibido(em: palavras) { return .negar("\(proibido) não é permitido ao agente") }
+        }
+        for palavras in etapas {
+            let (programa, argumentos) = (palavras[0], Array(palavras.dropFirst()))
             guard livre(programa, argumentos) else { return .perguntar("\(programa) não está na lista de comandos livres") }
             guard argumentos.allSatisfy({ dentroDaPasta($0, pasta: pasta) }) else {
                 return .perguntar("Aponta para fora da pasta da tarefa")
@@ -47,6 +52,8 @@ enum AnalisadorDeComando {
         if programa == "python" || programa == "python3" {
             return argumentos.count >= 2 && argumentos[0] == "-m" && argumentos[1] == "pytest"
         }
+        if programa == "rg" { return buscaSimples(argumentos) }
+        if programa == "sed" { return soMostraLinhas(argumentos) }
         guard let regra = livres[programa] else { return false }
         guard let subcomandos = regra else { return true }
         // `git diff --output=x` grava arquivo. Opções que gravam caem na pergunta.
@@ -54,23 +61,32 @@ enum AnalisadorDeComando {
         return argumentos.first.map(subcomandos.contains) ?? false
     }
 
-    /// Procura em todas as posições de comando, inclusive depois de `;`, `|` ou `$(`.
-    private static func palavraProibida(em texto: String) -> String? {
-        for trecho in texto.components(separatedBy: operadores) {
-            let palavras = trecho.split(whereSeparator: \.isWhitespace)
-                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "'\"")) }
-                .drop { $0.contains("=") || ["env", "command", "exec", "nohup", "time", "xargs"].contains($0) }
-            guard let primeira = palavras.first else { continue }
-            let programa = (primeira as NSString).lastPathComponent
-            if programasProibidos.contains(programa) { return programa }
-            if let proibidos = subcomandosProibidos[programa],
-               let achado = palavras.dropFirst().first(where: { proibidos.contains($0) }) {
-                // `npm run config` é um script do projeto, não `npm config`.
-                if palavras.dropFirst().first == "run" { continue }
-                return "\(programa) \(achado)"
-            }
+    /// `--pre` e `--hostname-bin` executam um programa, e `-z` chama descompactadores.
+    private static func buscaSimples(_ argumentos: [String]) -> Bool {
+        !argumentos.contains { argumento in
+            if argumento.hasPrefix("--") { return ["--pre", "--hostname-bin", "--search-zip"].contains { argumento.hasPrefix($0) } }
+            return argumento.hasPrefix("-") && argumento.contains("z")
         }
-        return nil
+    }
+
+    /// Só `sed -n '1,20p' arquivo`. Um roteiro de sed também grava (`w`) e executa (`e`).
+    private static func soMostraLinhas(_ argumentos: [String]) -> Bool {
+        guard argumentos.count >= 2, argumentos[0] == "-n", argumentos.dropFirst(2).allSatisfy({ !$0.hasPrefix("-") }) else { return false }
+        return argumentos[1].wholeMatch(of: /[0-9]+(,([0-9]+|\$))?p(;[0-9]+(,([0-9]+|\$))?p)*/) != nil
+    }
+
+    /// O programa ou subcomando proibido que estas palavras chamam, se houver.
+    private static func proibido(em palavras: [String]) -> String? {
+        let palavras = palavras.drop { $0.contains("=") || ["env", "command", "exec", "nohup", "time", "xargs"].contains($0) }
+        guard let primeira = palavras.first else { return nil }
+        let programa = (primeira as NSString).lastPathComponent
+        if programasProibidos.contains(programa) { return programa }
+        guard let proibidos = subcomandosProibidos[programa],
+              let achado = palavras.dropFirst().first(where: { proibidos.contains($0) }),
+              // `npm run config` é um script do projeto, não `npm config`.
+              palavras.dropFirst().first != "run"
+        else { return nil }
+        return "\(programa) \(achado)"
     }
 
     private static func dentroDaPasta(_ argumento: String, pasta: URL) -> Bool {
@@ -81,29 +97,50 @@ enum AnalisadorDeComando {
         return Caminhos.relativo(valor, a: pasta) != nil
     }
 
-    /// Separa por espaços, respeitando aspas. Devolve nulo se as aspas não fecharem.
-    private static func separar(_ texto: String) -> [String]? {
+    /// Divide em comandos ligados por `&&` ou `|`, cada um em palavras. Nulo quando há qualquer outra coisa que
+    /// o shell interpretaria: nesse caso, o que está escrito não é o que vai rodar.
+    private static func etapas(de texto: String) -> [[String]]? {
+        var etapas: [[String]] = []
         var palavras: [String] = []
         var atual = ""
         var aspas: Character?
         var dentro = false
-        for caractere in texto {
+
+        func fecharPalavra() {
+            if dentro { palavras.append(atual) }
+            (atual, dentro) = ("", false)
+        }
+        var resto = Substring(texto)
+        while let caractere = resto.popFirst() {
             if let abertas = aspas {
-                if caractere == abertas { aspas = nil } else { atual.append(caractere) }
+                if caractere == abertas {
+                    aspas = nil
+                } else if abertas == "\"", "$`\\".contains(caractere) {
+                    return nil
+                } else {
+                    atual.append(caractere)
+                }
             } else if caractere == "'" || caractere == "\"" {
-                aspas = caractere
-                dentro = true
+                (aspas, dentro) = (caractere, true)
+            } else if caractere == "|" || caractere == "&" {
+                // `&&` e `|` ligam comandos. `&`, `||` e `|&` ficam para a pergunta.
+                if caractere == "&", resto.popFirst() != "&" { return nil }
+                if let proximo = resto.first, "|&".contains(proximo) { return nil }
+                fecharPalavra()
+                guard !palavras.isEmpty else { return nil }
+                etapas.append(palavras)
+                palavras = []
+            } else if caractere.unicodeScalars.contains(where: operadores.contains) {
+                return nil
             } else if caractere.isWhitespace {
-                if dentro { palavras.append(atual) }
-                atual = ""
-                dentro = false
+                fecharPalavra()
             } else {
                 atual.append(caractere)
                 dentro = true
             }
         }
-        guard aspas == nil else { return nil }
-        if dentro { palavras.append(atual) }
-        return palavras
+        fecharPalavra()
+        guard aspas == nil, !palavras.isEmpty else { return nil }
+        return etapas + [palavras]
     }
 }

@@ -2,7 +2,10 @@
 // uso: node servidor-falso.mjs PORTA 'JSON do roteiro'
 import http from 'node:http'
 
-const [porta, roteiro] = [Number(process.argv[2]), JSON.parse(process.argv[3])]
+// Com um arquivo no terceiro argumento, grava nele o que cada pedido ofereceu e recebeu de volta.
+import fs from 'node:fs'
+
+const [porta, roteiro, diario] = [Number(process.argv[2]), JSON.parse(process.argv[3]), process.argv[4]]
 let volta = 0
 
 http.createServer((pedido, resposta) => {
@@ -14,7 +17,12 @@ http.createServer((pedido, resposta) => {
       return resposta.end('{"input_tokens":1}')
     }
     const dados = JSON.parse(corpo)
-    const principal = (dados.tools ?? []).some((ferramenta) => ferramenta.name === 'Bash')
+    const principal = (dados.tools ?? []).some((ferramenta) => ferramenta.name === 'Read')
+    if (diario) {
+      const devolvidos = dados.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result')
+      const linha = { modelo: dados.model, esforco: dados.output_config?.effort, ferramentas: dados.tools?.map((f) => f.name), devolvidos: JSON.stringify(devolvidos) }
+      fs.appendFileSync(diario, JSON.stringify(linha) + '\n')
+    }
     const passo = principal ? roteiro[volta++] : undefined
     const bloco = passo
       ? { type: 'tool_use', id: `toolu_${volta}`, name: passo[0], input: passo[1] }

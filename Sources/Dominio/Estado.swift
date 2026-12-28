@@ -24,10 +24,12 @@ public struct Registro: Codable, Hashable, Identifiable, Sendable {
     public var situacao: Situacao
     public let detalhe: String
     public let pullRequest: PullRequest?
+    /// Quem ajudou. Nulo nos registros sem subagentes e nos de versões antigas.
+    public let subagentes: [Subagente]?
 
     public init(
         id: UUID = UUID(), quando: Date, evento: Evento, situacao: Situacao, detalhe: String,
-        pullRequest: PullRequest? = nil
+        pullRequest: PullRequest? = nil, subagentes: [Subagente]? = nil
     ) {
         self.id = id
         self.quando = quando
@@ -35,6 +37,7 @@ public struct Registro: Codable, Hashable, Identifiable, Sendable {
         self.situacao = situacao
         self.detalhe = detalhe
         self.pullRequest = pullRequest
+        self.subagentes = subagentes
     }
 }
 
@@ -53,6 +56,8 @@ public struct Estado: Codable, Hashable, Sendable {
     public var vistos: [String: Date] = [:]
     public var fila: [Evento] = []
     public var emAndamento: Evento?
+    /// Os subagentes da tarefa em andamento. Opcional para abrir o arquivo de versões antigas.
+    public var equipe: [Subagente]?
     public var tentativas: [String: Tentativas] = [:]
     /// Aprovações seguidas por ação. Uma recusa zera a contagem.
     public var confianca: [String: Int] = [:]

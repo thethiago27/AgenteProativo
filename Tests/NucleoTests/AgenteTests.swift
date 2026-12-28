@@ -12,12 +12,12 @@ import Testing
     private func agente(
         _ eventos: [Evento], motor: MotorFalso = .init(), triador: any Triador = TriadorFixo(), oficina: OficinaFalsa? = nil,
         aprovador: any Aprovador = AprovadorFixo(), memoria: MemoriaFalsa? = nil, limites: Limites = .init(),
-        buscador: (any Buscador)? = nil, perfil: String? = nil
+        buscador: (any Buscador)? = nil, subagentes: Subagentes? = nil, perfil: String? = nil
     ) throws -> Agente {
         try Agente(
             fonte: FonteFalsa(eventos), triador: triador, motor: motor, oficina: oficina ?? self.oficina, aprovador: aprovador,
             memoria: memoria ?? self.memoria, politica: .init(aprovacoesParaConfiar: 3), limites: limites,
-            buscador: buscador, perfil: { perfil }, agora: { [relogio] in relogio.agora }
+            buscador: buscador, subagentes: subagentes, perfil: { perfil }, agora: { [relogio] in relogio.agora }
         )
     }
 
@@ -182,6 +182,83 @@ import Testing
         // `pedir` pode ainda não ter registrado o pedido na primeira volta.
         for _ in 0..<50 { await paciente.responder(pedido.id, .aprovado); try? await Task.sleep(for: .milliseconds(5)) }
         #expect(await resposta == .aprovado)
+    }
+
+    // MARK: Subagentes
+
+    private func subagentes(_ motor: MotorManual) -> Subagentes {
+        let decisor = DecisorFixo(parecer: Parecer(modelo: "gpt-6-luna", confianca: 0.9, dificuldade: 1))
+        return Subagentes(roteador: Roteador(reserva: "sonnet", decisor: decisor, motores: [.claude: motor, .gpt: motor]))
+    }
+
+    /// Um agente principal que despacha uma subtarefa e, se mandarem, espera o relato.
+    private func principal(_ papel: Papel, esperar: Bool, manual: MotorManual, antes: @escaping @Sendable () async -> Void = {}) -> MotorFalso {
+        let equipe = Mutex<Equipe?>(nil)
+        return MotorFalso(
+            acao: { _ in
+                let equipe = equipe.withLock { $0 }!
+                _ = try await equipe.despachar([subtarefa("a", papel)])
+                await ate { await manual.emCurso == ["a"] }
+                await antes()
+                if esperar {
+                    await manual.terminar("a", .success("pronto"))
+                    _ = await equipe.esperar(ate: .seconds(5))
+                }
+                return "resumo"
+            },
+            recebeu: { tarefa in equipe.withLock { $0 = tarefa.equipe } }
+        )
+    }
+
+    @Test func oRegistroGuardaQuemAjudou() async throws {
+        let manual = MotorManual()
+        let agente = try agente([evento("ci-1")], motor: principal(.editar, esperar: true, manual: manual), subagentes: subagentes(manual))
+        try await agente.ciclo()
+
+        let registro = try #require(await agente.estado.historico.first)
+        #expect(registro.situacao == .publicado)
+        #expect(registro.subagentes?.map(\.modelo) == ["GPT-6 Luna"])
+        #expect(registro.subagentes?.map(\.etapa) == [.concluido])
+        #expect(await agente.estado.equipe == nil)
+    }
+
+    @Test func naoPublicaEdicaoDeSubagenteQueNinguemConferiu() async throws {
+        let manual = MotorManual()
+        let agente = try agente([evento("ci-1")], motor: principal(.editar, esperar: false, manual: manual), subagentes: subagentes(manual))
+        try await agente.ciclo()
+
+        #expect(await agente.estado.historico.map(\.situacao) == [.falhou])
+        #expect(oficina.contagem.withLock { $0.publicados } == 0)
+        #expect(await manual.emCurso.isEmpty)
+    }
+
+    @Test func oPedidoDizQualSubagenteQuer() async throws {
+        final class Anota: Aprovador {
+            let pedidos = Mutex<[Pedido]>([])
+            func pedir(_ pedido: Pedido) async -> Resposta { pedidos.withLock { $0.append(pedido) }; return .aprovado }
+        }
+        let (manual, aprovador) = (MotorManual(), Anota())
+        let motor = principal(.investigar, esperar: true, manual: manual) {
+            #expect(await manual.pedir(.comando("make"), em: "a"))
+            // O que é proibido ao agente é proibido ao subagente.
+            #expect(await !manual.pedir(.comando("git push"), em: "a"))
+        }
+        let agente = try self.agente([evento("ci-1")], motor: motor, aprovador: aprovador, subagentes: subagentes(manual))
+        try await agente.ciclo()
+        #expect(aprovador.pedidos.withLock { $0.map(\.quem) } == ["s1, GPT-6 Luna"])
+    }
+
+    @Test func semSubagentesOPromptNaoFalaDeles() {
+        #expect(!Instrucoes.montar(para: evento("a")).contains("despachar"))
+        #expect(Instrucoes.montar(para: evento("a"), comEquipe: true).contains("despachar"))
+    }
+
+    @Test func abreOEstadoDeVersoesSemSubagentes() throws {
+        var antigo = Estado()
+        antigo.historico = [Registro(quando: relogio.agora, evento: evento("a"), situacao: .publicado, detalhe: "")]
+        let json = String(decoding: try JSONEncoder().encode(antigo), as: UTF8.self)
+        #expect(!json.contains("subagentes") && !json.contains("equipe"))
+        #expect(try JSONDecoder().decode(Estado.self, from: Data(json.utf8)) == antigo)
     }
 }
 

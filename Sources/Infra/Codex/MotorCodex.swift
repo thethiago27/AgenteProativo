@@ -1,0 +1,370 @@
+import Aplicacao
+import Dominio
+import Foundation
+
+/// Fala com o GPT pelo `codex app-server`, usando o login do ChatGPT feito só para os subagentes.
+///
+/// Todo comando e toda edição viram um pedido ao app, que decide pela mesma política do Claude. A sessão só
+/// começa se o Codex confirmar isso, e um pedido só é aceito se a guarda (`CasaDoCodex`) o tiver examinado.
+public actor MotorCodex: MotorDeSubagentes {
+    public struct Ajustes: Sendable {
+        public var executavel: URL
+        /// Use `Ambiente.semCredenciais`. Uma chave da OpenAI aqui trocaria a assinatura por cobrança por token.
+        public var ambiente: [String: String]
+        public var modelo: String
+        /// Não começa se alguma janela do plano já passou deste percentual.
+        public var usoMaximo: Double
+        public var exigirAssinatura: Bool
+        public var log: URL?
+        var casa: CasaDoCodex
+
+        init(
+            executavel: URL, ambiente: [String: String], casa: CasaDoCodex, modelo: String = "gpt-6.2-sol",
+            usoMaximo: Double = 60, exigirAssinatura: Bool = true, log: URL? = nil
+        ) {
+            self.executavel = executavel
+            self.ambiente = ambiente
+            self.casa = casa
+            self.modelo = modelo
+            self.usoMaximo = usoMaximo
+            self.exigirAssinatura = exigirAssinatura
+            self.log = log
+        }
+    }
+
+    private struct Sessao {
+        let pasta: URL
+        let autorizar: @Sendable (Acao) async -> Bool
+        let fim: AsyncStream<JSON>.Continuation
+        let conexao: Int
+        var texto = ""
+        /// Arquivos de cada edição anunciada. O pedido de aprovação só traz o id dela.
+        var edicoes: [String: [String]] = [:]
+        /// Execuções da guarda que deixaram passar. Cada uma vale para um pedido.
+        var examinados: [String] = []
+    }
+
+    static let semLogin = "Entre no ChatGPT para usar os modelos GPT: rode scripts/instalar-subagentes.sh."
+
+    private let ajustes: Ajustes
+    private var abertura: Task<ConexaoJSONRPC, any Error>?
+    private var usos = 0
+    /// Número da conexão atual. O aviso atrasado de uma que fechou não pode mexer nas sessões da seguinte.
+    private var numero = 0
+    private var sessoes: [String: Sessao] = [:]
+
+    public init(_ ajustes: Ajustes) { self.ajustes = ajustes }
+
+    // MARK: Tarefa
+
+    public func executar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool) async throws -> String {
+        try await comConexao { conexao in
+            _ = try await self.conferirConta(conexao)
+            try await self.conferirUso(conexao)
+            return try await self.rodar(tarefa, autorizar: autorizar, por: conexao)
+        }
+    }
+
+    public func livres(_ modelos: [String]) async -> [String] {
+        let oferecidos = try? await comConexao { conexao in
+            _ = try await self.conferirConta(conexao)
+            try await self.conferirUso(conexao)
+            return Set(try await conexao.pedir("model/list", [:])["data"].comoLista.compactMap { $0["model"].comoTexto })
+        }
+        return modelos.filter { oferecidos?.contains($0) == true }
+    }
+
+    /// Confere login, cota e as travas sem enviar nenhum prompt, portanto sem gastar limite.
+    public func diagnosticar(pasta: URL) async throws -> Diagnostico {
+        try await comConexao { conexao in
+            let conta = try await self.conferirConta(conexao)
+            _ = try await self.abrirSessao(conexao, Tarefa(instrucoes: "", pasta: pasta))
+            return Diagnostico(conta: conta, uso: try await self.janelas(conexao))
+        }
+    }
+
+    /// Para quando o app fecha no meio de uma tarefa. Fora disso, a conexão se fecha sozinha.
+    public func encerrar() async { await (try? abertura?.value)?.encerrar() }
+
+    private func rodar(_ tarefa: Tarefa, autorizar: @escaping @Sendable (Acao) async -> Bool, por conexao: ConexaoJSONRPC) async throws -> String {
+        let id = try await abrirSessao(conexao, tarefa)
+        let (fim, avisar) = AsyncStream<JSON>.makeStream()
+        sessoes[id] = Sessao(pasta: tarefa.pasta, autorizar: autorizar, fim: avisar, conexao: numero)
+        defer { sessoes[id] = nil }
+
+        var pedido: [String: JSON] = [
+            "threadId": .texto(id), "input": [["type": "text", "text": .texto(tarefa.instrucoes), "text_elements": []]],
+        ]
+        if let esforco = tarefa.esforco { pedido["effort"] = .texto(esforco.rawValue) }
+        let turno = try await conexao.pedir("turn/start", .objeto(pedido))["turn"]["id"]
+
+        let resultado = await withTaskCancellationHandler {
+            // O cancelamento não pode encerrar esta espera antes de o Codex parar de mexer na pasta.
+            await Task { await fim.first { _ in true } }.value
+        } onCancel: {
+            Task {
+                _ = try? await conexao.pedir("turn/interrupt", ["threadId": .texto(id), "turnId": turno])
+                // Se o Codex não obedecer, derruba o processo para não ficar preso.
+                try? await Task.sleep(for: .seconds(15))
+                if await self.emCurso(id) { await conexao.encerrar() }
+            }
+        }
+        try Task.checkCancellation()
+        guard let resultado else { throw ErroRPC.encerrada }
+        guard resultado["status"].comoTexto == "completed" else { throw Self.traduzir(resultado) }
+        let texto = (sessoes[id]?.texto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return texto.isEmpty ? "O agente terminou sem resumo." : texto
+    }
+
+    private func emCurso(_ id: String) -> Bool { sessoes[id] != nil }
+
+    // MARK: Conexão
+
+    /// Abre uma vez para todos que chegarem juntos e fecha quando o último sai, para nenhum processo que um
+    /// comando tenha deixado para trás sobreviver à tarefa.
+    private func comConexao<T: Sendable>(_ operacao: @Sendable (ConexaoJSONRPC) async throws -> T) async throws -> T {
+        usos += 1
+        let abertura = self.abertura ?? Task { try await self.conectar() }
+        self.abertura = abertura
+        let resultado: Result<T, any Error>
+        do { resultado = .success(try await operacao(try await abertura.value)) } catch { resultado = .failure(error) }
+        usos -= 1
+        if usos == 0 {
+            self.abertura = nil
+            await (try? abertura.value)?.encerrar()
+        }
+        do { return try resultado.get() } catch let erro as ErroRPC { throw ErroDoMotor.falhou(erro.mensagem) }
+    }
+
+    private func conectar() async throws -> ConexaoJSONRPC {
+        let casa = ajustes.casa
+        try casa.preparar()
+        numero += 1
+        let desta = numero
+        var ambiente = ajustes.ambiente
+        ambiente["CODEX_HOME"] = casa.pasta.path
+        let nova = try ConexaoJSONRPC(
+            // Estrito: se uma versão nova não conhecer uma das travas, ele se recusa a abrir.
+            executavel: ajustes.executavel, argumentos: ["app-server", "--strict-config"], ambiente: ambiente, log: ajustes.log,
+            aoPedido: { [weak self] metodo, parametros in
+                guard let self else { throw ErroRPC.encerrada }
+                return try await self.atender(metodo, parametros)
+            },
+            aoAviso: { [weak self] metodo, parametros in await self?.anotar(metodo, parametros) },
+            aoEncerrar: { [weak self] in await self?.largar(desta) }
+        )
+        do {
+            _ = try await nova.pedir("initialize", ["clientInfo": ["name": "agente-proativo", "version": "0.1.0"]])
+            await nova.avisar("initialized", [:])
+            try await ligarGuarda(nova)
+            return nova
+        } catch {
+            await nova.encerrar()
+            throw (error as? ErroRPC).map { ErroDoMotor.falhou("O Codex não abriu: \($0.mensagem). Veja codex.log.") } ?? error
+        }
+    }
+
+    /// A conexão caiu: quem esperava o fim de um turno não vai recebê-lo.
+    private func largar(_ conexao: Int) {
+        for sessao in sessoes.values where sessao.conexao == conexao { sessao.fim.finish() }
+    }
+
+    private func ligarGuarda(_ conexao: ConexaoJSONRPC) async throws {
+        let casa = ajustes.casa
+        func listar() async throws -> [JSON] {
+            try await conexao.pedir("hooks/list", ["cwds": [.texto(casa.pasta.path)]])["data"].comoLista.flatMap { $0["hooks"].comoLista }
+        }
+        func ligada(_ hooks: [JSON]) -> Bool {
+            hooks.count == 1 && hooks[0]["trustStatus"].comoTexto == "trusted" && hooks[0]["enabled"] == true
+                && hooks[0]["eventName"].comoTexto == "permissionRequest" && daCasa(hooks[0]["sourcePath"])
+        }
+        var hooks = try await listar()
+        if !ligada(hooks), let chave = hooks.first?["key"].comoTexto, let resumo = hooks.first?["currentHash"].comoTexto {
+            try casa.confiar(chave: chave, resumo: resumo)
+            hooks = try await listar()
+        }
+        guard ligada(hooks) else { throw ErroDoMotor.precisaDeVoce("O Codex não ligou a guarda do sandbox. Sem ela, os modelos GPT ficam de fora.") }
+    }
+
+    private func daCasa(_ caminho: JSON) -> Bool {
+        guard let caminho = caminho.comoTexto else { return false }
+        return URL(fileURLWithPath: caminho).resolvingSymlinksInPath() == ajustes.casa.configuracao.resolvingSymlinksInPath()
+    }
+
+    // MARK: Conta e sessão
+
+    private func conferirConta(_ conexao: ConexaoJSONRPC) async throws -> String {
+        let conta = try await conexao.pedir("account/read", [:])["account"]
+        guard ajustes.exigirAssinatura else { return "sem conferência" }
+        guard conta["type"].comoTexto == "chatgpt" else { throw ErroDoMotor.precisaDeVoce(Self.semLogin) }
+        return "ChatGPT \(conta["planType"].comoTexto ?? "")".trimmingCharacters(in: .whitespaces)
+    }
+
+    private func janelas(_ conexao: ConexaoJSONRPC) async throws -> [JanelaDoPlano] {
+        let limites = try await conexao.pedir("account/rateLimits/read", [:])["rateLimits"]
+        return [limites["primary"], limites["secondary"]].compactMap { janela in
+            guard let percentual = janela["usedPercent"].comoNumero else { return nil }
+            let horas = Int((janela["windowDurationMins"].comoNumero ?? 0) / 60)
+            return JanelaDoPlano(
+                nome: horas == 0 ? "Limite" : horas < 48 ? "\(horas) h" : "\(horas / 24) dias", percentual: percentual,
+                renova: janela["resetsAt"].comoNumero.map { Date(timeIntervalSince1970: $0) }
+            )
+        }
+    }
+
+    private func conferirUso(_ conexao: ConexaoJSONRPC) async throws {
+        guard ajustes.exigirAssinatura else { return }
+        let cheias = try await janelas(conexao).filter { $0.percentual >= ajustes.usoMaximo }
+        if !cheias.isEmpty { throw ErroDoMotor.limiteDoPlano(ate: cheias.compactMap(\.renova).max()) }
+    }
+
+    private func abrirSessao(_ conexao: ConexaoJSONRPC, _ tarefa: Tarefa) async throws -> String {
+        let perfil = tarefa.somenteLeitura ? CasaDoCodex.Perfil.ler : .editar
+        // Pasta não confiável: a configuração do repositório é ignorada e todo comando pede aprovação.
+        let desconfiada: JSON = ["trust_level": "untrusted"]
+        let pastas = Set([tarefa.pasta.path, Self.real(tarefa.pasta.path)])
+        let resposta = try await conexao.pedir("thread/start", [
+            "model": .texto(tarefa.modelo ?? ajustes.modelo), "cwd": .texto(tarefa.pasta.path), "ephemeral": true,
+            "config": [
+                "default_permissions": .texto(perfil.rawValue),
+                "projects": .objeto(Dictionary(uniqueKeysWithValues: pastas.map { ($0, desconfiada) })),
+            ],
+        ])
+        guard let id = resposta["thread"]["id"].comoTexto else { throw ErroDoMotor.falhou("O Codex não abriu a sessão.") }
+        // Só seguimos se ele confirmar cada trava. Sem elas, a política de autonomia seria ignorada.
+        let sandbox = resposta["sandbox"]
+        guard resposta["approvalPolicy"].comoTexto == "untrusted", resposta["approvalsReviewer"].comoTexto == "user",
+              sandbox["type"].comoTexto == (perfil == .ler ? "readOnly" : "workspaceWrite"), sandbox["networkAccess"] != true,
+              resposta["instructionSources"].comoLista.isEmpty
+        else { throw ErroDoMotor.precisaDeVoce("O Codex não confirmou as travas da sessão. Os modelos GPT ficam de fora.") }
+        return id
+    }
+
+    private static func real(_ caminho: String) -> String {
+        guard let resolvido = realpath(caminho, nil) else { return caminho }
+        defer { free(resolvido) }
+        return String(cString: resolvido)
+    }
+
+    // MARK: Mensagens do Codex
+
+    private func anotar(_ metodo: String, _ parametros: JSON) {
+        guard let id = parametros["threadId"].comoTexto, sessoes[id] != nil else { return }
+        let item = parametros["item"]
+        switch (metodo, item["type"].comoTexto) {
+        case ("item/started", "fileChange"):
+            guard let edicao = item["id"].comoTexto else { return }
+            sessoes[id]?.edicoes[edicao] = item["changes"].comoLista.flatMap { mudanca in
+                // Sem caminho, vira um que a política nega. Mover também escreve no destino.
+                [mudanca["path"].comoTexto ?? "/"] + [mudanca["kind"]["move_path"].comoTexto].compactMap(\.self)
+            }
+        case ("item/started", "commandExecution"):
+            // Só o texto depois da última ferramenta é o resumo.
+            sessoes[id]?.texto = ""
+        case ("item/completed", "agentMessage"):
+            sessoes[id]?.texto = item["text"].comoTexto ?? ""
+        case ("hook/completed", _):
+            let execucao = parametros["run"]
+            if execucao["status"].comoTexto == "completed", execucao["eventName"].comoTexto == "permissionRequest",
+               daCasa(execucao["sourcePath"]), let exame = execucao["id"].comoTexto {
+                sessoes[id]?.examinados.append(exame)
+            }
+        case ("turn/completed", _):
+            sessoes[id]?.fim.yield(parametros["turn"])
+        default: break
+        }
+    }
+
+    private func atender(_ metodo: String, _ parametros: JSON) async throws -> JSON {
+        guard ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].contains(metodo) else {
+            throw ErroRPC(codigo: -32601, mensagem: "Método não suportado: \(metodo)", dados: .nulo)
+        }
+        guard let id = parametros["threadId"].comoTexto, let item = parametros["itemId"].comoTexto, let sessao = sessoes[id],
+              // O id da execução da guarda termina no do item. Uma nova tentativa fora do sandbox termina em `:retry`.
+              let exame = sessao.examinados.firstIndex(where: { $0.hasSuffix(":\(item)") })
+        else { return ["decision": "decline"] }
+        sessoes[id]?.examinados.remove(at: exame)
+
+        for acao in Self.acoes(metodo, parametros, edicao: sessao.edicoes[item] ?? [], pasta: sessao.pasta) {
+            guard await sessao.autorizar(acao) else { return ["decision": "decline"] }
+        }
+        // Só "uma vez". Quem lembra aprovações é o app, não o Codex.
+        return ["decision": "accept"]
+    }
+
+    /// Nunca volta vazio: o que não der para entender vira `.outra`, que a política nega.
+    static func acoes(_ metodo: String, _ parametros: JSON, edicao: [String], pasta: URL) -> [Acao] {
+        if metodo == "item/fileChange/requestApproval" {
+            guard parametros["grantRoot"] == .nulo, !edicao.isEmpty else { return [.outra(ferramenta: "edição sem arquivo")] }
+            return edicao.map { .edicao(caminho: $0) }
+        }
+        // Texto para um programa aberto e liberação de rede também chegam por aqui.
+        guard ["command", nil].contains(parametros["kind"].comoTexto), parametros["networkApprovalContext"] == .nulo,
+              let comando = parametros["command"].comoTexto, let onde = parametros["cwd"].comoTexto
+        else { return [.outra(ferramenta: "pedido do Codex fora do comum")] }
+        // A política lê os caminhos a partir da pasta da tarefa. Fora dela, o comando seria outro.
+        guard Self.dentro(onde, pasta) else { return [.outra(ferramenta: "comando fora da pasta da tarefa")] }
+        return [.comando(desembrulhar(comando))]
+    }
+
+    private static func dentro(_ caminho: String, _ pasta: URL) -> Bool {
+        let (alvo, base) = (real(caminho), real(pasta.path))
+        return alvo == base || alvo.hasPrefix(base + "/")
+    }
+
+    /// O Codex mostra o comando já dentro do shell, como `/bin/zsh -c 'npm test'`. A política e você veem só o de dentro.
+    /// Outro shell, ou qualquer coisa que não seja exatamente isso, fica como veio.
+    static func desembrulhar(_ texto: String) -> String {
+        guard let palavras = palavras(texto), palavras.count == 3, ["/bin/zsh", "/bin/bash", "/bin/sh"].contains(palavras[0]),
+              ["-c", "-lc"].contains(palavras[1])
+        else { return texto }
+        return palavras[2]
+    }
+
+    /// Separa como um shell POSIX separaria, sem interpretar mais nada.
+    private static func palavras(_ texto: String) -> [String]? {
+        var palavras: [String] = []
+        var atual: String?
+        var aspas: Unicode.Scalar?
+        var resto = Substring(texto).unicodeScalars
+        while let letra = resto.popFirst() {
+            if aspas == "'" {
+                if letra == "'" { aspas = nil } else { atual?.unicodeScalars.append(letra) }
+            } else if aspas == "\"" {
+                if letra == "\"" {
+                    aspas = nil
+                } else if letra == "\\", let proxima = resto.first, "$`\"\\".unicodeScalars.contains(proxima) {
+                    resto.removeFirst()
+                    atual?.unicodeScalars.append(proxima)
+                } else {
+                    atual?.unicodeScalars.append(letra)
+                }
+            } else if letra == "'" || letra == "\"" {
+                aspas = letra
+                atual = atual ?? ""
+            } else if letra == "\\" {
+                guard let proxima = resto.popFirst() else { return nil }
+                atual = atual ?? ""
+                atual?.unicodeScalars.append(proxima)
+            } else if letra == " " {
+                if let pronta = atual { palavras.append(pronta) }
+                atual = nil
+            } else {
+                atual = atual ?? ""
+                atual?.unicodeScalars.append(letra)
+            }
+        }
+        guard aspas == nil else { return nil }
+        return palavras + [atual].compactMap(\.self)
+    }
+
+    private static func traduzir(_ turno: JSON) -> any Error {
+        let erro = turno["error"]
+        if turno["status"].comoTexto == "interrupted" { return CancellationError() }
+        return switch erro["codexErrorInfo"].comoTexto {
+        case "usageLimitExceeded": ErroDoMotor.limiteDoPlano(ate: nil)
+        case "unauthorized": ErroDoMotor.precisaDeVoce(semLogin)
+        default: ErroDoMotor.falhou("O Codex parou antes do fim: \(erro["message"].comoTexto ?? "sem motivo")")
+        }
+    }
+}

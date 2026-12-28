@@ -21,6 +21,7 @@ public actor Agente {
     private let aprovador: any Aprovador
     private let memoria: any Memoria
     private let buscador: (any Buscador)?
+    private let subagentes: Subagentes?
     private let perfil: @Sendable () -> String?
     private let politica: PoliticaDeAutonomia
     private let limites: Limites
@@ -33,8 +34,8 @@ public actor Agente {
     public init(
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
         aprovador: any Aprovador, memoria: any Memoria, politica: PoliticaDeAutonomia = .init(),
-        limites: Limites = .init(), buscador: (any Buscador)? = nil, perfil: @escaping @Sendable () -> String? = { nil },
-        agora: @escaping @Sendable () -> Date = { Date() },
+        limites: Limites = .init(), buscador: (any Buscador)? = nil, subagentes: Subagentes? = nil,
+        perfil: @escaping @Sendable () -> String? = { nil }, agora: @escaping @Sendable () -> Date = { Date() },
         aoMudar: @escaping @Sendable (Estado) -> Void = { _ in }
     ) throws {
         self.fonte = fonte
@@ -44,6 +45,7 @@ public actor Agente {
         self.aprovador = aprovador
         self.memoria = memoria
         self.buscador = buscador
+        self.subagentes = subagentes
         self.perfil = perfil
         self.politica = politica
         self.limites = limites
@@ -55,6 +57,7 @@ public actor Agente {
             inicial.fila.insert(interrompida, at: 0)
             inicial.emAndamento = nil
         }
+        inicial.equipe = nil
         estado = inicial
     }
 
@@ -144,17 +147,23 @@ public actor Agente {
             registrar(evento, .falhou, "\(error)")
         }
         estado.emAndamento = nil
+        estado.equipe = nil
         try persistir()
     }
 
     private func executar(_ evento: Evento) async throws {
         let bancada = try await oficina.preparar(evento)
         do {
-            let instrucoes = Instrucoes.montar(para: evento, lembrancas: await lembrar(evento), perfil: perfil())
-            let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta)
-            let resumo = try await comPrazo(.seconds(limites.minutosPorTarefa * 60)) { [motor] in
-                try await motor.executar(tarefa) { acao in
-                    await self.autorizar(acao, evento: evento, pasta: bancada.pasta)
+            let instrucoes = Instrucoes.montar(
+                para: evento, lembrancas: await lembrar(evento), perfil: perfil(), comEquipe: subagentes != nil
+            )
+            let resumo = try await comEquipe(evento, pasta: bancada.pasta) { equipe in
+                let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta, equipe: equipe)
+                return try await comPrazo(.seconds(self.limites.minutosPorTarefa * 60)) { [motor = self.motor] in
+                    try await motor.executar(tarefa) { acao in
+                        if case .edicao = acao { await equipe?.esperarEditor() }
+                        return await self.autorizar(acao, evento: evento, pasta: bancada.pasta)
+                    }
                 }
             }
             try await concluir(evento, bancada: bancada, resumo: resumo)
@@ -163,6 +172,27 @@ public actor Agente {
             throw error
         }
         await oficina.descartar(bancada)
+    }
+
+    /// Dá uma equipe à tarefa e garante que ninguém continue mexendo na pasta depois dela.
+    private func comEquipe(_ evento: Evento, pasta: URL, _ operacao: (Equipe?) async throws -> String) async throws -> String {
+        guard let subagentes else { return try await operacao(nil) }
+        let equipe = Equipe(subagentes, pasta: pasta) { acao, quem in
+            await self.autorizar(acao, evento: evento, pasta: pasta, quem: quem)
+        }
+        let espelho = Task { for await retratos in equipe.mudancas { self.mostrar(retratos) } }
+        let resultado: Result<String, any Error>
+        do { resultado = .success(try await operacao(equipe)) } catch { resultado = .failure(error) }
+        let pendencia = await equipe.encerrar()
+        await espelho.value
+        let resumo = try resultado.get()
+        if let pendencia { throw ErroDoMotor.falhou(pendencia) }
+        return resumo
+    }
+
+    private func mostrar(_ retratos: [Subagente]) {
+        estado.equipe = retratos.isEmpty ? nil : retratos
+        aoMudar(estado)
     }
 
     /// Só o que é deste repositório: o que se sabe de outro projeto não pode parar num PR daqui.
@@ -188,18 +218,20 @@ public actor Agente {
 
     // MARK: Autonomia
 
-    private func autorizar(_ acao: Acao, evento: Evento, pasta: URL) async -> Bool {
+    private func autorizar(_ acao: Acao, evento: Evento, pasta: URL, quem: Subagente? = nil) async -> Bool {
         let assinatura = "\(evento.repositorio)|\(acao.assinatura)"
         let veredito = politica.avaliar(acao, pasta: pasta, aprovacoes: estado.confianca[assinatura] ?? 0)
-        return await resolver(veredito, evento: evento, acao: acao.descricao, assinatura: assinatura)
+        return await resolver(veredito, evento: evento, acao: acao.descricao, assinatura: assinatura, quem: quem)
     }
 
-    private func resolver(_ veredito: Veredito, evento: Evento, acao: String, assinatura: String?) async -> Bool {
+    private func resolver(
+        _ veredito: Veredito, evento: Evento, acao: String, assinatura: String?, quem: Subagente? = nil
+    ) async -> Bool {
         switch veredito {
         case .permitir: return true
         case .negar: return false
         case .perguntar(let motivo):
-            let pedido = Pedido(repositorio: evento.repositorio, tarefa: evento.titulo, acao: acao, motivo: motivo)
+            let pedido = Pedido(repositorio: evento.repositorio, tarefa: evento.titulo, acao: acao, motivo: motivo, quem: quem?.rotulo)
             let resposta = await aprovador.pedir(pedido)
             if let assinatura {
                 switch resposta {
@@ -247,7 +279,10 @@ public actor Agente {
     }
 
     private func registrar(_ evento: Evento, _ situacao: Situacao, _ detalhe: String, _ pullRequest: PullRequest? = nil) {
-        let registro = Registro(quando: agora(), evento: evento, situacao: situacao, detalhe: detalhe, pullRequest: pullRequest)
+        let equipe = estado.emAndamento?.id == evento.id ? estado.equipe : nil
+        let registro = Registro(
+            quando: agora(), evento: evento, situacao: situacao, detalhe: detalhe, pullRequest: pullRequest, subagentes: equipe
+        )
         estado.historico.insert(registro, at: 0)
     }
 

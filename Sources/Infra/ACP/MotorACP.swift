@@ -16,7 +16,7 @@ public struct JanelaDoPlano: Hashable, Sendable {
 }
 
 /// Fala com o Claude pelo `claude-agent-acp`, usando o login do Claude Code nesta máquina.
-public actor MotorACP: MotorDeAgente {
+public actor MotorACP: MotorDeSubagentes {
     public struct Ajustes: Sendable {
         public var executavel: URL
         public var argumentos: [String]
@@ -53,12 +53,15 @@ public actor MotorACP: MotorDeAgente {
 
     private struct Sessao {
         let autorizar: @Sendable (Acao) async -> Bool
+        let temEquipe: Bool
         var texto = ""
     }
 
     private let ajustes: Ajustes
     private var conexao: ConexaoJSONRPC?
     private var sessoes: [String: Sessao] = [:]
+    /// Um por sessão que tem equipe, pelo id que o adaptador usa em `mcp/message`.
+    private var servidores: [String: ServidorDaEquipe] = [:]
 
     public init(_ ajustes: Ajustes) { self.ajustes = ajustes }
 
@@ -68,8 +71,12 @@ public actor MotorACP: MotorDeAgente {
         do {
             let conexao = try await conectar()
             _ = try await conferirConta(conexao)
-            let id = try await abrirSessao(conexao, pasta: tarefa.pasta, ferramentas: tarefa.ferramentas)
-            sessoes[id] = Sessao(autorizar: autorizar)
+            // Registrado antes de abrir: o adaptador já pergunta pelas ferramentas durante a abertura.
+            let servidor = UUID().uuidString
+            servidores[servidor] = tarefa.equipe.map { ServidorDaEquipe(equipe: $0) }
+            defer { servidores[servidor] = nil }
+            let id = try await abrirSessao(conexao, tarefa, servidor: tarefa.equipe == nil ? nil : servidor)
+            sessoes[id] = Sessao(autorizar: autorizar, temEquipe: tarefa.equipe != nil)
             defer { sessoes[id] = nil }
 
             try await conferirUso(conexao)
@@ -87,12 +94,24 @@ public actor MotorACP: MotorDeAgente {
         }
     }
 
+    /// Os limites do Claude valem para todos os modelos do plano.
+    public func livres(_ modelos: [String]) async -> [String] {
+        do {
+            let conexao = try await conectar()
+            _ = try await conferirConta(conexao)
+            try await conferirUso(conexao)
+            return modelos
+        } catch {
+            return []
+        }
+    }
+
     /// Confere tudo sem enviar nenhum prompt, portanto sem gastar limite.
     public func diagnosticar(pasta: URL) async throws -> Diagnostico {
         do {
             let conexao = try await conectar()
             let conta = try await conferirConta(conexao)
-            let id = try await abrirSessao(conexao, pasta: pasta)
+            let id = try await abrirSessao(conexao, Tarefa(instrucoes: "", pasta: pasta))
             let uso = try await janelas(conexao)
             _ = try? await conexao.pedir("session/close", ["sessionId": .texto(id)])
             return Diagnostico(conta: conta, uso: uso)
@@ -147,11 +166,11 @@ public actor MotorACP: MotorDeAgente {
         return rotulo
     }
 
-    private func abrirSessao(_ conexao: ConexaoJSONRPC, pasta: URL, ferramentas: [String]? = nil) async throws -> String {
+    private func abrirSessao(_ conexao: ConexaoJSONRPC, _ tarefa: Tarefa, servidor: String? = nil) async throws -> String {
         let resposta = try await conexao.pedir("session/new", [
-            "cwd": .texto(pasta.path),
-            "mcpServers": [],
-            "_meta": ["claudeCode": ["options": opcoes(ferramentas: ferramentas)]],
+            "cwd": .texto(tarefa.pasta.path),
+            "mcpServers": .lista(servidor.map { [["type": "acp", "name": .texto(ServidorDaEquipe.nome), "serverId": .texto($0)]] } ?? []),
+            "_meta": ["claudeCode": ["options": opcoes(tarefa)]],
         ])
         guard let id = resposta["sessionId"].comoTexto else { throw ErroDoMotor.falhou("O adaptador não abriu a sessão.") }
         // O adaptador abre em "auto", em que o Claude aprova as próprias permissões e a política
@@ -165,15 +184,18 @@ public actor MotorACP: MotorDeAgente {
         return id
     }
 
-    private func opcoes(ferramentas: [String]?) -> JSON {
+    private func opcoes(_ tarefa: Tarefa) -> JSON {
+        // Sem Bash, quem só lê não tem como escrever.
+        let ferramentas = tarefa.ferramentas ?? (tarefa.somenteLeitura ? ["Read", "Glob", "Grep"] : ["Bash", "Read", "Edit", "Write", "Glob", "Grep"])
         var opcoes: [String: JSON] = [
             // Ignora regras "allow", hooks e servidores MCP das suas configurações e do repositório.
             "settingSources": [],
             "strictMcpConfig": true,
-            "tools": .lista((ferramentas ?? ["Bash", "Read", "Edit", "Write", "Glob", "Grep"]).map(JSON.texto)),
-            "model": .texto(ajustes.modelo),
+            "tools": .lista(ferramentas.map(JSON.texto)),
+            "model": .texto(tarefa.modelo ?? ajustes.modelo),
             "maxTurns": 80,
         ]
+        if let esforco = tarefa.esforco { opcoes["effort"] = .texto(esforco.rawValue) }
         if ajustes.sandbox {
             opcoes["sandbox"] = [
                 "enabled": true,
@@ -185,23 +207,13 @@ public actor MotorACP: MotorDeAgente {
                     "allowLocalBinding": true,
                 ],
                 "filesystem": [
-                    "denyRead": .lista(Self.pastasComSegredo.map(JSON.texto)),
+                    "denyRead": .lista(PastasProtegidas.lista.map(JSON.texto)),
                     "allowWrite": .lista(ajustes.pastasGravaveis.map { .texto($0.path) }),
                 ],
             ]
         }
         return .objeto(opcoes)
     }
-
-    private static let pastasComSegredo = [
-        "~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gh", "~/.config/gcloud", "~/.netrc", "~/.npmrc", "~/.docker",
-        "~/.kube", "~/Library/Keychains", "~/Library/Application Support/AgenteProativo/estado.json",
-        // Suas conversas com assistentes e o índice feito delas: código da tarefa não lê.
-        "~/.claude", "~/.claude.json", "~/.codex", "~/.kiro",
-        "~/Library/Application Support/AgenteProativo/conhecimento",
-        // O que o agente roda é filho deste app e pode herdar a permissão de calendário dele.
-        "~/Library/Calendars", "~/Library/Group Containers/group.com.apple.calendar",
-    ]
 
     private func janelas(_ conexao: ConexaoJSONRPC) async throws -> [JanelaDoPlano] {
         let status = try await conexao.pedir("quota/status", [:])
@@ -252,12 +264,21 @@ public actor MotorACP: MotorDeAgente {
     }
 
     private func atender(_ metodo: String, _ parametros: JSON) async throws -> JSON {
+        if metodo == "mcp/message", let servidor = parametros["serverId"].comoTexto.flatMap({ servidores[$0] }) {
+            return await servidor.responder(parametros["method"].comoTexto ?? "", parametros["params"])
+        }
         guard metodo == "session/request_permission" else {
             throw ErroRPC(codigo: -32601, mensagem: "Método não suportado: \(metodo)", dados: .nulo)
         }
         var permitido = false
         if let id = parametros["sessionId"].comoTexto, let sessao = sessoes[id] {
-            permitido = await sessao.autorizar(Self.acao(de: parametros["toolCall"]))
+            let acao = Self.acao(de: parametros["toolCall"])
+            // Despachar não mexe em nada: o que o subagente fizer passa pela política.
+            if sessao.temEquipe, case .outra(let ferramenta) = acao, ServidorDaEquipe.ferramentas.contains(ferramenta) {
+                permitido = true
+            } else {
+                permitido = await sessao.autorizar(acao)
+            }
         }
         // Só "uma vez". Quem lembra aprovações é o app, não o Claude Code.
         let tipo = permitido ? "allow_once" : "reject_once"

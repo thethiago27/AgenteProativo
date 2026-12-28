@@ -22,6 +22,20 @@ public struct Configuracao: Codable, Sendable {
         public var liberadosNoPerfil: [String]?
     }
 
+    /// Sem este bloco no `config.json`, o agente trabalha sozinho.
+    public struct AjustesDosSubagentes: Codable, Sendable {
+        /// Caminho do `codex`. Sem ele, só os modelos do Claude concorrem.
+        public var codex: String?
+        public var aoMesmoTempo: Int?
+        public var porTarefa: Int?
+        /// Modelo do Gemini que escolhe quem faz cada subtarefa.
+        public var decisor: String?
+        /// Abaixo desta confiança, de 0 a 1, vale a dificuldade e não a escolha.
+        public var confiancaMinima: Double?
+        /// Troca a lista de modelos que vem no app.
+        public var modelos: [ModeloDeSubagente]?
+    }
+
     public var repositorios: [Repositorio]
     public var adaptador: Adaptador
     public var modelo: String
@@ -31,6 +45,7 @@ public struct Configuracao: Codable, Sendable {
     public var sandbox: Bool
     public var dominiosLiberados: [String]
     public var conhecimento: AjustesDoConhecimento?
+    public var subagentes: AjustesDosSubagentes?
 
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
@@ -72,18 +87,56 @@ public struct Configuracao: Codable, Sendable {
         }
     }
 
-    public var motor: MotorACP {
+    /// O sandbox bloqueia ~/.npm e ~/.npmrc. Sem cache próprio, `npm ci` falha.
+    private static var npm: URL {
+        let pasta = temporarios.appendingPathComponent("npm")
+        try? FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        return pasta
+    }
+
+    private var ambiente: [String: String] {
         var ambiente = Ambiente.semCredenciais(ProcessInfo.processInfo.environment)
         ambiente["PATH"] = adaptador.path
-        // O sandbox bloqueia ~/.npm e ~/.npmrc. Sem cache próprio, `npm ci` falha.
-        let npm = Self.temporarios.appendingPathComponent("npm")
-        try? FileManager.default.createDirectory(at: npm, withIntermediateDirectories: true)
-        ambiente["NPM_CONFIG_CACHE"] = npm.path
+        ambiente["NPM_CONFIG_CACHE"] = Self.npm.path
         ambiente["NPM_CONFIG_USERCONFIG"] = "/dev/null"
-        return MotorACP(.init(
+        return ambiente
+    }
+
+    public var motor: MotorACP {
+        MotorACP(.init(
             executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente,
             modelo: modelo, usoMaximo: usoMaximoDoPlano, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
-            pastasGravaveis: [npm], log: Self.pasta.appendingPathComponent("adaptador.log")
+            pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent("adaptador.log")
         ))
+    }
+
+    /// Nulo quando o `config.json` não aponta para o `codex`.
+    public var codex: MotorCodex? {
+        guard let executavel = subagentes?.codex else { return nil }
+        var ambiente = ambiente
+        // Comandos do Codex podem gravar no TMPDIR. O seu guarda arquivos de outros apps.
+        let temporaria = Self.temporarios.appendingPathComponent("codex")
+        try? FileManager.default.createDirectory(at: temporaria, withIntermediateDirectories: true)
+        ambiente["TMPDIR"] = temporaria.path
+        return MotorCodex(.init(
+            executavel: URL(fileURLWithPath: (executavel as NSString).expandingTildeInPath), ambiente: ambiente,
+            casa: CasaDoCodex(pasta: Self.pasta.appendingPathComponent("codex"), pastasGravaveis: [Self.npm]),
+            usoMaximo: usoMaximoDoPlano, log: Self.pasta.appendingPathComponent("codex.log")
+        ))
+    }
+
+    public var catalogo: [ModeloDeSubagente] { subagentes?.modelos ?? ModeloDeSubagente.catalogo }
+    public var confiancaMinima: Double { subagentes?.confiancaMinima ?? 0.5 }
+    public var decisor: DecisorGemini { DecisorGemini(modelo: subagentes?.decisor ?? DecisorGemini.padrao, chave: CofreDeToken.gemini) }
+
+    /// O motor do Claude é o mesmo do agente principal: uma conexão só, com uma sessão para cada um.
+    public func equipe(claude: MotorACP, codex: MotorCodex?) -> Subagentes? {
+        guard let subagentes else { return nil }
+        var motores: [Provedor: any MotorDeSubagentes] = [.claude: claude]
+        motores[.gpt] = codex
+        return Subagentes(
+            roteador: Roteador(catalogo: catalogo, reserva: modelo, decisor: decisor, motores: motores, confiancaMinima: confiancaMinima),
+            limites: LimitesDaEquipe(aoMesmoTempo: subagentes.aoMesmoTempo ?? 3, porTarefa: subagentes.porTarefa ?? 6)
+        )
     }
 }

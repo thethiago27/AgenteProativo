@@ -4,24 +4,35 @@ import Security
 #endif
 
 public struct TokenAusente: Error, CustomStringConvertible {
-    public let description = "Token do GitHub não encontrado. Rode scripts/instalar.sh."
+    public let description: String
 }
 
 public enum CofreDeToken {
-    /// Lê o token gravado no Keychain por `scripts/instalar.sh`.
+    /// Gravado no Keychain por `scripts/instalar.sh`.
     @Sendable public static func github() throws -> String {
+        try ler("github", variavel: "AGENTE_GITHUB_TOKEN", falta: "Token do GitHub não encontrado. Rode scripts/instalar.sh.")
+    }
+
+    /// Gravada no Keychain por `scripts/instalar-subagentes.sh`.
+    @Sendable public static func gemini() throws -> String {
+        try ler("gemini", variavel: "AGENTE_GEMINI_CHAVE", falta: "chave do Gemini não encontrada")
+    }
+
+    private static func ler(_ conta: String, variavel: String, falta: String) throws -> String {
         #if canImport(Security)
         let consulta: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: "AgenteProativo", kSecAttrAccount: "github",
+            kSecClass: kSecClassGenericPassword, kSecAttrService: "AgenteProativo", kSecAttrAccount: conta,
             kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(consulta as CFDictionary, &item) == errSecSuccess, let dados = item as? Data else { throw TokenAusente() }
+        guard SecItemCopyMatching(consulta as CFDictionary, &item) == errSecSuccess, let dados = item as? Data else {
+            throw TokenAusente(description: falta)
+        }
         let token = String(decoding: dados, as: UTF8.self)
         #else
-        let token = ProcessInfo.processInfo.environment["AGENTE_GITHUB_TOKEN"] ?? ""
+        let token = ProcessInfo.processInfo.environment[variavel] ?? ""
         #endif
-        guard !token.isEmpty else { throw TokenAusente() }
+        guard !token.isEmpty else { throw TokenAusente(description: falta) }
         return token
     }
 }

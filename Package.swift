@@ -27,6 +27,6 @@ let package = Package(
         // Confere login, modo de permissão, uso do plano e GitHub, sem gastar limite.
         .executableTarget(name: "diagnostico", dependencies: ["Infra", "TriagemApple"], path: "Sources/Diagnostico"),
         .testTarget(name: "NucleoTests", dependencies: ["Dominio", "Aplicacao"]),
-        .testTarget(name: "AdaptadorTests", dependencies: ["Dominio", "Aplicacao", "Infra"], exclude: ["servidor-falso.mjs"]),
+        .testTarget(name: "AdaptadorTests", dependencies: ["Dominio", "Aplicacao", "Infra"], exclude: ["servidor-falso.mjs", "openai-falsa.mjs"]),
     ]
 )

@@ -37,6 +37,7 @@ final class Painel {
     private var agente: Agente?
     private var aprovacoes: FilaDeAprovacoes?
     private var motor: MotorACP?
+    private var codex: MotorCodex?
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
     private var indexando = false
@@ -151,6 +152,7 @@ final class Painel {
     func sair() {
         Task {
             await motor?.encerrar()
+            await codex?.encerrar()
             NSApplication.shared.terminate(nil)
         }
     }
@@ -170,16 +172,19 @@ final class Painel {
                 }
             }
             let motor = configuracao.motor
+            let codex = configuracao.codex
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
             let agente = try Agente(
                 fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorApple()), motor: motor,
                 oficina: configuracao.oficina, aprovador: aprovacoes, memoria: configuracao.memoria,
                 limites: configuracao.limites,
                 buscador: BuscaSobDemanda(pastasExcluidas: configuracao.conhecimento?.pastasExcluidas ?? []),
+                subagentes: configuracao.equipe(claude: motor, codex: codex),
                 perfil: { (try? String(contentsOf: ConhecimentoLocal.perfil, encoding: .utf8)).map(Perfil.paraOAgente) },
                 aoMudar: { estado in Task { @MainActor in self.receber(estado) } }
             )
             self.motor = motor
+            self.codex = codex
             self.aprovacoes = aprovacoes
             self.agente = agente
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.

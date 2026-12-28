@@ -16,6 +16,7 @@ struct PainelView: View {
                     .foregroundStyle(.orange)
                     .textSelection(.enabled)
             }
+            if let equipe = painel.estado.equipe, !equipe.isEmpty { EquipeView(equipe: equipe) }
             ForEach(painel.pedidos) { pedido in PedidoView(pedido: pedido) { painel.responder(pedido, $0) } }
             Divider()
             historico
@@ -87,6 +88,56 @@ struct PainelView: View {
     }
 }
 
+private struct EquipeView: View {
+    let equipe: [Subagente]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(equipe) { subagente in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: subagente.simbolo).foregroundStyle(subagente.etapa == .falhou ? .red : .secondary).frame(width: 16)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(subagente.resumo).font(.caption).lineLimit(1)
+                        Text(subagente.situacao).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .help([subagente.resumo, subagente.motivo].compactMap(\.self).joined(separator: "\n"))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+    }
+}
+
+private extension Subagente {
+    var situacao: String { [papel.rawValue, modelo, estado].compactMap(\.self).joined(separator: ", ") }
+    var linha: String { "\(rotulo): \(resumo) (\(estado))\(motivo.map { ". " + $0 } ?? "")" }
+
+    private var estado: String {
+        switch etapa {
+        case .naFila: "na fila"
+        case .escolhendo: "escolhendo o modelo"
+        case .trabalhando: "trabalhando"
+        case .concluido: "terminou"
+        case .falhou: "falhou"
+        case .cancelado: "interrompido"
+        }
+    }
+
+    var simbolo: String {
+        switch etapa {
+        case .naFila: "clock"
+        case .escolhendo: "questionmark.circle"
+        case .trabalhando: "gearshape.2"
+        case .concluido: "checkmark.circle"
+        case .falhou: "xmark.circle"
+        case .cancelado: "stop.circle"
+        }
+    }
+}
+
 private struct PedidoView: View {
     let pedido: Pedido
     let responder: (Resposta) -> Void
@@ -94,6 +145,7 @@ private struct PedidoView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(pedido.tarefa).font(.caption).foregroundStyle(.secondary)
+            if let quem = pedido.quem { Text("Subagente \(quem)").font(.caption.weight(.medium)) }
             Text(pedido.acao).font(.callout.monospaced()).textSelection(.enabled)
             Text(pedido.motivo).font(.caption)
             HStack {
@@ -122,6 +174,11 @@ private struct RegistroView: View {
                     Text(registro.quando, format: .relative(presentation: .named)).foregroundStyle(.tertiary)
                     if let url = URL(string: registro.pullRequest?.url ?? registro.evento.url) {
                         Link(registro.pullRequest.map { "PR #\($0.numero)" } ?? "Abrir", destination: url)
+                    }
+                    if let equipe = registro.subagentes, !equipe.isEmpty {
+                        Text(equipe.count == 1 ? "1 subagente" : "\(equipe.count) subagentes")
+                            .foregroundStyle(.secondary)
+                            .help(equipe.map(\.linha).joined(separator: "\n"))
                     }
                     if registro.situacao == .publicado { Button("Desfazer", action: desfazer).buttonStyle(.link) }
                 }

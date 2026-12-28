@@ -5,7 +5,7 @@ struct ErroRPC: Error, Hashable {
     let mensagem: String
     let dados: JSON
 
-    static let encerrada = ErroRPC(codigo: 0, mensagem: "O adaptador ACP encerrou", dados: .nulo)
+    static let encerrada = ErroRPC(codigo: 0, mensagem: "O processo do agente encerrou", dados: .nulo)
 }
 
 /// JSON-RPC 2.0 por stdio, uma mensagem por linha, com pedidos nos dois sentidos.
@@ -17,18 +17,20 @@ actor ConexaoJSONRPC {
     private let escrita: FileHandle
     private let aoPedido: TratarPedido
     private let aoAviso: TratarAviso
+    private let aoEncerrar: @Sendable () async -> Void
     private var pendentes: [Int: CheckedContinuation<JSON, any Error>] = [:]
     private var ultimoId = 0
     private(set) var aberta = true
 
     init(
         executavel: URL, argumentos: [String], ambiente: [String: String], log: URL?,
-        aoPedido: @escaping TratarPedido, aoAviso: @escaping TratarAviso
+        aoPedido: @escaping TratarPedido, aoAviso: @escaping TratarAviso, aoEncerrar: @escaping @Sendable () async -> Void = {}
     ) throws {
         // Escrever num processo que morreu não pode derrubar o app.
         signal(SIGPIPE, SIG_IGN)
         self.aoPedido = aoPedido
         self.aoAviso = aoAviso
+        self.aoEncerrar = aoEncerrar
 
         let entrada = Pipe()
         let saida = Pipe()
@@ -87,6 +89,7 @@ actor ConexaoJSONRPC {
         let abandonados = pendentes.values
         pendentes = [:]
         for retorno in abandonados { retorno.resume(throwing: ErroRPC.encerrada) }
+        Task { [aoEncerrar] in await aoEncerrar() }
     }
 
     private func enviar(_ mensagem: JSON) {
