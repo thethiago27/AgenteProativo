@@ -15,7 +15,3 @@
 ### Corrigido
 
 - O projeto volta a compilar com o SDK atual: um nome repetido em `ConversaInicial.swift` e um parâmetro de `GenerationOptions` em `AprendizApple.swift`.
-
-### Problemas conhecidos
-
-- Quando um subagente GPT pede dois comandos ao mesmo tempo, às vezes um deles é recusado sem motivo. O teste `politicaDecideCadaComandoECadaEdicao` falha de vez em quando por isso.
