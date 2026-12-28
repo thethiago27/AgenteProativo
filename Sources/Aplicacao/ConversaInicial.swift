@@ -101,8 +101,8 @@ public enum SugestoesDaAgenda {
         return repetidos.sorted { ($0.count, chave($1[0].titulo)) > ($1.count, chave($0[0].titulo)) }.prefix(maximoPorTipo).map { grupo in
             let dias = Set(grupo.map { calendario.component(.weekday, from: $0.inicio) })
             let horas = grupo.filter { !$0.diaInteiro }.map { hora($0.inicio, calendario) }
-            let hora = maisComum(horas).map { " às \($0)" } ?? ""
-            return Sugestao(categoria: .rotina, texto: "\(quando(dias))\(hora): \(limpo(grupo[0].titulo))", fonte: "agenda")
+            let horario = maisComum(horas).map { " às \($0)" } ?? ""
+            return Sugestao(categoria: .rotina, texto: "\(quando(dias))\(horario): \(limpo(grupo[0].titulo))", fonte: "agenda")
         }
     }
 
