@@ -45,7 +45,7 @@ struct ConexoesView: View {
                 : "O app volta a perguntar antes de cada mudança nova e de cada página. No Google, a chave continua valendo até você a apagar lá.")
         }
         // De novo quando o app acaba de se preparar: antes disso não dá para falar com o Claude nem com o ChatGPT.
-        .task(id: conexoes.configuracao == nil) { await conexoes.conferir() }
+        .task(id: conexoes.configuracao == nil) { conexoes.conferir() }
         // Você pode ter mudado a permissão nos Ajustes do Sistema com a janela aberta.
         .onAppear { painel.conferirCalendario() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -67,7 +67,7 @@ struct ConexoesView: View {
     @ViewBuilder private var claude: some View {
         LabeledContent("Claude Code") {
             if naoPreparou || naoDeu(.claude) {
-                Button("Tentar de novo") { painel.religar(); Task { await conexoes.conferir() } }
+                Button("Tentar de novo") { painel.religar(); conexoes.conferir() }
             }
             if naoPreparou { Text("Não ligou").foregroundStyle(.orange) } else { situacao(.claude) }
         }

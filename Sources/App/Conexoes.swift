@@ -65,12 +65,13 @@ final class Conexoes {
     }
 
     /// Fala com cada serviço, sem enviar nenhum prompt.
-    func conferir() async {
+    ///
+    /// Em tarefas próprias: a tela recomeça quando o app acaba de se preparar, e um pedido cortado no meio apareceria como falta de conexão.
+    func conferir() {
         ler()
-        async let claude: Void = conferirClaude()
-        async let chatgpt: Void = conferirChatGPT()
-        async let github: Void = conferirGitHub()
-        _ = await (claude, chatgpt, github)
+        Task { await conferirClaude() }
+        Task { await conferirChatGPT() }
+        Task { await conferirGitHub() }
     }
 
     private func conferirClaude() async {
