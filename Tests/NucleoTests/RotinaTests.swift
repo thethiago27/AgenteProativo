@@ -97,6 +97,38 @@ func rotina(_ cron: String = "0 9 * * *", umaVez: Bool = false, titulo: String =
             """#
         let rotina = try JSONDecoder().decode(Rotina.self, from: Data(gravada.utf8))
         #expect(rotina.titulo == "Boleto" && rotina.fim == nil && rotina.falha == nil && rotina.ativa)
+        #expect(rotina.ultimoMotivo == nil && rotina.execucoes == nil && rotina.leuPessoal == nil)
         #expect(try JSONDecoder().decode(Rotina.self, from: JSONEncoder().encode(rotina)) == rotina)
+    }
+
+    @Test func oQueUsaOClaudePrecisaDizerOQueProcurar() throws {
+        #expect(throws: Rotina.Invalida.self) {
+            try Rotina(tipo: .alerta, titulo: "Swift 7", objetivo: " \n", cron: ExpressaoCron("0 9 * * *"), umaVez: false, pedido: "p", origem: .pedido, criada: segundaAs13)
+        }
+        var outra = try alerta()
+        #expect(throws: Rotina.Invalida.self) { try outra.editar(titulo: "a", objetivo: "", cron: outra.cron, fim: nil, em: segundaAs13) }
+        #expect(outra.titulo == "Swift 7")
+    }
+
+    @Test func cadaTipoTemOSeuNome() {
+        #expect(Rotina.Tipo.lembrete.criado == "Lembrete criado" && Rotina.Tipo.alerta.criado == "Alerta criado" && Rotina.Tipo.pesquisa.criado == "Pesquisa criada")
+        #expect(Rotina.Tipo.alerta.comArtigo == "o alerta" && Rotina.Tipo.pesquisa.comArtigo == "a pesquisa")
+    }
+
+    @Test func soGuardaAsExecucoesDas24Horas() throws {
+        var rotina = try alerta()
+        for dia in [0.1, 0.5, 1.2] { rotina.comecar(em: dias(dia)) }
+        #expect(rotina.execucoes == [dias(0.5), dias(1.2)])
+        // Um lembrete não usa o Claude.
+        var lembrete = try Self.umaRotina()
+        lembrete.comecar(em: dias(1))
+        #expect(lembrete.execucoes == nil && lembrete.falha == nil)
+    }
+    private static func umaRotina() throws -> Rotina { try rotina() }
+
+    @Test func oRevisorSabeQueUmAlertaLeAInternetEOsEmails() throws {
+        let acao = Revisao(try alerta(), intencao: ["me avise quando sair o Swift 7"], fuso: saoPaulo).acoes[0]
+        #expect(acao.hasPrefix("Schedule a check in which an AI assistant reads the web and the user's own notes, e-mail and calendar"))
+        #expect(acao.contains("What to check: Conferir em swift.org se saiu") && !acao.contains("reminder"))
     }
 }

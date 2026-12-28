@@ -47,6 +47,8 @@ final class Painel {
     private(set) var rotinas: [Rotina] = []
     private(set) var erroDasRotinas: String?
     private(set) var limitesDasRotinas = LimitesDasRotinas()
+    /// A rotina que está usando o Claude agora.
+    private(set) var rodando: Rotina.ID?
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
@@ -55,8 +57,10 @@ final class Painel {
     private var codex: MotorCodex?
     /// Nulo sem o bloco `assistente`.
     private var agendador: Agendador?
-    /// A espera até a próxima rotina. Mexer numa delas interrompe, porque a próxima pode ter mudado.
-    private var sono: Task<Void, Never>?
+    /// Um para os lembretes e outro para o que usa o Claude.
+    private var ciclos: [Task<Void, Never>] = []
+    /// A espera de cada ciclo até a próxima rotina. Mexer numa delas interrompe as duas, porque a próxima pode ter mudado.
+    private var sonos: [Int: Task<Void, Never>] = [:]
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
     private var indexando = false
@@ -142,21 +146,47 @@ final class Painel {
         }
     }
 
-    private func rodarRotinas(_ agendador: Agendador) {
+    private func rodarRotinas(_ agendador: Agendador, _ executor: ExecutorDeRotina, _ atendente: Atendente) {
         Task {
             for await novas in agendador.mudancas {
                 rotinas = novas
-                sono?.cancel()
+                acordar()
             }
         }
-        Task {
-            do { try await agendador.ler() } catch { erroDasRotinas = "Não consegui abrir rotinas.json, então nenhuma roda: \(error)" }
-            while !Task.isCancelled {
-                let quando = await agendador.rodar()
-                let sono = Task { _ = try? await Task.sleep(for: .seconds(max(0.5, quando.timeIntervalSinceNow))) }
-                self.sono = sono
-                await sono.value
-            }
+        ciclos = [
+            Task {
+                do { try await agendador.ler() } catch { erroDasRotinas = "Não consegui abrir rotinas.json, então nenhuma roda: \(error)" }
+                await repetir(0) { await agendador.rodar() }
+            },
+            Task { [avisos] in
+                await repetir(1) {
+                    await agendador.trabalhar { rotina in
+                        await self.mostrar(rodando: rotina.id)
+                        let desfecho: Result<Desfecho, any Error>
+                        do { desfecho = .success(try await executor.rodar(rotina)) } catch { desfecho = .failure(error) }
+                        await self.mostrar(rodando: nil)
+                        return try desfecho.get()
+                    } entregar: { aviso, rotina in
+                        let conversa = try await atendente.avisar(aviso, de: rotina)
+                        return await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa)
+                    }
+                }
+            },
+        ]
+    }
+
+    private func mostrar(rodando id: Rotina.ID?) { rodando = id }
+
+    private func acordar() { for sono in sonos.values { sono.cancel() } }
+
+    private func repetir(_ ciclo: Int, _ rodar: @Sendable () async -> Date) async {
+        while !Task.isCancelled {
+            let quando = await rodar()
+            // Senão, fechar o app no meio de uma rotina esperaria um sono que ninguém interrompe.
+            guard !Task.isCancelled else { return }
+            let sono = Task { _ = try? await Task.sleep(for: .seconds(max(0.5, quando.timeIntervalSinceNow))) }
+            sonos[ciclo] = sono
+            await sono.value
         }
     }
 
@@ -309,6 +339,10 @@ final class Painel {
 
     func sair() {
         Task {
+            // Uma rotina interrompida aqui não conta: ela roda de novo quando o app voltar.
+            for ciclo in ciclos { ciclo.cancel() }
+            acordar()
+            for ciclo in ciclos { await ciclo.value }
             await conversas.encerrar()
             await motor?.encerrar()
             await codex?.encerrar()
@@ -354,17 +388,17 @@ final class Painel {
                 self.porteiro = porteiro
                 Task { for await novas in porteiro.mudancas { self.liberadas = novas } }
             }
-            if let agendador = configuracao.agendador(notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) }) {
-                self.agendador = agendador
-                limitesDasRotinas = configuracao.limitesDasRotinas
-                rodarRotinas(agendador)
-            }
-            conversas.ligar(Atendente(
+            agendador = configuracao.agendador(notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) })
+            limitesDasRotinas = configuracao.limitesDasRotinas
+            let consultas = Consultas(
+                buscador: BuscaSobDemanda(pastasExcluidas: excluidas), escopo: { await ProjetosLocais(excluidas: excluidas).escopo(citado: $0) },
+                estadoDoAgente: { await agente.estado }
+            )
+            let pasta = try Configuracao.pastaDoChat()
+            let atendente = Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
-                motor: configuracao.motorDoChat, buscador: BuscaSobDemanda(pastasExcluidas: excluidas), arquivo: configuracao.chats,
-                repositorios: configuracao.repositorios, pasta: try Configuracao.pastaDoChat(),
-                escopo: { await ProjetosLocais(excluidas: excluidas).escopo(citado: $0) },
-                estadoDoAgente: { await agente.estado },
+                motor: configuracao.motorDoChat, consultas: consultas, arquivo: configuracao.chats,
+                repositorios: configuracao.repositorios, pasta: pasta,
                 criarTarefa: { evento in
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
@@ -372,7 +406,15 @@ final class Painel {
                 caderno: caderno, aprendiz: AprendizApple(), mac: mac, navegador: configuracao.navegador(codex: codex), agendador: agendador,
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200)
-            ))
+            )
+            conversas.ligar(atendente)
+            if let agendador, let mac {
+                let executor = ExecutorDeRotina(
+                    motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: codex, comTeto: true),
+                    porteiro: mac.porteiro, caderno: caderno, pasta: pasta
+                )
+                rodarRotinas(agendador, executor, atendente)
+            }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
             Task {

@@ -9,8 +9,11 @@
 - Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der, a conversa fica trancada: toda mudança e toda página perguntam a você, e os links somem.
 - Um endereço que leve um trecho dos seus e-mails, da agenda ou da parte pessoal do perfil pergunta sempre.
 - O assistente marca lembretes. O que você pediu nasce valendo, com Desfazer; o que foi ideia dele vira um cartão. A aba Rotinas mostra, pausa, edita, renova e apaga.
+- O assistente agenda alertas e pesquisas. Na hora, uma sessão do Claude que só lê confere o que você pediu e só avisa se há algo novo. O aviso entra numa conversa da rotina, e o botão Abrir da notificação leva até ela.
+- Os alertas e as pesquisas rodam até 24 vezes por dia, somados (`execucoesPorDia`), e esperam quando o plano do Claude ou o do ChatGPT passa de `usoMaximoDoPlano`.
+- O endereço `agenteproativo://conversa/ID` abre uma conversa no app. Ele só escolhe o que aparece na tela.
 - O Claude do chat sabe a hora, e não só o dia.
-- `swift run diagnostico revisor` tem casos de páginas, de textos da internet e de lembretes.
+- `swift run diagnostico revisor` tem casos de páginas, de textos da internet e de rotinas.
 
 ### Corrigido
 

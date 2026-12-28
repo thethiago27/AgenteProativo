@@ -148,6 +148,10 @@ public struct Configuracao: Codable, Sendable {
     /// Sem o teto do plano, que existe para o agente não gastar a cota sozinho. No chat, quem pede é você.
     public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log") }
 
+    /// Para as rotinas: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
+    /// a da conversa nem a das tarefas.
+    public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
+
     private func motor(usoMaximo: Double, log: String) -> MotorACP {
         MotorACP(.init(
             executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente,
@@ -205,9 +209,10 @@ public struct Configuracao: Codable, Sendable {
     }
 
     /// A internet do assistente. Usa o porteiro do `acessoAoMac`, então falta quando ele falta. Sem o `codex`, só abre páginas.
-    public func navegador(codex: MotorCodex?) -> Navegador? {
+    /// `comTeto` é para as rotinas, que pesquisam sem você pedir na hora.
+    public func navegador(codex: MotorCodex?, comTeto: Bool = false) -> Navegador? {
         guard assistente != nil, sandbox else { return nil }
-        let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca")) }
+        let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca"), comTeto: comTeto) }
         return Navegador(busca: busca, leitor: LeitorHTTP(), revisor: revisor)
     }
 
@@ -222,7 +227,8 @@ public struct Configuracao: Codable, Sendable {
 
     public var limitesDasRotinas: LimitesDasRotinas {
         LimitesDasRotinas(
-            intervaloMinimo: assistente?.rotinas?.intervaloMinimoEmMinutos ?? 30, expiraEmDias: assistente?.rotinas?.expiraEmDias ?? 30
+            intervaloMinimo: assistente?.rotinas?.intervaloMinimoEmMinutos ?? 30, expiraEmDias: assistente?.rotinas?.expiraEmDias ?? 30,
+            execucoesPorDia: assistente?.rotinas?.execucoesPorDia ?? 24
         )
     }
 

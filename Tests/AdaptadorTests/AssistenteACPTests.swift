@@ -33,7 +33,7 @@ struct AssistenteACPTests {
     }
 
     private struct ComInternet: FerramentasDoChat {
-        let capacidades: Set<CapacidadeDoChat> = [.mac, .pesquisa, .paginas, .rotinas]
+        let capacidades: Set<CapacidadeDoChat> = [.tarefas, .mac, .pesquisa, .paginas, .rotinas]
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String { "nada" }
         func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String { "nada" }
         func verAgente() async throws -> String { "livre" }

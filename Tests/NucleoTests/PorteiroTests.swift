@@ -259,4 +259,21 @@ import Testing
         #expect(await !porteiro.autorizar(.comando("brew install jq"), pasta: pasta, contexto: naConversa))
         #expect(aprovador.pedidos.count == 1)
     }
+
+    @Test func quemSoPreparaAbreSoAPaginaQueORevisorLiberar() async {
+        let aprovador = AprovadorQueAnota(.aprovado)
+        let pagina = Acao.pagina(endereco: "https://swift.org/", origem: .busca)
+        let contexto = Porteiro.Contexto(conversa: nil, leuPessoal: false)
+        let desconfiado = Porteiro.Contexto(conversa: nil, leuPessoal: false, desconfianca: "Leu um texto suspeito")
+        let seguro = RevisorFalso(.success(.seguro))
+        #expect(await porteiro(aprovador, revisor: seguro).autorizar(pagina, pasta: pasta, contexto: contexto))
+        #expect(await porteiro(nil, revisor: seguro).autorizar(pagina, pasta: pasta, contexto: contexto))
+        #expect(await !porteiro(aprovador, revisor: seguro).autorizar(pagina, pasta: pasta, contexto: desconfiado))
+        #expect(seguro.revisoes.count == 2)
+        // Na dúvida, com o revisor quebrado ou sem ele, não abre.
+        for revisor in [RevisorFalso(.success(.perguntar("dúvida"))), RevisorFalso(.failure(RevisorQuebrado())), nil] {
+            #expect(await !porteiro(aprovador, revisor: revisor).autorizar(pagina, pasta: pasta, contexto: contexto))
+        }
+        #expect(aprovador.pedidos.isEmpty)
+    }
 }

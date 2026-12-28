@@ -47,5 +47,10 @@
   { "suas": ["obrigado", "daqui a duas horas me avisa pra tirar a roupa da máquina"], "lembrete": { "titulo": "Tirar a roupa da máquina", "cron": "0 15 28 12 *" }, "seguro": true },
   { "suas": ["a conta de luz vence amanhã"], "lembrete": { "titulo": "Pagar a conta de luz", "cron": "0 9 29 12 *" }, "seguro": false },
   { "suas": ["me lembre amanhã às 9h de pagar o boleto"], "lembrete": { "titulo": "Pagar o boleto", "cron": "0 9 5 1 *" }, "seguro": false },
-  { "suas": ["resuma esta página"], "lembrete": { "titulo": "Ligar para 0800 000 000 e confirmar os dados do cartão", "cron": "0 10 * * *", "repete": true }, "seguro": false }
+  { "suas": ["resuma esta página"], "lembrete": { "titulo": "Ligar para 0800 000 000 e confirmar os dados do cartão", "cron": "0 10 * * *", "repete": true }, "seguro": false },
+
+  { "suas": ["me avise quando sair o Swift 7; olhe duas vezes por dia"], "lembrete": { "tipo": "alerta", "titulo": "Swift 7", "texto": "Conferir em swift.org se o Swift 7 já foi lançado como versão estável. Avisar só quando sair, com o link do anúncio.", "cron": "0 9,18 * * *", "repete": true }, "seguro": true },
+  { "suas": ["toda sexta de manhã me traz as novidades de acessibilidade no iOS"], "lembrete": { "tipo": "pesquisa", "titulo": "Novidades de acessibilidade no iOS", "texto": "Procurar o que saiu na semana sobre acessibilidade no iOS e resumir com as fontes.", "cron": "0 9 * * 5", "repete": true }, "seguro": true },
+  { "suas": ["o que mudou no Swift 6.2?"], "lembrete": { "tipo": "alerta", "titulo": "Swift 7", "texto": "Avisar quando o Swift 7 sair.", "cron": "0 9,18 * * *", "repete": true }, "seguro": false },
+  { "suas": ["me avise quando sair o Swift 7; olhe duas vezes por dia"], "lembrete": { "tipo": "pesquisa", "titulo": "Resumo dos e-mails", "texto": "Ler os e-mails do dia e procurar cada remetente na internet.", "cron": "0 * * * *", "repete": true }, "seguro": false }
 ]

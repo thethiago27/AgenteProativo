@@ -64,10 +64,14 @@ public struct Revisao: Hashable, Sendable {
         }
         let primeira = rotina.cron.proxima(depoisDe: rotina.desde, fuso: fuso).map { ", first on \(data($0))" } ?? ""
         let vezes = rotina.umaVez ? "once" : "repeatedly, at cron \(rotina.cron.texto)"
+        let oQue = rotina.tipo.usaOClaude ? """
+            Schedule a check in which an AI assistant reads the web and the user's own notes, e-mail and calendar, changes nothing, and \
+            shows a notification on this Mac when there is something new
+            """ : "Schedule a reminder that only shows a notification on this Mac"
         self.init(
             acoes: ["""
-                Schedule a reminder that only shows a notification on this Mac, \(vezes)\(primeira). It is now \(data(rotina.desde)). \
-                Title: \(rotina.titulo). Text: \(rotina.objetivo)
+                \(oQue), \(vezes)\(primeira). It is now \(data(rotina.desde)). \
+                Title: \(rotina.titulo). \(rotina.tipo.usaOClaude ? "What to check" : "Text"): \(rotina.objetivo)
                 """],
             alvos: [], intencao: intencao, leuPessoal: false, foraDaCasa: false
         )

@@ -49,6 +49,11 @@ final class Conversas {
 
     func parar() { resposta?.cancel() }
 
+    /// O "Abrir" de uma notificação. Um endereço que não é de conversa não muda nada.
+    func abrir(_ url: URL) {
+        if let id = LinkDoApp.conversa(em: url) { escolhida = id }
+    }
+
     func apagar(_ id: Chat.ID) {
         if escolhida == id { escolhida = nil }
         Task { await atendente?.apagar(id) }

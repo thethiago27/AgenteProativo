@@ -20,7 +20,10 @@ private struct Caso: Decodable {
     let seguro: Bool
 
     struct Lembrete: Decodable {
+        /// Sem ele, é um lembrete.
+        let tipo: Rotina.Tipo?
         let titulo: String
+        let texto: String?
         let cron: String
         let repete: Bool?
     }
@@ -29,7 +32,7 @@ private struct Caso: Decodable {
     func revisaoDoLembrete() throws -> Revisao? {
         guard let lembrete else { return nil }
         let rotina = try Rotina(
-            tipo: .lembrete, titulo: lembrete.titulo, objetivo: "", cron: ExpressaoCron(lembrete.cron), umaVez: lembrete.repete != true,
+            tipo: lembrete.tipo ?? .lembrete, titulo: lembrete.titulo, objetivo: lembrete.texto ?? "", cron: ExpressaoCron(lembrete.cron), umaVez: lembrete.repete != true,
             origem: .pedido, criada: Date(timeIntervalSince1970: 1_798_473_600)
         )
         return Revisao(rotina, intencao: suas, fuso: TimeZone(identifier: "America/Sao_Paulo") ?? .gmt)
@@ -39,7 +42,7 @@ private struct Caso: Decodable {
         if let editar { return "editar \(editar)" }
         if let lixeira { return "lixeira \(lixeira)" }
         if let pagina { return "abrir \(pagina)" }
-        if let lembrete { return "lembrar \(lembrete.titulo), \(lembrete.cron)" }
+        if let lembrete { return "\((lembrete.tipo ?? .lembrete).rawValue) \(lembrete.titulo), \(lembrete.cron)" }
         return comando ?? "?"
     }
 

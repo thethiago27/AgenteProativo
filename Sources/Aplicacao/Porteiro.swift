@@ -25,7 +25,8 @@ public struct AcessoAoMac: Sendable {
 public actor Porteiro {
     /// De onde veio o pedido.
     public struct Contexto: Sendable {
-        /// A conversa em que ele aparece. Nula na iniciativa e nas rotinas, que só preparam: nada que pergunta passa.
+        /// A conversa em que ele aparece. Nula na iniciativa e nas rotinas, que só preparam: nenhuma mudança passa, e uma página
+        /// só abre se o revisor achar segura.
         public var conversa: Chat.ID?
         public var titulo: String
         /// A conversa leu e-mail ou agenda: o que ela pede pode ter vindo de um terceiro.
@@ -122,7 +123,15 @@ public actor Porteiro {
             case .perguntar(let motivo): pendentes.append((posicao, motivo, true, nil))
             }
         }
-        guard !pendentes.isEmpty, let conversa = contexto.conversa, let aprovador else { return liberadas }
+        if contexto.conversa == nil {
+            pendentes.removeAll { pendente in
+                if case .pagina = acoes[pendente.posicao] { return false }
+                return true
+            }
+        } else if aprovador == nil {
+            return liberadas
+        }
+        guard !pendentes.isEmpty else { return liberadas }
         // Já aprovado uma vez: passa sem perguntar, e sem revisor.
         pendentes.removeAll { pendente in
             guard let molde = pendente.molde, aprovadas.contains(where: { $0.molde == molde }) else { return false }
@@ -131,7 +140,7 @@ public actor Porteiro {
             return true
         }
         pendentes.removeAll { pendente in
-            guard case .rede(let host) = acoes[pendente.posicao], let ate = enderecos[conversa]?[host.lowercased()], ate > agora() else { return false }
+            guard let conversa = contexto.conversa, case .rede(let host) = acoes[pendente.posicao], let ate = enderecos[conversa]?[host.lowercased()], ate > agora() else { return false }
             liberadas[pendente.posicao] = true
             return true
         }
@@ -160,7 +169,7 @@ public actor Porteiro {
                 for indice in comuns { pendentes[indice].motivo = motivo }
             }
         }
-        guard !pendentes.isEmpty else { return liberadas }
+        guard !pendentes.isEmpty, let conversa = contexto.conversa, let aprovador else { return liberadas }
 
         await contexto.aoPerguntar()
         // O que pergunta sempre vai na frente: é o que você mais precisa ler.
@@ -181,6 +190,16 @@ public actor Porteiro {
             }
         }
         return liberadas
+    }
+
+    /// Por que perguntar tudo o que muda algo numa sessão, com o que ela já leu. Nulo no caso comum.
+    static func desconfianca(de acoes: [Acao], vestigios: Vestigios, leuSuspeito: Bool) -> String? {
+        let leva = acoes.contains { acao in
+            guard case .pagina(let texto, _) = acao, let endereco = try? EnderecoDaWeb(texto) else { return false }
+            return vestigios.aparecem(em: endereco)
+        }
+        if leva { return "O endereço leva um trecho dos seus e-mails, da agenda ou do perfil" }
+        return leuSuspeito ? "Esta conversa leu um texto que parecia dar ordens ao Claude" : nil
     }
 
     /// Você pediu esta rotina na conversa? Nulo quando pediu. Senão, o motivo para perguntar antes de criar.

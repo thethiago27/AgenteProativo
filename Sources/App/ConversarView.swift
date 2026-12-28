@@ -55,6 +55,11 @@ struct ConversarView: View {
             digitando = true
         }
         .onDisappear { conversas.janela(aberta: false) }
+        .onOpenURL { url in
+            conversas.abrir(url)
+            // Sem ícone no Dock, a janela nasceria atrás das outras.
+            NSApplication.shared.activate()
+        }
     }
 
     private func comecar() {
@@ -115,7 +120,7 @@ struct ConversarView: View {
         case .lendoPessoal: "Lendo e-mail e agenda"
         case .vendoAgente: "Vendo o que o agente fez"
         case .propondo: "Montando a tarefa"
-        case .agendando: "Marcando o lembrete"
+        case .agendando: "Criando a rotina"
         case .noMac(let texto): texto
         case .naWeb(let site): site.map { "Abrindo \($0)" } ?? "Pesquisando na internet"
         case .esperandoVoce: "Esperando você aprovar"
@@ -236,18 +241,20 @@ private struct RotinaNaConversaView: View {
     let existe: Bool
 
     private var horario: String { cartao.rotina.horario(agora: .now) }
+    private var tipo: Rotina.Tipo { cartao.rotina.tipo }
 
     var body: some View {
         switch cartao.situacao {
         case .aguardando:
             VStack(alignment: .leading, spacing: 8) {
-                Label("Crio este lembrete?", systemImage: "bell.badge").font(.callout.weight(.medium))
+                Label(tipo == .pesquisa ? "Crio esta pesquisa?" : "Crio este \(tipo.rawValue)?", systemImage: tipo.icone).font(.callout.weight(.medium))
                 Text(cartao.rotina.titulo).textSelection(.enabled)
                 if !cartao.rotina.objetivo.isEmpty { Text(cartao.rotina.objetivo).font(.callout).textSelection(.enabled) }
                 Text(horario.prefix(1).uppercased() + horario.dropFirst()).font(.callout).foregroundStyle(.secondary)
+                if tipo.usaOClaude { Text("Usa o seu plano do Claude a cada vez.").font(.caption).foregroundStyle(.secondary) }
                 if let motivo = cartao.motivo { Text(motivo).font(.caption).foregroundStyle(.secondary) }
                 HStack {
-                    Button("Criar lembrete") { conversas.confirmar(cartao) }.buttonStyle(.borderedProminent)
+                    Button("Criar \(tipo.rawValue)") { conversas.confirmar(cartao) }.buttonStyle(.borderedProminent)
                     Button("Descartar") { conversas.descartar(cartao) }
                 }
                 .controlSize(.small)
@@ -257,8 +264,8 @@ private struct RotinaNaConversaView: View {
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
         case .criada, .descartada, .desfeita:
             HStack(spacing: 4) {
-                Image(systemName: "bell.badge").foregroundStyle(.secondary)
-                Text("\(cartao.situacao == .descartada ? "Lembrete" : "Criei"): \(cartao.rotina.titulo), \(horario)")
+                Image(systemName: tipo.icone).foregroundStyle(.secondary)
+                Text("\(cartao.situacao == .descartada ? tipo.rawValue.capitalized : "Criei"): \(cartao.rotina.titulo), \(horario)")
                     .strikethrough(cartao.situacao != .criada)
                     .foregroundStyle(.secondary)
                 if cartao.situacao != .criada {

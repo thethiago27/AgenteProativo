@@ -59,3 +59,41 @@ struct BuscaCodexTests {
         }
     }
 }
+
+/// O teto do plano na busca, com um `codex` de mentira que só responde o que o app confere antes de pesquisar.
+@Suite struct TetoDaBuscaTests {
+    private func buscar(comTeto: Bool, usado: Int) async throws -> (any Error)? {
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("teto-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let casa = CasaDoCodex(pasta: pasta.appendingPathComponent("codex"), pastasGravaveis: [])
+        try FileManager.default.createDirectory(at: casa.pasta, withIntermediateDirectories: true)
+        let falso = pasta.appendingPathComponent("codex-falso")
+        try Data(#"""
+            #!/bin/sh
+            while read -r linha; do
+              id=$(printf '%s' "$linha" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+              [ -z "$id" ] && continue
+              case "$linha" in
+                *hooks*list*) r='{"data":[{"hooks":[{"trustStatus":"trusted","enabled":true,"eventName":"permissionRequest","sourcePath":"CASA"}]}]}' ;;
+                *rateLimits*) r='{"rateLimits":{"primary":{"usedPercent":USADO,"windowDurationMins":300,"resetsAt":1800000000}}}' ;;
+                *account*) r='{"account":{"type":"chatgpt","planType":"plus"}}' ;;
+                *initialize*) r='{}' ;;
+                *) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":1,"message":"chegou a pesquisar"}}\n' "$id"; continue ;;
+              esac
+              printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$r"
+            done
+            """#.replacing("CASA", with: casa.configuracao.path).replacing("USADO", with: "\(usado)").utf8).write(to: falso)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: falso.path)
+        let motor = MotorCodex(.init(executavel: falso, ambiente: ["PATH": "/usr/bin:/bin", "HOME": pasta.path], casa: casa, usoMaximo: 60))
+        do { _ = try await comPrazo(.seconds(20)) { try await BuscaCodex(motor: motor, pasta: pasta.appendingPathComponent("busca"), comTeto: comTeto).buscar("swift 7") } } catch { return error }
+        return nil
+    }
+
+    @Test func sozinhoOAppParaNoTetoENaConversaNao() async throws {
+        #expect(try await buscar(comTeto: true, usado: 60) as? ErroDoMotor == .limiteDoPlano(ate: Date(timeIntervalSince1970: 1_800_000_000)))
+        for (comTeto, usado) in [(true, 59), (false, 60)] {
+            let erro = try await buscar(comTeto: comTeto, usado: usado)
+            #expect(erro.map { "\($0)" }?.contains("chegou a pesquisar") == true, "\(String(describing: erro))")
+        }
+    }
+}

@@ -27,6 +27,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>io.github.thethiago27.agente-proativo</string>
+      <key>CFBundleURLSchemes</key><array><string>agenteproativo</string></array>
+    </dict>
+  </array>
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>Para você perguntar sobre os seus compromissos. A agenda fica num índice só neste Mac.</string>
 </dict>

@@ -23,10 +23,16 @@ struct ConversaACPTests {
         }
     }
 
+    private struct SemRevisor: Revisor {
+        func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado { .perguntar("sem revisor") }
+        func inspecionar(_ texto: String) async throws -> Bool { true }
+    }
+
     private final class Cena {
         let casa: URL
         let motor: MotorACP
         let atendente: Atendente
+        let consultas: Consultas
         private let servidor = Process()
 
         init(_ roteiro: [Any]) async throws {
@@ -49,11 +55,13 @@ struct ConversaACPTests {
                 ],
                 modelo: "claude-haiku-5-5", exigirAssinatura: false, tolerancia: .seconds(2)
             ))
+            let consultas = Consultas(buscador: Buscador_(), estadoDoAgente: { Estado() })
+            self.consultas = consultas
             let tarefas = Tarefas()
             self.caixa = tarefas
             atendente = Atendente(
-                motor: motor, buscador: Buscador_(), arquivo: ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")),
-                repositorios: [Repositorio("dono/site")!], pasta: pasta, estadoDoAgente: { Estado() },
+                motor: motor, consultas: consultas, arquivo: ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")),
+                repositorios: [Repositorio("dono/site")!], pasta: pasta,
                 criarTarefa: { evento in tarefas.lista.withLock { $0.append(evento) } }, prazo: .seconds(60)
             )
         }
@@ -108,7 +116,7 @@ struct ConversaACPTests {
             for pedido in diario {
                 // O marcador é do Claude Code e não faz nada: só reserva o lugar da busca de ferramentas.
                 let oferecidas = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"])
-                #expect(oferecidas == ServidorDoChat.ferramentas)
+                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__propor_tarefa"]))
                 #expect(pedido["sistema"].comoTexto?.contains("Você é o assistente do Agente Proativo") == true)
             }
             #expect(diario[1]["devolvidos"].comoTexto?.contains("use o wrangler") == true)
@@ -121,6 +129,36 @@ struct ConversaACPTests {
                 .compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" } ?? []
             let vazaram = copias.filter { ((try? String(contentsOf: $0, encoding: .utf8)) ?? "").contains("publico") }
             #expect(vazaram.isEmpty, "\(vazaram)")
+        }
+    }
+
+    /// Uma rotina, do executor à conversa em que o aviso aparece.
+    @Test func aRotinaSoTemAsFerramentasDelaEOAvisoChegaNaConversa() async throws {
+        try await comCena([
+            ["Bash", ["command": "echo x > /tmp/x", "description": "t"]], ["mcp__chat__buscar_memoria", ["pergunta": "deploy"]],
+            ["mcp__chat__avisar", ["titulo": "Saiu o Swift 7", "mensagem": "Use o wrangler [1]."]], "Avisei.",
+        ]) { cena in
+            let executor = ExecutorDeRotina(
+                motor: cena.motor, consultas: cena.consultas, navegador: Navegador(busca: nil, leitor: LeitorHTTP(), revisor: SemRevisor()),
+                porteiro: Porteiro(politica: PoliticaDoAssistente(casa: cena.casa.path, protegidas: []), aprovador: nil),
+                pasta: cena.casa.appendingPathComponent("chat"), prazo: .seconds(60)
+            )
+            let rotina = try Rotina(
+                tipo: .alerta, titulo: "Swift 7", objetivo: "Conferir se saiu", cron: ExpressaoCron("0 9 * * *"), umaVez: false,
+                pedido: "me avise quando sair", origem: .pedido, criada: .now
+            )
+            guard case .aviso(let aviso) = try await executor.rodar(rotina) else { Issue.record("devia avisar"); return }
+            let chat = try cena.chat(try await cena.atendente.avisar(aviso, de: rotina))
+            #expect(chat.titulo == "Rotina: Swift 7" && chat.mensagens.map(\.texto) == ["**Saiu o Swift 7**\n\nUse o wrangler [1]."])
+            #expect(chat.mensagens.first?.fontes.map(\.origem) == ["/notas/deploy.md"])
+
+            let esperadas = Set(["buscar_memoria", "buscar_pessoal", "ver_agente", "abrir_pagina", "avisar", "nada_novo"].map { "mcp__chat__\($0)" })
+            #expect(!cena.diario.isEmpty)
+            for pedido in cena.diario {
+                #expect(Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"]) == esperadas)
+                #expect(pedido["sistema"].comoTexto?.contains("está rodando uma rotina que a pessoa agendou") == true)
+            }
+            #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("No such tool available") == true)
         }
     }
 

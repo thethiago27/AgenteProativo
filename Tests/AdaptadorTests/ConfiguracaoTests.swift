@@ -38,9 +38,10 @@ import Testing
 
     @Test func asRotinasPrecisamDoAssistenteESeguemOsAjustes() throws {
         #expect(try configuracao().agendador { _, _ in true } == nil)
-        let ligado = try configuracao(#","assistente":{"rotinas":{"intervaloMinimoEmMinutos":60}}"#)
+        let ligado = try configuracao(#","assistente":{"rotinas":{"intervaloMinimoEmMinutos":60,"execucoesPorDia":6}}"#)
         #expect(ligado.agendador { _, _ in true } != nil)
-        #expect(ligado.limitesDasRotinas == LimitesDasRotinas(intervaloMinimo: 60, expiraEmDias: 30))
+        #expect(ligado.limitesDasRotinas == LimitesDasRotinas(intervaloMinimo: 60, expiraEmDias: 30, execucoesPorDia: 6))
+        #expect(try configuracao(#","assistente":{}"#).limitesDasRotinas == LimitesDasRotinas(execucoesPorDia: 24))
     }
 
     @Test func aListaDeModelosPodeSerTrocada() throws {

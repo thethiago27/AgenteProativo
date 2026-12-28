@@ -6,11 +6,14 @@ public struct LimitesDasRotinas: Hashable, Sendable {
     /// Quanto vale uma rotina sem data de fim.
     public var expiraEmDias: Int
     public var ativas: Int
+    /// Das que usam o Claude, somadas, em 24 horas.
+    public var execucoesPorDia: Int
 
-    public init(intervaloMinimo: Int = 30, expiraEmDias: Int = 30, ativas: Int = 20) {
+    public init(intervaloMinimo: Int = 30, expiraEmDias: Int = 30, ativas: Int = 20, execucoesPorDia: Int = 24) {
         self.intervaloMinimo = max(1, intervaloMinimo)
         self.expiraEmDias = max(1, expiraEmDias)
         self.ativas = max(1, ativas)
+        self.execucoesPorDia = max(1, execucoesPorDia)
     }
 }
 
@@ -19,7 +22,16 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
     public enum Tipo: String, Codable, Sendable {
         /// Só notifica: não usa o Claude.
         case lembrete
-        case alerta, pesquisa
+        /// Confere se algo aconteceu e só avisa quando acontece.
+        case alerta
+        /// Traz o que há de novo sobre um assunto.
+        case pesquisa
+
+        public var usaOClaude: Bool { self != .lembrete }
+
+        public var comArtigo: String { (self == .pesquisa ? "a " : "o ") + rawValue }
+        /// "Lembrete criado", "Pesquisa criada".
+        public var criado: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() + (self == .pesquisa ? " criada" : " criado") }
     }
 
     public enum Origem: String, Codable, Sendable {
@@ -41,7 +53,7 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
     public let tipo: Tipo
     public private(set) var titulo: String
-    /// Num lembrete, o texto da notificação.
+    /// Num lembrete, o texto da notificação. Nos outros, o que o Claude deve procurar.
     public private(set) var objetivo: String
     public private(set) var cron: ExpressaoCron
     public private(set) var umaVez: Bool
@@ -59,31 +71,40 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
     public private(set) var renovada: Date
     public private(set) var ultimaExecucao: Date?
     public private(set) var ultimoAviso: String?
-    /// Por que a última execução não deu certo.
+    /// Por que a última execução não deu certo, ou por que a próxima está esperando.
     public private(set) var falha: String?
+    /// Por que a última execução não avisou nada. Os três daqui para baixo não existiam nas primeiras versões.
+    public private(set) var ultimoMotivo: String?
+    /// Quando ela usou o Claude nas últimas 24 horas.
+    public private(set) var execucoes: [Date]?
+    /// Ela nasceu numa conversa que leu e-mail ou agenda, ou já avisou depois de ler. O texto dela pode citar os dois, e isso
+    /// não volta atrás.
+    public private(set) var leuPessoal: Bool?
 
     public init(
         id: UUID = UUID(), tipo: Tipo, titulo: String, objetivo: String, cron: ExpressaoCron, umaVez: Bool, pedido: String = "",
-        origem: Origem, fim: Date? = nil, criada: Date
+        origem: Origem, fim: Date? = nil, leuPessoal: Bool = false, criada: Date
     ) throws(Invalida) {
         self.id = id
         self.tipo = tipo
-        (self.titulo, self.objetivo) = try Self.textos(titulo, objetivo)
+        (self.titulo, self.objetivo) = try Self.textos(tipo, titulo, objetivo)
         self.cron = cron
         self.umaVez = umaVez
         self.pedido = String(pedido.prefix(Self.maximoDoPedido))
         self.origem = origem
         self.fim = umaVez ? nil : fim
+        self.leuPessoal = leuPessoal ? true : nil
         desde = criada
         renovada = criada
     }
 
-    private static func textos(_ titulo: String, _ objetivo: String) throws(Invalida) -> (String, String) {
+    private static func textos(_ tipo: Tipo, _ titulo: String, _ objetivo: String) throws(Invalida) -> (String, String) {
         let titulo = titulo.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let objetivo = objetivo.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !titulo.isEmpty, titulo.count <= maximoDoTitulo, objetivo.count <= maximoDoObjetivo else {
             throw Invalida("Preencha o título, com até \(maximoDoTitulo) letras. O texto pode ter até \(maximoDoObjetivo).")
         }
+        guard !tipo.usaOClaude || !objetivo.isEmpty else { throw Invalida("Diga no texto o que procurar e quando avisar.") }
         return (titulo, objetivo)
     }
 
@@ -123,7 +144,7 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
     }
 
     public mutating func editar(titulo: String, objetivo: String, cron: ExpressaoCron, fim: Date?, em agora: Date) throws(Invalida) {
-        (self.titulo, self.objetivo) = try Self.textos(titulo, objetivo)
+        (self.titulo, self.objetivo) = try Self.textos(tipo, titulo, objetivo)
         self.fim = umaVez ? nil : fim
         if encerrada { renovada = agora }
         if encerrada || cron != self.cron { desde = agora }
@@ -154,11 +175,33 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         desde = agora
         ultimaExecucao = agora
         encerrada = umaVez
+        guard tipo.usaOClaude else { return }
+        execucoes = recentes(em: agora) + [agora]
+        // Só aparece se o app cair antes de `terminar`.
+        falha = "O app fechou no meio da última execução."
     }
 
-    public mutating func terminar(aviso: String?, falha: String?) {
+    public func recentes(em agora: Date) -> [Date] {
+        (execucoes ?? []).filter { (0..<86_400).contains(agora.timeIntervalSince($0)) }
+    }
+
+    public mutating func terminar(aviso: String?, motivo: String? = nil, leuPessoal: Bool = false, falha: String?) {
         if let aviso { ultimoAviso = aviso }
+        if leuPessoal { self.leuPessoal = true }
+        ultimoMotivo = motivo
         self.falha = falha
+    }
+
+    /// Está na hora, mas ainda não dá para rodar.
+    public mutating func esperar(_ motivo: String) { falha = motivo }
+
+    /// A execução não chegou ao fim: ela volta a estar na hora, a menos que você tenha mudado o horário no meio. `conta` se
+    /// ela usou o Claude mesmo assim.
+    public mutating func voltar(a antes: Rotina, falha: String?, conta: Bool = false) {
+        self.falha = falha
+        if !conta { execucoes = antes.execucoes }
+        guard desde == ultimaExecucao else { return }
+        (desde, ultimaExecucao, encerrada) = (antes.desde, antes.ultimaExecucao, antes.encerrada)
     }
 
     public mutating func encerrar() {
