@@ -21,7 +21,7 @@ Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 e
 
 O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
 
-Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional.
+Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional. Para falar com ele, veja [Conversar](#conversar).
 
 ## O que ele faz
 
@@ -32,6 +32,7 @@ Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagent
 | Dependência com falha grave ou crítica | Atualiza para a menor versão corrigida |
 | Issue de quem tem acesso ao repositório | O modelo da Apple decide entre agir e avisar |
 | Issue de qualquer outra pessoa | Só avisa. Nunca vira ação |
+| Tarefa que você confirmou em **Conversar…** | Entra na fila sem triagem e segue o mesmo caminho das outras |
 
 ## Quem decide o quê
 
@@ -41,6 +42,27 @@ Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagent
 4. **Publicação**: só o app tem o token e só ele faz push. O `.git` fica fora da pasta do agente. Nada entra no branch principal sem o seu merge.
 
 O PR roda o CI do repositório com os segredos que o seu workflow expõe em `push`. Se isso preocupa, restrinja os segredos ao branch principal.
+
+## Conversar
+
+Em **Conversar…**, no menu do app, você fala com o Claude em várias mensagens. Ele consulta a memória, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
+
+O Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
+
+| Ferramenta | O que faz | Limite |
+|---|---|---|
+| `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail nem agenda |
+| `buscar_pessoal` | busca nos e-mails e na agenda | tranca a conversa, como explicado abaixo |
+| `ver_agente` | fila, tarefa atual e histórico | de issues de gente de fora, só o endereço |
+| `propor_tarefa` | mostra um cartão com a tarefa | só para os repositórios do `config.json` |
+
+**Tarefas.** Nada é criado até você clicar em **Criar tarefa**. Leia o cartão antes, e mude o que quiser: vale o texto que está nele, e o título aparece no PR. Depois, a tarefa segue as regras de qualquer outra: limite por dia, sandbox, política e PR em rascunho.
+
+**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Por isso, depois que o Claude lê um e-mail ou compromisso, ele não propõe mais tarefas naquela conversa, e ela não mostra links clicáveis. Um cartão feito antes da leitura continua valendo. Isso não volta atrás: para pedir uma tarefa, comece outra.
+
+**O que fica guardado.** As conversas ficam em `~/Library/Application Support/AgenteProativo/chats/`. Não entram no índice, e as tarefas do agente não podem lê-las. Para apagar uma, clique nela com o botão direito. Desconectar o Gmail não apaga conversas que citaram e-mails.
+
+O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `usoMaximoDoPlano`, que existe para o agente não gastar a cota sozinho.
 
 ## Subagentes
 
@@ -128,6 +150,7 @@ A busca combina palavras com significado, pelo [multilingual-e5-small](https://h
 |---|---|
 | Buscar (CLI ou janela) | nada |
 | **Perguntar…** no app, botão "Responder com o Claude" | a pergunta e os trechos mostrados: 6 em **Trabalho**, 8 em **E-mail e agenda** |
+| **Conversar…** no app | o que você escrever e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela |
 | Tarefas do agente | até 5 trechos do repositório da tarefa e o perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido |
 | Claude Code, `buscar_memoria` | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda |
 | Claude Code, `buscar_pessoal` | os trechos de e-mail e agenda que ele pedir |
@@ -137,7 +160,7 @@ Um PR de repositório público pode citar o que o agente leu. Ele é instruído 
 
 ### E-mail e agenda
 
-São ligados no app, em **Fontes…**, e só o app os lê. Ficam separados do resto: aparecem apenas em **Perguntar…**, na opção **E-mail e agenda**, em `memoria buscar --pessoal "pergunta"` e na ferramenta `buscar_pessoal` do Claude Code.
+São ligados no app, em **Fontes…**, e só o app os lê. Ficam separados do resto: aparecem apenas em **Conversar…**, em **Perguntar…**, na opção **E-mail e agenda**, em `memoria buscar --pessoal "pergunta"` e na ferramenta `buscar_pessoal` do Claude Code.
 
 Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso só seu no Google Cloud:
 
@@ -185,7 +208,7 @@ Os assistentes apagam conversas antigas, e o índice as mantém. Por isso, apaga
 
 ## Limites do plano
 
-O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
+O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente.
 
 ## Estrutura
 

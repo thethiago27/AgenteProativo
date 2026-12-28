@@ -94,7 +94,8 @@ public struct OficinaGit: Oficina {
 
     private func abrir(_ bancada: Bancada, evento: Evento, resumo: String) async throws -> PullRequest {
         let base = if evento.branchDoAgente == nil { bancada.base } else { try await github.branchPrincipal(de: evento.repositorio) }
-        let corpo = "\(resumo)\n\nOrigem: \(evento.url)\n\nAberto pelo Agente Proativo. Revise antes do merge."
+        let origem = evento.tipo == .pedido ? "pedido feito no app" : evento.url
+        let corpo = "\(resumo)\n\nOrigem: \(origem)\n\nAberto pelo Agente Proativo. Revise antes do merge."
         func criar(rascunho: Bool) async throws -> PR {
             try await github.enviar("POST", "repos/\(evento.repositorio)/pulls", NovoPR(
                 title: evento.titulo, head: bancada.branch, base: base, body: corpo, draft: rascunho

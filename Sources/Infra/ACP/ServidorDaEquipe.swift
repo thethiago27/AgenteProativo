@@ -3,38 +3,15 @@ import Dominio
 import Foundation
 
 /// As ferramentas de subagentes que o agente principal enxerga.
-///
-/// Fala MCP 2026-07-28 por dentro da conexão ACP (`mcp/message`). O adaptador abre para o Claude Code um
-/// endereço local, protegido por uma chave que só essa sessão recebe.
-struct ServidorDaEquipe: Sendable {
+struct ServidorDaEquipe: ServidorEmbutido {
     static let nome = "equipe"
-    /// Como o Claude Code chama as ferramentas ao pedir permissão.
-    static let ferramentas: Set<String> = ["mcp__\(nome)__despachar", "mcp__\(nome)__esperar"]
-    private static let versao = "2026-07-28"
+    static let declaracoes = [despachar, esperar]
 
     let equipe: Equipe
     /// Bem abaixo do que qualquer cliente MCP aguenta calado. O agente chama de novo se precisar.
     var espera: Duration = .seconds(50)
 
-    /// O envelope que o ACP pede: `result` ou `error` do MCP, sempre numa resposta ACP bem-sucedida.
-    func responder(_ metodo: String, _ parametros: JSON) async -> JSON {
-        switch metodo {
-        case "server/discover":
-            ["result": [
-                "resultType": "complete", "supportedVersions": [.texto(Self.versao)], "capabilities": ["tools": [:]],
-                "ttlMs": 3_600_000, "cacheScope": "private",
-                "_meta": ["io.modelcontextprotocol/serverInfo": ["name": "agente-proativo", "version": "0.1.0"]],
-            ]]
-        case "tools/list":
-            ["result": ["resultType": "complete", "tools": [Self.despachar, Self.esperar], "ttlMs": 3_600_000, "cacheScope": "private"]]
-        case "tools/call":
-            await chamar(parametros["name"].comoTexto ?? "", parametros["arguments"])
-        default:
-            ["error": ["code": -32601, "message": "Method not found"]]
-        }
-    }
-
-    private func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
+    func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
         switch ferramenta {
         case "despachar":
             do {
@@ -46,7 +23,7 @@ struct ServidorDaEquipe: Sendable {
         case "esperar":
             return Self.texto(Self.apresentar(await equipe.esperar(ate: espera)))
         default:
-            return ["error": ["code": -32602, "message": .texto("Unknown tool: \(ferramenta)")]]
+            return Self.desconhecida(ferramenta)
         }
     }
 
@@ -79,14 +56,7 @@ struct ServidorDaEquipe: Sendable {
         return partes.isEmpty ? "Nenhum subagente trabalhando e nenhum relato por ler." : partes.joined(separator: "\n\n")
     }
 
-    private static func texto(_ texto: String, erro: Bool = false) -> JSON {
-        ["result": ["resultType": "complete", "content": [["type": "text", "text": .texto(texto)]], "isError": .logico(erro)]]
-    }
-
     // MARK: Declarações
-
-    /// Sem isto, o Claude Code esconde as ferramentas atrás de uma busca.
-    private static let sempreVisivel: JSON = ["anthropic/alwaysLoad": true]
 
     private static let despachar: JSON = [
         "name": "despachar",

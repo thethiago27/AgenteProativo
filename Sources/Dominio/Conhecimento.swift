@@ -126,7 +126,16 @@ public struct Achado: Hashable, Sendable {
 extension Achado {
     /// Como o trecho é entregue a um modelo: numerado, com de onde e de quando é.
     public func apresentado(_ numero: Int) -> String {
-        let quando = trecho.data.formatted(.iso8601.year().month().day())
+        // No fuso daqui: em UTC, o que é de hoje à noite apareceria com a data de amanhã.
+        let quando = trecho.data.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
         return "[\(numero)] \(trecho.tipo.rawValue) · \(trecho.escopo) · \(quando)\n\(trecho.titulo)\n\(trecho.texto)"
+    }
+}
+
+extension Collection<Achado> {
+    /// Todos juntos, para ficar dentro de um bloco `<trechos>`. Sem as marcas do bloco, um texto não consegue sair dele.
+    public func apresentados(aPartirDe primeiro: Int = 1) -> String {
+        enumerated().map { $1.apresentado(primeiro + $0) }.joined(separator: "\n\n")
+            .replacingOccurrences(of: #"(?i)<\s*/?\s*trechos\b[^>]*>"#, with: "", options: .regularExpression)
     }
 }

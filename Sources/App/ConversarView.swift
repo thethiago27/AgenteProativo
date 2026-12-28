@@ -1,0 +1,260 @@
+#if os(macOS)
+import Aplicacao
+import Dominio
+import SwiftUI
+
+struct ConversarView: View {
+    let painel: Painel
+    @Bindable var conversas: Conversas
+    @State private var apagando: Chat?
+    @FocusState private var digitando: Bool
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $conversas.escolhida) {
+                ForEach(conversas.retrato.chats) { chat in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(chat.titulo).lineLimit(1)
+                        Text(chat.atualizado, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .contextMenu {
+                        Button("Apagar…", role: .destructive) { apagando = chat }.disabled(conversas.retrato.respondendo == chat.id)
+                    }
+                }
+            }
+            .onDeleteCommand { apagando = conversas.respondendoAqui ? nil : conversas.chat }
+            .navigationSplitViewColumnWidth(min: 170, ideal: 210)
+            .toolbar {
+                Button("Nova conversa", systemImage: "square.and.pencil", action: comecar).help("Nova conversa").keyboardShortcut("n")
+            }
+        } detail: {
+            VStack(spacing: 0) {
+                if conversas.chat?.leuPessoal == true { avisoDePessoal }
+                mensagens
+                Divider()
+                campo
+            }
+            .navigationTitle(conversas.chat?.titulo ?? "Nova conversa")
+        }
+        .frame(minWidth: 640, minHeight: 440)
+        .confirmationDialog("Apagar esta conversa?", isPresented: Binding { apagando != nil } set: { if !$0 { apagando = nil } }, presenting: apagando) { chat in
+            Button("Apagar", role: .destructive) { conversas.apagar(chat.id) }
+        } message: { chat in
+            Text("\"\(chat.titulo)\" some deste Mac. As tarefas já criadas continuam.")
+        }
+        .onAppear {
+            conversas.janela(aberta: true)
+            digitando = true
+        }
+        .onDisappear { conversas.janela(aberta: false) }
+    }
+
+    private func comecar() {
+        conversas.escolhida = nil
+        digitando = true
+    }
+
+    private var avisoDePessoal: some View {
+        HStack {
+            Label("Esta conversa leu e-mail ou agenda: o Claude não propõe mais tarefas nela, e os links ficam desligados.", systemImage: "lock")
+                .font(.callout)
+            Spacer()
+            Button("Nova conversa", action: comecar).controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.12))
+    }
+
+    @ViewBuilder private var mensagens: some View {
+        if let chat = conversas.chat {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(chat.mensagens) { mensagem in
+                        MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
+                    }
+                    if conversas.respondendoAqui {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Text(atividade).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom)
+            // Cada conversa começa do fim, e não de onde a outra estava.
+            .id(chat.id)
+        } else {
+            ContentUnavailableView {
+                Label("Conversar", systemImage: "bubble.left.and.bubble.right")
+            } description: {
+                Text("Pergunte sobre o seu trabalho, os e-mails ou a agenda, ou peça algo para o agente fazer.\nO que você escrever e o que o Claude consultar vão para a Anthropic. Usa o seu plano.")
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private var atividade: String {
+        switch conversas.retrato.atividade {
+        case .pensando: "Pensando"
+        case .escrevendo: "Escrevendo"
+        case .procurando: "Procurando na memória"
+        case .lendoPessoal: "Lendo e-mail e agenda"
+        case .vendoAgente: "Vendo o que o agente fez"
+        case .propondo: "Montando a tarefa"
+        }
+    }
+
+    private var campo: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let erro = conversas.retrato.erro ?? (conversas.pronto ? nil : painel.erro) {
+                Label(erro, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+            }
+            HStack(alignment: .bottom) {
+                TextField("Escreva uma mensagem", text: $conversas.rascunho, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...8)
+                    .focused($digitando)
+                    .onSubmit { conversas.enviar() }
+                if conversas.respondendoAqui {
+                    Button("Parar") { conversas.parar() }.keyboardShortcut(.cancelAction)
+                } else {
+                    Button("Enviar") { conversas.enviar() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!conversas.podeEnviar)
+                        .help(conversas.respondendo ? "Outra conversa está recebendo uma resposta" : "Enter envia, Option+Enter pula linha")
+                }
+            }
+        }
+        .padding(12)
+    }
+}
+
+private struct MensagemView: View {
+    let painel: Painel
+    let conversas: Conversas
+    let chat: Chat
+    let mensagem: Mensagem
+
+    var body: some View {
+        if mensagem.autor == .voce {
+            Text(mensagem.texto)
+                .textSelection(.enabled)
+                .padding(10)
+                .background(.tint.opacity(0.14), in: .rect(cornerRadius: 10))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 60)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto, comLinks: !chat.leuPessoal) }
+                ForEach(mensagem.propostas) { proposta in
+                    PropostaView(painel: painel, conversas: conversas, proposta: proposta)
+                }
+                if !mensagem.fontes.isEmpty { FontesCitadas(fontes: mensagem.fontes) }
+                if let aviso = mensagem.aviso {
+                    Label(aviso, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private struct FontesCitadas: View {
+    let fontes: [Fonte]
+
+    var body: some View {
+        DisclosureGroup(fontes.count == 1 ? "1 fonte" : "\(fontes.count) fontes") {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(fontes) { fonte in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("[\(fonte.numero)] \(fonte.titulo)").lineLimit(1)
+                        Text("\(fonte.tipo.rawValue) · \(fonte.data.formatted(date: .numeric, time: .omitted)) · \(fonte.origem)")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+        }
+        .font(.caption)
+    }
+}
+
+/// Nada acontece até você clicar em "Criar tarefa", e o que vale é o texto que está no cartão.
+private struct PropostaView: View {
+    let painel: Painel
+    let conversas: Conversas
+    let proposta: Proposta
+    @State private var titulo: String
+    @State private var instrucoes: String
+
+    init(painel: Painel, conversas: Conversas, proposta: Proposta) {
+        self.painel = painel
+        self.conversas = conversas
+        self.proposta = proposta
+        titulo = proposta.titulo
+        instrucoes = proposta.instrucoes
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Tarefa em \(proposta.repositorio.description)", systemImage: "hammer").font(.caption).foregroundStyle(.secondary)
+            switch proposta.situacao {
+            case .aguardando: rascunho
+            case .criada:
+                Text(proposta.titulo).font(.callout.weight(.medium))
+                andamento.font(.callout)
+            case .descartada:
+                Text(proposta.titulo).font(.callout).strikethrough().foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+    }
+
+    @ViewBuilder private var rascunho: some View {
+        TextField("Título", text: $titulo).textFieldStyle(.roundedBorder)
+        TextField("O que o agente deve fazer", text: $instrucoes, axis: .vertical).textFieldStyle(.roundedBorder).lineLimit(3...14)
+        Text("O título vira o nome do pull request, que qualquer pessoa vê se o repositório for público.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        HStack {
+            Button("Criar tarefa") { conversas.confirmar(proposta, titulo: titulo, instrucoes: instrucoes) }.buttonStyle(.borderedProminent)
+            Button("Descartar") { conversas.descartar(proposta) }
+        }
+        .controlSize(.small)
+    }
+
+    /// O que o agente diz da tarefa agora, não o que se sabia ao criá-la.
+    @ViewBuilder private var andamento: some View {
+        let estado = painel.estado
+        let id = proposta.evento.id
+        if estado.emAndamento?.id == id {
+            Label("O agente está trabalhando nela", systemImage: "gearshape.2")
+        } else if estado.fila.contains(where: { $0.id == id }) {
+            Label("Na fila" + (painel.espera.map { ": \($0)" } ?? ""), systemImage: "clock")
+        } else if let registro = estado.historico.first(where: { $0.evento.id == id }) {
+            HStack {
+                switch registro.situacao {
+                case .publicado: Label("Pronta", systemImage: "checkmark.circle").foregroundStyle(.green)
+                case .falhou: Label("Não deu certo", systemImage: "xmark.circle").foregroundStyle(.red)
+                case .desfeito: Label("Desfeita", systemImage: "arrow.uturn.backward.circle")
+                case .semMudanca, .avisado, .ignorado: Label("Terminou sem mudar nada", systemImage: "magnifyingglass.circle")
+                }
+                if let pr = registro.pullRequest, let url = URL(string: pr.url) { Link("PR #\(pr.numero)", destination: url) }
+            }
+            Text(registro.detalhe).font(.caption).foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled)
+        } else {
+            Label("Tarefa criada", systemImage: "checkmark")
+        }
+    }
+}
+#endif

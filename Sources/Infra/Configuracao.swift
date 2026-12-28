@@ -87,6 +87,15 @@ public struct Configuracao: Codable, Sendable {
         }
     }
 
+    public var chats: ChatsEmArquivo { ChatsEmArquivo(pasta: Self.pasta.appendingPathComponent("chats")) }
+
+    /// O motor das conversas pede uma pasta. Esta fica vazia, e nenhuma ferramenta do chat a alcança.
+    public static func pastaDoChat() throws -> URL {
+        let pasta = temporarios.appendingPathComponent("chat")
+        try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+        return pasta
+    }
+
     /// O sandbox bloqueia ~/.npm e ~/.npmrc. Sem cache próprio, `npm ci` falha.
     private static var npm: URL {
         let pasta = temporarios.appendingPathComponent("npm")
@@ -102,11 +111,16 @@ public struct Configuracao: Codable, Sendable {
         return ambiente
     }
 
-    public var motor: MotorACP {
+    public var motor: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log") }
+
+    /// Sem o teto do plano, que existe para o agente não gastar a cota sozinho. No chat, quem pede é você.
+    public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log") }
+
+    private func motor(usoMaximo: Double, log: String) -> MotorACP {
         MotorACP(.init(
             executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente,
-            modelo: modelo, usoMaximo: usoMaximoDoPlano, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
-            pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent("adaptador.log")
+            modelo: modelo, usoMaximo: usoMaximo, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
+            pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent(log)
         ))
     }
 

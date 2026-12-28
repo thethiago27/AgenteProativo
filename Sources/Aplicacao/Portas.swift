@@ -48,6 +48,38 @@ public protocol MotorDeSubagentes: MotorDeAgente {
     func livres(_ modelos: [String]) async -> [String]
 }
 
+/// O que chega enquanto o Claude responde numa conversa.
+public enum Novidade: Hashable, Sendable {
+    case texto(String)
+    /// Começou a usar uma ferramenta, pelo nome curto.
+    case ferramenta(String)
+}
+
+/// A sessão não existe mais: o processo caiu ou foi encerrado. Abra outra e conte de novo o que foi dito.
+public struct SessaoPerdida: Error, Hashable, CustomStringConvertible {
+    public let description = "O Claude caiu. Mande de novo."
+    public init() {}
+}
+
+/// Uma conversa de várias mensagens. O modelo só alcança as ferramentas entregues ao abrir.
+public protocol MotorDeConversa: Sendable {
+    /// Devolve o id da sessão, que vale até `fechar` ou `encerrar`.
+    func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat) async throws -> String
+    /// Volta quando a resposta termina. Cancelar a tarefa interrompe a resposta, e a sessão continua valendo.
+    func dizer(_ texto: String, em sessao: String, aoReceber: @escaping @Sendable (Novidade) -> Void) async throws
+    func fechar(_ sessao: String) async
+    /// Solta o processo. Todas as sessões se perdem.
+    func encerrar() async
+}
+
+/// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
+public protocol FerramentasDoChat: Sendable {
+    func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String
+    func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String
+    func verAgente() async throws -> String
+    func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String
+}
+
 public struct Parecer: Hashable, Sendable {
     public let modelo: String
     /// De 0 a 1.

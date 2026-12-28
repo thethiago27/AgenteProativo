@@ -1,0 +1,125 @@
+import Foundation
+
+/// De onde saiu algo que o Claude citou. O trecho em si não é guardado: o índice já o tem.
+public struct Fonte: Codable, Hashable, Identifiable, Sendable {
+    /// Único na conversa inteira.
+    public let numero: Int
+    public let tipo: TipoDeTrecho
+    public let titulo: String
+    public let escopo: String
+    public let data: Date
+    public let origem: String
+
+    public var id: Int { numero }
+
+    public init(numero: Int, trecho: Trecho) {
+        self.numero = numero
+        tipo = trecho.tipo
+        titulo = trecho.titulo
+        escopo = trecho.escopo
+        data = trecho.data
+        origem = trecho.origem
+    }
+}
+
+/// Uma tarefa que o Claude sugeriu numa conversa. Não faz nada até você confirmar.
+public struct Proposta: Codable, Hashable, Identifiable, Sendable {
+    public enum Situacao: String, Codable, Sendable {
+        case aguardando, criada, descartada
+    }
+
+    /// O título vira a mensagem do commit e o título do PR.
+    public static let maximoDoTitulo = 120
+    public static let maximoDasInstrucoes = 8_000
+
+    public let id: UUID
+    public let repositorio: Repositorio
+    public var titulo: String
+    public var instrucoes: String
+    public var situacao = Situacao.aguardando
+
+    /// Nulo se faltar algo ou passar do tamanho.
+    public init?(id: UUID = UUID(), repositorio: Repositorio, titulo: String, instrucoes: String) {
+        let titulo = titulo.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let instrucoes = instrucoes.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !titulo.isEmpty, titulo.count <= Self.maximoDoTitulo, !instrucoes.isEmpty, instrucoes.count <= Self.maximoDasInstrucoes
+        else { return nil }
+        self.id = id
+        self.repositorio = repositorio
+        self.titulo = titulo
+        self.instrucoes = instrucoes
+    }
+
+    /// O mesmo para a mesma proposta: confirmar duas vezes não cria duas tarefas.
+    public var evento: Evento {
+        let id = "pedido:\(id.uuidString)"
+        return Evento(
+            id: id, assunto: id, repositorio: repositorio, tipo: .pedido, titulo: titulo, detalhe: instrucoes, url: "", autorConfiavel: true
+        )
+    }
+}
+
+public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
+    public enum Autor: String, Codable, Sendable {
+        case voce, claude
+    }
+
+    public let id: UUID
+    public let autor: Autor
+    public var texto: String
+    public let quando: Date
+    /// As que o texto cita.
+    public var fontes: [Fonte] = []
+    public var propostas: [Proposta] = []
+    /// Por que a resposta não chegou ao fim. Nulo quando chegou.
+    public var aviso: String?
+
+    public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
+        self.id = id
+        self.autor = autor
+        self.texto = texto
+        self.quando = quando
+    }
+}
+
+public struct Chat: Codable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    public let criado: Date
+    public var mensagens: [Mensagem] = []
+    /// O Claude já recebeu e-mail ou agenda aqui. Daí em diante a conversa não cria tarefas, e isso não volta atrás.
+    public private(set) var leuPessoal = false
+    /// Quantas fontes já foram numeradas.
+    public private(set) var numeradas = 0
+
+    public init(id: UUID = UUID(), criado: Date) {
+        self.id = id
+        self.criado = criado
+    }
+
+    public var atualizado: Date { mensagens.last?.quando ?? criado }
+
+    public var titulo: String {
+        let linha = mensagens.first?.texto.split(whereSeparator: \.isNewline).first ?? "Nova conversa"
+        return linha.count > 60 ? linha.prefix(60) + "…" : String(linha)
+    }
+
+    public mutating func marcarPessoal() { leuPessoal = true }
+
+    public mutating func numerar(_ achados: [Achado]) -> [Fonte] {
+        let primeiro = numeradas + 1
+        numeradas += achados.count
+        return achados.enumerated().map { Fonte(numero: primeiro + $0, trecho: $1.trecho) }
+    }
+}
+
+public enum Citacoes {
+    private static let expressao = try! NSRegularExpression(pattern: #"\[(\d{1,5}(?:\s*[,;]\s*\d{1,5})*)\]"#)
+
+    /// Os números citados como `[2]` ou `[2, 5]`.
+    public static func em(_ texto: String) -> Set<Int> {
+        let achados = expressao.matches(in: texto, range: NSRange(texto.startIndex..., in: texto))
+        return Set(achados.flatMap { achado in
+            Range(achado.range(at: 1), in: texto).map { texto[$0].split { !$0.isNumber }.compactMap { Int($0) } } ?? []
+        })
+    }
+}

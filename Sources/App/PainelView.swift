@@ -22,14 +22,16 @@ struct PainelView: View {
             historico
             Divider()
             HStack {
-                Text(painel.conhecimento)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                Button("Conversar…") { abrir("conversar") }
+                Button("Perguntar…") { abrir("perguntar") }
                 Spacer()
-                Button("Fontes…") { abrir("fontes") }.controlSize(.small)
-                Button("Perguntar…") { abrir("perguntar") }.controlSize(.small)
+                Button("Fontes…") { abrir("fontes") }
             }
+            .controlSize(.small)
+            Text(painel.conhecimento)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
             rodape
         }
         .padding(14)

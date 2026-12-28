@@ -1,0 +1,88 @@
+#if os(macOS)
+import Aplicacao
+import Dominio
+import Foundation
+import Observation
+
+/// Liga o chat à janela. Quem decide o que pode é o `Atendente`.
+@MainActor @Observable
+final class Conversas {
+    private(set) var retrato = Atendente.Retrato()
+    /// Nulo é uma conversa que ainda não começou.
+    var escolhida: Chat.ID?
+    var rascunho = ""
+
+    private var atendente: Atendente?
+    private var resposta: Task<Void, Never>?
+    private var descanso: Task<Void, Never>?
+    private var janelaAberta = false
+
+    /// Parado por este tempo, o processo do Claude é solto. A mensagem seguinte abre outro.
+    private static let ocioso = Duration.seconds(600)
+
+    /// Falso enquanto o app não está configurado.
+    var pronto: Bool { atendente != nil }
+    var chat: Chat? { escolhida.flatMap { id in retrato.chats.first { $0.id == id } } }
+    var respondendo: Bool { retrato.respondendo != nil }
+    /// A resposta é da conversa que está na tela?
+    var respondendoAqui: Bool { respondendo && retrato.respondendo == escolhida }
+    var podeEnviar: Bool { pronto && !respondendo && rascunho.contains { !$0.isWhitespace } }
+
+    func ligar(_ atendente: Atendente) {
+        self.atendente = atendente
+        Task { for await novo in atendente.mudancas { retrato = novo } }
+    }
+
+    func enviar() {
+        guard podeEnviar, let atendente else { return }
+        let (texto, id) = (rascunho, escolhida ?? UUID())
+        rascunho = ""
+        escolhida = id
+        // Antes do primeiro retrato, para um segundo Enter não mandar de novo.
+        retrato.respondendo = id
+        descanso?.cancel()
+        resposta = Task {
+            await atendente.enviar(texto, em: id)
+            soltarDepois()
+        }
+    }
+
+    func parar() { resposta?.cancel() }
+
+    func apagar(_ id: Chat.ID) {
+        if escolhida == id { escolhida = nil }
+        Task { await atendente?.apagar(id) }
+    }
+
+    func confirmar(_ proposta: Proposta, titulo: String, instrucoes: String) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.confirmar(proposta.id, em: id, titulo: titulo, instrucoes: instrucoes) }
+    }
+
+    func descartar(_ proposta: Proposta) {
+        guard let id = escolhida else { return }
+        Task { await atendente?.descartar(proposta.id, em: id) }
+    }
+
+    func janela(aberta: Bool) {
+        janelaAberta = aberta
+        // Uma resposta em andamento termina e fica guardada.
+        if !aberta, !respondendo { soltarDepois() }
+    }
+
+    func encerrar() async {
+        parar()
+        await resposta?.value
+        await atendente?.encerrar()
+    }
+
+    private func soltarDepois() {
+        descanso?.cancel()
+        let espera = janelaAberta ? Self.ocioso : .zero
+        descanso = Task {
+            try? await Task.sleep(for: espera)
+            if !Task.isCancelled { await atendente?.descansar() }
+        }
+    }
+}
+#endif

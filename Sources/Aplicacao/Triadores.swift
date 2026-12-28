@@ -8,6 +8,7 @@ public struct TriadorPorRegras: Triador {
         switch evento.tipo {
         case .ciFalhou: Triagem(motivo: "CI quebrado.", decisao: .agir)
         case .dependenciaVulneravel: Triagem(motivo: "Vulnerabilidade com correção disponível.", decisao: .agir)
+        case .pedido: Triagem(motivo: "Você pediu.", decisao: .agir)
         case .issue: Triagem(motivo: "Issue nova. Sem triagem por modelo, prefiro avisar.", decisao: .avisar)
         }
     }

@@ -133,10 +133,7 @@ do {
     case "mcp":
         let ajustes = (try? Configuracao.carregar())?.conhecimento
         let projetos = ProjetosLocais(excluidas: ajustes?.pastasExcluidas ?? [])
-        await ServidorMCP(buscador: BuscaSobDemanda(pastasExcluidas: ajustes?.pastasExcluidas ?? [])) { projeto in
-            // Caminho vira o repositório dele; `dono/repo` já é o escopo.
-            projeto.hasPrefix("/") ? await projetos.escopo(de: URL(fileURLWithPath: projeto)) : projeto.lowercased()
-        }.rodar()
+        await ServidorMCP(buscador: BuscaSobDemanda(pastasExcluidas: ajustes?.pastasExcluidas ?? [])) { await projetos.escopo(citado: $0) }.rodar()
     case "buscar" where argumentos.count > 1: try await buscar(Array(argumentos.dropFirst()))
     case "avaliar":
         let arquivo = argumentos.count > 1 ? URL(fileURLWithPath: argumentos[1]) : ConhecimentoLocal.pasta.appendingPathComponent("avaliacao.json")

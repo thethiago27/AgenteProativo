@@ -130,8 +130,7 @@ struct PerguntarView: View {
 
     @ViewBuilder private func resposta(sobre quantos: Int) -> some View {
         if let resposta = pergunta.resposta {
-            Text(Self.formatada(resposta, comLinks: pergunta.onde == .trabalho))
-                .textSelection(.enabled)
+            TextoDoClaude(texto: resposta, comLinks: pergunta.onde == .trabalho)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.tint.opacity(0.1), in: .rect(cornerRadius: 8))
@@ -145,14 +144,6 @@ struct PerguntarView: View {
                     .foregroundStyle(.secondary)
             }
         }
-    }
-
-    /// Um e-mail mal-intencionado poderia fazer a resposta trazer um link que leva dados no endereço.
-    private static func formatada(_ texto: String, comLinks: Bool) -> AttributedString {
-        let opcoes = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var formatada = (try? AttributedString(markdown: texto, options: opcoes)) ?? AttributedString(texto)
-        if !comLinks { formatada.link = nil }
-        return formatada
     }
 }
 

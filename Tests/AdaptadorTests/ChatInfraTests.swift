@@ -1,0 +1,88 @@
+import Aplicacao
+import Dominio
+import Foundation
+import Synchronization
+import Testing
+@testable import Infra
+
+@Suite struct ChatInfraTests {
+    private final class Ferramentas: FerramentasDoChat {
+        let chamadas = Mutex<[String]>([])
+        private func anotar(_ chamada: String) -> String {
+            chamadas.withLock { $0.append(chamada) }
+            return "ok"
+        }
+        func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
+            anotar("memoria \(pergunta) \(projeto ?? "-") \(limite.map(String.init) ?? "-")")
+        }
+        func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String {
+            anotar("pessoal \(pergunta) \(periodo == nil ? "-" : "com periodo")")
+        }
+        func verAgente() async throws -> String { anotar("agente") }
+        func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String {
+            anotar("tarefa \(repositorio) \(titulo) \(instrucoes)")
+        }
+    }
+
+    private func comPasta(_ corpo: (URL) throws -> Void) throws {
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        try corpo(pasta)
+    }
+
+    @Test func aConversaVoltaIgualESohVoceAbreAPasta() throws {
+        try comPasta { pasta in
+            let arquivo = ChatsEmArquivo(pasta: pasta)
+            #expect(try arquivo.listar().chats.isEmpty)
+
+            var chat = Chat(id: UUID(), criado: Date(timeIntervalSince1970: 1_000))
+            chat.marcarPessoal()
+            try arquivo.salvar(chat)
+
+            let lido = try #require(try arquivo.listar().chats.first)
+            #expect(lido == chat)
+            #expect(lido.leuPessoal)
+            let modo = try FileManager.default.attributesOfItem(atPath: pasta.path)[.posixPermissions] as? Int
+            #expect(modo == 0o700)
+
+            try arquivo.apagar(chat.id)
+            try arquivo.apagar(chat.id)
+            #expect(try arquivo.listar().chats.isEmpty)
+        }
+    }
+
+    @Test func umArquivoEstragadoNaoEscondeAsOutrasConversas() throws {
+        try comPasta { pasta in
+            let arquivo = ChatsEmArquivo(pasta: pasta)
+            let chat = Chat(id: UUID(), criado: .now)
+            try arquivo.salvar(chat)
+            try Data("{".utf8).write(to: pasta.appendingPathComponent("ruim.json"))
+
+            let lista = try arquivo.listar()
+            #expect(lista.chats.map(\.id) == [chat.id])
+            #expect(lista.ilegiveis == ["ruim.json"])
+        }
+    }
+
+    @Test func asTarefasNaoLeemAsConversas() {
+        #expect(PastasProtegidas.lista.contains("~/Library/Application Support/AgenteProativo/chats"))
+    }
+
+    @Test func traduzOsPedidosDoClaude() async {
+        let ferramentas = Ferramentas()
+        let servidor = ServidorDoChat(ferramentas: ferramentas)
+        func erro(_ nome: String, _ argumentos: JSON) async -> Bool {
+            let resposta = await servidor.responder("tools/call", ["name": .texto(nome), "arguments": argumentos])
+            return resposta["result"]["isError"] == .logico(true) || resposta["error"]["code"].comoNumero != nil
+        }
+
+        // Um número absurdo não pode encerrar o app.
+        #expect(await !erro("buscar_memoria", ["pergunta": " deploy ", "projeto": "", "limite": .numero(1e300)]))
+        #expect(await !erro("buscar_pessoal", ["pergunta": "dentista", "de": "2026-12-01", "ate": "2026-12-31"]))
+        #expect(await !erro("propor_tarefa", ["repositorio": "dono/site", "titulo": "Rodapé", "instrucoes": "Troque o ano"]))
+        #expect(await erro("buscar_memoria", ["pergunta": "  "]))
+        #expect(await erro("buscar_pessoal", ["pergunta": "dentista", "de": "ontem"]))
+        #expect(await erro("Bash", ["command": "ls"]))
+        #expect(ferramentas.chamadas.withLock { $0 } == ["memoria deploy - 10", "pessoal dentista com periodo", "tarefa dono/site Rodapé Troque o ano"])
+    }
+}

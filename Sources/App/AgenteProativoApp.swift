@@ -14,7 +14,14 @@ struct AgenteProativoApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        // Só abre quando pedida: o app continua sendo de barra de menu.
+        // Só abrem quando pedidas: o app continua sendo de barra de menu.
+        Window("Conversar", id: "conversar") {
+            ConversarView(painel: painel, conversas: painel.conversas)
+        }
+        .defaultSize(width: 860, height: 640)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         Window("Perguntar à memória", id: "perguntar") {
             PerguntarView(pergunta: pergunta)
         }

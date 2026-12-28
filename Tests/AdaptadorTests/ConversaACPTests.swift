@@ -1,0 +1,201 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Aplicacao
+@testable import Dominio
+@testable import Infra
+
+private let ambiente = ProcessInfo.processInfo.environment
+private let adaptador = ambiente["AGENTE_ADAPTADOR"]
+private let node = ambiente["AGENTE_NODE"] ?? "/usr/local/bin/node"
+
+/// O chat inteiro, do `Atendente` ao Claude Code real, contra um modelo falso. Roda em `scripts/testar-adaptador.sh`.
+/// Cada teste tem a sua porta e a sua pasta, então rodam juntos.
+@Suite(.enabled(if: adaptador != nil, "Defina AGENTE_ADAPTADOR"))
+struct ConversaACPTests {
+    private final class Buscador_: Buscador {
+        func buscar(_ pergunta: String, filtro: Filtro, limite: Int) async throws -> [Achado] {
+            let pessoal = filtro.tipos == TipoDeTrecho.pessoais
+            return [Achado(trecho: Trecho(
+                tipo: pessoal ? .email : .memoria, titulo: "Deploy", texto: pessoal ? "consulta às 15h" : "use o wrangler", escopo: "dono/site",
+                etiquetas: [], data: Date(timeIntervalSince1970: 0), origem: "/notas/deploy.md"
+            ), pontuacao: 1, posicaoPorSentido: 1, posicaoPorPalavra: 1)]
+        }
+    }
+
+    private final class Cena {
+        let casa: URL
+        let motor: MotorACP
+        let atendente: Atendente
+        private let servidor = Process()
+
+        init(_ roteiro: [Any]) async throws {
+            casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
+            let pasta = casa.appendingPathComponent("chat")
+            try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
+            let porta = Int.random(in: 20_000..<60_000)
+            servidor.executableURL = URL(fileURLWithPath: node)
+            servidor.arguments = [
+                URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("servidor-falso.mjs").path, "\(porta)",
+                String(decoding: try JSONSerialization.data(withJSONObject: roteiro), as: UTF8.self), casa.path + "/diario.jsonl",
+            ]
+            try servidor.run()
+            try await Task.sleep(for: .seconds(1))
+            motor = MotorACP(.init(
+                executavel: URL(fileURLWithPath: node), argumentos: [adaptador!],
+                ambiente: [
+                    "PATH": (node as NSString).deletingLastPathComponent + ":/usr/bin:/bin", "HOME": casa.path,
+                    "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(porta)", "ANTHROPIC_API_KEY": "teste",
+                ],
+                modelo: "claude-haiku-5-5", exigirAssinatura: false, tolerancia: .seconds(2)
+            ))
+            let tarefas = Tarefas()
+            self.caixa = tarefas
+            atendente = Atendente(
+                motor: motor, buscador: Buscador_(), arquivo: ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")),
+                repositorios: [Repositorio("dono/site")!], pasta: pasta, estadoDoAgente: { Estado() },
+                criarTarefa: { evento in tarefas.lista.withLock { $0.append(evento) } }, prazo: .seconds(60)
+            )
+        }
+
+        final class Tarefas: Sendable { let lista = Mutex<[Evento]>([]) }
+        let caixa: Tarefas
+
+        var diario: [JSON] {
+            let linhas = (try? String(contentsOf: casa.appendingPathComponent("diario.jsonl"), encoding: .utf8)) ?? ""
+            return linhas.split(separator: "\n").compactMap { try? JSONDecoder().decode(JSON.self, from: Data($0.utf8)) }
+                .filter { $0["ferramentas"].comoLista.contains("mcp__chat__buscar_memoria") }
+        }
+
+        func chat(_ id: Chat.ID) throws -> Chat {
+            try #require(try ChatsEmArquivo(pasta: casa.appendingPathComponent("chats")).listar().chats.first { $0.id == id })
+        }
+
+        func encerrar() async {
+            await atendente.encerrar()
+            servidor.terminate()
+            // O Claude Code ainda grava um log depois de encerrado e recria a pasta.
+            for _ in 0..<5 {
+                try? FileManager.default.removeItem(at: casa)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            try? FileManager.default.removeItem(at: casa)
+        }
+    }
+
+    private func comCena(_ roteiro: [Any], _ corpo: (Cena) async throws -> Void) async throws {
+        let cena = try await Cena(roteiro)
+        do { try await corpo(cena) } catch { await cena.encerrar(); throw error }
+        await cena.encerrar()
+    }
+
+    @Test func aConversaContinuaComAsQuatroFerramentasENadaMais() async throws {
+        try await comCena([
+            ["mcp__chat__buscar_memoria", ["pergunta": "deploy"]], "Use o wrangler [1].",
+            ["Bash", ["command": "echo x > /tmp/x", "description": "t"]], "Não deu.",
+        ]) { cena in
+            let id = UUID()
+            await cena.atendente.enviar("como publico o site?", em: id)
+            await cena.atendente.enviar("tem certeza?", em: id)
+
+            let chat = try cena.chat(id)
+            #expect(chat.mensagens.map(\.texto) == ["como publico o site?", "Use o wrangler [1].", "tem certeza?", "Não deu."])
+            #expect(chat.mensagens.compactMap(\.aviso) == [])
+            #expect(chat.mensagens[1].fontes.map(\.origem) == ["/notas/deploy.md"])
+
+            let diario = cena.diario
+            #expect(diario.count == 4)
+            for pedido in diario {
+                // O marcador é do Claude Code e não faz nada: só reserva o lugar da busca de ferramentas.
+                let oferecidas = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"])
+                #expect(oferecidas == ServidorDoChat.ferramentas)
+                #expect(pedido["sistema"].comoTexto?.contains("Você é o assistente do Agente Proativo") == true)
+            }
+            #expect(diario[1]["devolvidos"].comoTexto?.contains("use o wrangler") == true)
+            #expect(diario[2]["mensagens"].comoTexto?.contains("como publico o site?") == true)
+            #expect(diario[2]["mensagens"].comoTexto?.contains("Use o wrangler [1].") == true)
+            #expect(diario[3]["devolvidos"].comoTexto?.contains("No such tool available") == true)
+
+            // Nada da conversa fica no Claude Code.
+            let copias = FileManager.default.enumerator(at: cena.casa.appendingPathComponent(".claude"), includingPropertiesForKeys: nil)?
+                .compactMap { $0 as? URL }.filter { $0.pathExtension == "jsonl" } ?? []
+            let vazaram = copias.filter { ((try? String(contentsOf: $0, encoding: .utf8)) ?? "").contains("publico") }
+            #expect(vazaram.isEmpty, "\(vazaram)")
+        }
+    }
+
+    @Test func depoisDoEmailNaoHaTarefa() async throws {
+        let proposta = ["repositorio": "dono/site", "titulo": "Corrige o rodapé", "instrucoes": "arrume"]
+        try await comCena([
+            ["mcp__chat__propor_tarefa", proposta], "Propus.",
+            ["mcp__chat__buscar_pessoal", ["pergunta": "agenda"]], ["mcp__chat__propor_tarefa", proposta], "Consulta às 15h [1].",
+        ]) { cena in
+            let id = UUID()
+            await cena.atendente.enviar("arruma o rodapé", em: id)
+            await cena.atendente.enviar("e o que tenho hoje?", em: id)
+
+            let chat = try cena.chat(id)
+            #expect(chat.leuPessoal)
+            #expect(chat.mensagens.flatMap(\.propostas).map(\.titulo) == ["Corrige o rodapé"])
+            #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("não pode mais criar tarefas") == true)
+            #expect(cena.caixa.lista.withLock { $0.isEmpty })
+        }
+    }
+
+    @Test func oTextoChegaAosPoucosEPararNaoMataAConversa() async throws {
+        let longa = (1...200).map { "p\($0)" }.joined(separator: " ")
+        try await comCena(["Oi.", ["texto": longa, "pausa": 50] as [String: Any], "Continuo aqui."]) { cena in
+            let id = UUID()
+            await cena.atendente.enviar("oi", em: id)
+
+            let resposta = Task { [atendente = cena.atendente] in await atendente.enviar("conte", em: id) }
+            var parciais: Set<String> = []
+            for await retrato in cena.atendente.mudancas {
+                guard retrato.respondendo == id, let texto = retrato.chats.first?.mensagens.last?.texto, texto.hasPrefix("p1") else { continue }
+                parciais.insert(texto)
+                if parciais.count == 5 { break }
+            }
+            resposta.cancel()
+            await resposta.value
+            let parada = try #require(try cena.chat(id).mensagens.last)
+            #expect(parada.aviso == "Interrompida.")
+            #expect(parada.texto.hasPrefix("p1 p2") && !parada.texto.contains("p200"))
+
+            // O motor derruba quem não obedece dentro da tolerância. Esta obedeceu e tem de continuar viva depois dela.
+            try await Task.sleep(for: .seconds(4))
+            await cena.atendente.enviar("e agora?", em: id)
+            #expect(try cena.chat(id).mensagens.last?.texto == "Continuo aqui.")
+            let ultimo = cena.diario.last?["mensagens"].comoTexto
+            #expect(ultimo?.contains("conte") == true)
+            // A sessão é a mesma: nada foi recontado.
+            #expect(ultimo?.contains("<conversa>") == false)
+        }
+    }
+
+    @Test func retomaDepoisDeSoltarOProcesso() async throws {
+        try await comCena([["mcp__chat__buscar_memoria", ["pergunta": "a"]], "Um [1].", ["mcp__chat__buscar_memoria", ["pergunta": "b"]], "Dois [1][2]."]) { cena in
+            let id = UUID()
+            await cena.atendente.enviar("primeira", em: id)
+            await cena.atendente.descansar()
+            await cena.atendente.enviar("segunda", em: id)
+
+            #expect(try cena.chat(id).mensagens.last?.fontes.map(\.numero) == [1, 2])
+            let ultimo = try #require(cena.diario.last)
+            #expect(ultimo["mensagens"].comoTexto?.contains("Pessoa: primeira") == true)
+            #expect(ultimo["devolvidos"].comoTexto?.contains("[2] memoria") == true)
+        }
+    }
+
+    /// Se o limite de voltas contasse pela conversa toda, ela morreria no meio.
+    @Test func oLimiteDeVoltasEhPorMensagem() async throws {
+        let quantas = 85
+        try await comCena((1...quantas).map { "r\($0)" }) { cena in
+            let id = UUID()
+            for numero in 1...quantas { await cena.atendente.enviar("m\(numero)", em: id) }
+            let chat = try cena.chat(id)
+            #expect(chat.mensagens.compactMap(\.aviso) == [])
+            #expect(chat.mensagens.last?.texto == "r\(quantas)")
+            #expect(cena.diario.last?["mensagens"].comoTexto?.contains("<conversa>") == false)
+        }
+    }
+}

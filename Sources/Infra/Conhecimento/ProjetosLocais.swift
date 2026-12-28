@@ -76,6 +76,11 @@ public struct ProjetosLocais: Sendable {
         return endereco.flatMap(Self.repositorio)?.description.lowercased() ?? pasta.path
     }
 
+    /// O que um assistente informou como projeto: um caminho vira o repositório dele, e `dono/repo` já é o escopo.
+    public func escopo(citado projeto: String) async -> String {
+        projeto.hasPrefix("/") ? await escopo(de: URL(fileURLWithPath: projeto)) : projeto.lowercased()
+    }
+
     static func repositorio(de endereco: String) -> Repositorio? {
         var texto = endereco.trimmingCharacters(in: .whitespacesAndNewlines)
         if texto.hasSuffix("/") { texto.removeLast() }

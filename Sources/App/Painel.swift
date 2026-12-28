@@ -33,7 +33,9 @@ final class Painel {
     private(set) var conectando = false
     private(set) var desconectando = false
     private(set) var erroDoGmail: String?
+    let conversas = Conversas()
 
+    private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
     private var aprovacoes: FilaDeAprovacoes?
     private var motor: MotorACP?
@@ -52,6 +54,14 @@ final class Painel {
         if !pedidos.isEmpty { return "hand.raised.fill" }
         if estado.pausa != nil || erro != nil { return "exclamationmark.triangle" }
         return estado.emAndamento == nil ? "circle.dotted" : "gearshape.2.fill"
+    }
+
+    /// Por que a fila não anda agora. Nulo se ela pode andar.
+    var espera: String? {
+        if let pausa = estado.pausa { return "o agente está parado (\(pausa))" }
+        if let ate = estado.adiadoAte, ate > .now { return "o plano renova \(ate.formatted(.relative(presentation: .named)))" }
+        if estado.inicios.count >= tarefasPorDia { return "o limite de \(tarefasPorDia) tarefas por dia foi atingido" }
+        return nil
     }
 
     init() {
@@ -151,6 +161,7 @@ final class Painel {
 
     func sair() {
         Task {
+            await conversas.encerrar()
             await motor?.encerrar()
             await codex?.encerrar()
             NSApplication.shared.terminate(nil)
@@ -171,6 +182,7 @@ final class Painel {
                     try? await Task.sleep(for: intervalo)
                 }
             }
+            tarefasPorDia = configuracao.limites.tarefasPorDia
             let motor = configuracao.motor
             let codex = configuracao.codex
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
@@ -187,6 +199,18 @@ final class Painel {
             self.codex = codex
             self.aprovacoes = aprovacoes
             self.agente = agente
+            let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+            conversas.ligar(Atendente(
+                // Motor próprio: não disputa a conexão com uma tarefa do agente.
+                motor: configuracao.motorDoChat, buscador: BuscaSobDemanda(pastasExcluidas: excluidas), arquivo: configuracao.chats,
+                repositorios: configuracao.repositorios, pasta: try Configuracao.pastaDoChat(),
+                escopo: { await ProjetosLocais(excluidas: excluidas).escopo(citado: $0) },
+                estadoDoAgente: { await agente.estado },
+                criarTarefa: { evento in
+                    try await agente.pedir(evento)
+                    Task { @MainActor in await self.passar() }
+                }
+            ))
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
             Task {

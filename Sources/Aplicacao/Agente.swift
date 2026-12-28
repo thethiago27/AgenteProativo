@@ -246,6 +246,14 @@ public actor Agente {
 
     // MARK: Controles
 
+    /// Põe na fila o que você confirmou, sem triagem. Daí em diante vale tudo que vale para qualquer tarefa.
+    public func pedir(_ evento: Evento) throws {
+        let conhecidos = estado.fila.map(\.id) + estado.historico.map(\.evento.id) + [estado.emAndamento?.id].compactMap(\.self)
+        guard !conhecidos.contains(evento.id) else { return }
+        estado.fila.append(evento)
+        try persistir()
+    }
+
     public func pausar() throws {
         estado.pausa = "Pausado por você"
         try persistir()

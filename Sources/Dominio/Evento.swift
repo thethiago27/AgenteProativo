@@ -39,6 +39,8 @@ extension Repositorio: Codable {
 
 public enum TipoDeEvento: String, Codable, Sendable {
     case ciFalhou, issue, dependenciaVulneravel
+    /// Algo que você pediu no app.
+    case pedido
 }
 
 /// Algo que aconteceu no mundo e pode merecer uma ação do agente.
@@ -54,6 +56,7 @@ public struct Evento: Codable, Hashable, Identifiable, Sendable {
     public let tipo: TipoDeEvento
     public let titulo: String
     public let detalhe: String
+    /// Vazio num pedido seu.
     public let url: String
     /// Preenchido quando o problema está num branch do próprio agente.
     public let branchDoAgente: String?

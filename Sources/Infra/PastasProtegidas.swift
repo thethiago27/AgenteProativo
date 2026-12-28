@@ -6,6 +6,8 @@ enum PastasProtegidas {
         // Suas conversas com assistentes e o índice feito delas: código da tarefa não lê.
         "~/.claude", "~/.claude.json", "~/.codex", "~/.kiro",
         "~/Library/Application Support/AgenteProativo/conhecimento",
+        // Suas conversas no app, que podem citar e-mails.
+        "~/Library/Application Support/AgenteProativo/chats",
         // O login do ChatGPT usado pelos subagentes.
         "~/Library/Application Support/AgenteProativo/codex",
         // O que o agente roda é filho deste app e pode herdar a permissão de calendário dele.
