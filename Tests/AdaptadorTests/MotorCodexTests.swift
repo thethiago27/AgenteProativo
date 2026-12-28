@@ -143,7 +143,8 @@ struct MotorCodexTests {
             Self.criar("dentro.txt"),
             Self.criar("@CASA/fora.txt"),
             Self.comando("git push origin main"),
-            "await Promise.all([\(Self.aspas("ls")), \(Self.aspas("rm -rf package.json"))].map((cmd) => tools.exec_command({cmd})))",
+            // Com `Promise.all`, a recusa de um encerra o script, e o Codex às vezes nem chega a pedir o outro.
+            "await Promise.allSettled([\(Self.aspas("ls")), \(Self.aspas("rm -rf package.json"))].map((cmd) => tools.exec_command({cmd})))",
         ], scripts: ["test": "echo ok > testou.txt"], modelo: modelo)
 
         #expect(resultado.resumo == "Resumo final.")
