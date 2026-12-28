@@ -44,6 +44,15 @@ import Testing
         #expect(try configuracao(#","assistente":{}"#).limitesDasRotinas == LimitesDasRotinas(execucoesPorDia: 24))
     }
 
+    @Test func aIniciativaPrecisaDoAssistenteESegueOsAjustes() throws {
+        #expect(try configuracao().ajustesDaIniciativa() == nil)
+        #expect(try configuracao(#","assistente":{}"#).ajustesDaIniciativa() == AjustesDaIniciativa(intervaloEmMinutos: 30, de: "08:00", ate: "20:00", chamadasPorDia: 3))
+        let ligado = try configuracao(#","assistente":{"iniciativa":{"intervaloEmMinutos":60,"de":"09:30","chamadasPorDia":1}}"#)
+        #expect(try ligado.ajustesDaIniciativa() == AjustesDaIniciativa(intervaloEmMinutos: 60, de: "09:30", ate: "20:00", chamadasPorDia: 1))
+        let errado = try configuracao(#","assistente":{"iniciativa":{"ate":"8 da noite"}}"#)
+        #expect(throws: AjustesDaIniciativa.Invalido.self) { try errado.ajustesDaIniciativa() }
+    }
+
     @Test func aListaDeModelosPodeSerTrocada() throws {
         let configuracao = try configuracao(#","subagentes":{"modelos":[{"id":"x","nome":"X","provedor":"gpt","faixa":1,"descricao":"d"}]}"#)
         #expect(configuracao.catalogo.map(\.id) == ["x"])

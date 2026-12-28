@@ -138,11 +138,11 @@ struct ConversaACPTests {
             ["Bash", ["command": "echo x > /tmp/x", "description": "t"]], ["mcp__chat__buscar_memoria", ["pergunta": "deploy"]],
             ["mcp__chat__avisar", ["titulo": "Saiu o Swift 7", "mensagem": "Use o wrangler [1]."]], "Avisei.",
         ]) { cena in
-            let executor = ExecutorDeRotina(
+            let executor = ExecutorDeRotina(preparador: Preparador(
                 motor: cena.motor, consultas: cena.consultas, navegador: Navegador(busca: nil, leitor: LeitorHTTP(), revisor: SemRevisor()),
                 porteiro: Porteiro(politica: PoliticaDoAssistente(casa: cena.casa.path, protegidas: []), aprovador: nil),
                 pasta: cena.casa.appendingPathComponent("chat"), prazo: .seconds(60)
-            )
+            ))
             let rotina = try Rotina(
                 tipo: .alerta, titulo: "Swift 7", objetivo: "Conferir se saiu", cron: ExpressaoCron("0 9 * * *"), umaVez: false,
                 pedido: "me avise quando sair", origem: .pedido, criada: .now
@@ -159,6 +159,54 @@ struct ConversaACPTests {
                 #expect(pedido["sistema"].comoTexto?.contains("está rodando uma rotina que a pessoa agendou") == true)
             }
             #expect(cena.diario.last?["devolvidos"].comoTexto?.contains("No such tool available") == true)
+        }
+    }
+
+    /// A iniciativa inteira: o panorama entra, a chamada sai numa conversa trancada, e a rotina sugerida é só um cartão.
+    @Test func aIniciativaChamaComUmCartaoENadaMais() async throws {
+        try await comCena([
+            ["mcp__chat__criar_rotina", ["tipo": "pesquisa", "titulo": "Notícias da Acme", "texto": "O que saiu", "cron": "0 8 * * 1", "repete": true]],
+            ["mcp__chat__propor_tarefa", ["repositorio": "dono/site", "titulo": "t", "instrucoes": "i"]],
+            ["mcp__chat__avisar", ["titulo": "Preparei um resumo para a reunião", "mensagem": "A pauta está em [1]."]], "Chamei.",
+        ]) { cena in
+            let pasta = cena.casa.appendingPathComponent("app")
+            let rotinas = RotinasEmArquivo(arquivo: pasta.appendingPathComponent("rotinas.json"))
+            let arquivo = IniciativaEmArquivo(arquivo: pasta.appendingPathComponent("iniciativa.json"))
+            var ligada = MemoriaDaIniciativa()
+            ligada.ligada = true
+            try arquivo.salvar(ligada)
+            let email = Trecho(
+                tipo: .email, titulo: "Pauta da Acme", texto: "Falar do contrato", escopo: Escopo.pessoal, etiquetas: ["e-mail"], data: .now, origem: "gmail:1"
+            )
+            let iniciativa = Iniciativa(
+                arquivo: arquivo, ajustes: try AjustesDaIniciativa(de: "00:00", ate: "24:00"),
+                fontes: FontesDoPanorama(
+                    agenda: { [Compromisso(titulo: "Reunião com a Acme", inicio: $0.start.addingTimeInterval(7_200), fim: $0.start.addingTimeInterval(10_800))] },
+                    emails: { _ in [email] }, estado: { Estado() }, arquivos: { _ in [] }, rotinas: { [] }
+                ),
+                preparador: Preparador(
+                    motor: cena.motor, consultas: cena.consultas, navegador: nil,
+                    porteiro: Porteiro(politica: PoliticaDoAssistente(casa: cena.casa.path, protegidas: []), aprovador: nil),
+                    pasta: cena.casa.appendingPathComponent("chat"), prazo: .seconds(60)
+                ),
+                agendador: Agendador(arquivo: rotinas, notificar: { _, _ in true })
+            )
+            await iniciativa.passar { [atendente = cena.atendente] in (try await atendente.chamar($0), true) }
+
+            let memoria = try arquivo.carregar()
+            #expect(memoria.falha == nil, "\(memoria.falha ?? "")")
+            let chat = try cena.chat(try #require(memoria.chamadas.first).conversa)
+            #expect(chat.titulo == "Preparei um resumo para a reunião" && chat.leuPessoal)
+            #expect(chat.mensagens.first?.fontes.map(\.titulo) == ["Pauta da Acme"] && chat.mensagens.first?.rotinas?.map(\.situacao) == [.aguardando])
+            #expect(try rotinas.carregar().isEmpty)
+
+            let esperadas = Set(["buscar_memoria", "buscar_pessoal", "ver_agente", "criar_rotina", "avisar", "nada_novo"].map { "mcp__chat__\($0)" })
+            for pedido in cena.diario {
+                #expect(Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"]) == esperadas)
+                #expect(pedido["sistema"].comoTexto?.contains("como posso ajudar agora?") == true)
+            }
+            #expect(cena.diario.first?["mensagens"].comoTexto?.contains("Reunião com a Acme") == true)
+            #expect(cena.diario.count > 2 && cena.diario[2]["devolvidos"].comoTexto?.contains("No such tool available") == true)
         }
     }
 

@@ -23,11 +23,11 @@ func alerta(
         _ motor: MotorDeConversaFalso, navegador: Navegador? = nil, revisor: RevisorFalso = RevisorFalso(), perfil: PerfilFalso? = nil,
         prazo: Duration = .seconds(5)
     ) -> ExecutorDeRotina {
-        ExecutorDeRotina(
+        ExecutorDeRotina(preparador: Preparador(
             motor: motor, consultas: Consultas(buscador: BuscadorDoChat(), estadoDoAgente: { Estado() }), navegador: navegador,
             porteiro: Porteiro(politica: PoliticaDoAssistente(casa: "/Users/voce", protegidas: ["~/.ssh"]), aprovador: aprovador, revisor: revisor),
-            caderno: perfil.map { Caderno(arquivo: $0) }, pasta: URL(fileURLWithPath: "/tmp"), prazo: prazo, agora: { segundaAs13 }
-        )
+            caderno: perfil.map { Caderno(arquivo: $0) }, pasta: URL(fileURLWithPath: "/tmp"), prazo: prazo
+        ), agora: { segundaAs13 })
     }
 
     /// Chama a ferramenta como o Claude chamaria e guarda o que ele leria, inclusive o erro.
@@ -142,7 +142,7 @@ func alerta(
             await anotar { try await ferramentas.avisar("saiu o swift 7!", "Veja em **swift.org** [2].") }
         }
         let motor = MotorDeConversaFalso([repetir])
-        #expect(try await executor(motor).rodar(rotina) == .nada(motivo: "O aviso seria igual ao último."))
+        #expect(try await executor(motor).rodar(rotina) == .nada(motivo: "O aviso seria igual a um anterior."))
         #expect(lidas.first?.contains("não vai sair") == true)
         // Um texto diferente sai.
         let outro = MotorDeConversaFalso([{ ferramentas, _ in _ = try await ferramentas.avisar("Saiu o Swift 7.1", "Veja em swift.org") }])

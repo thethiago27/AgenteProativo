@@ -77,6 +77,8 @@ public protocol Indice: Sendable {
     func trechos(_ ids: [Int64]) async throws -> [Int64: Trecho]
     /// Os trechos destes tipos com data no período, do mais antigo para o mais novo.
     func noPeriodo(_ periodo: DateInterval, tipos: Set<TipoDeTrecho>, limite: Int) async throws -> [Trecho]
+    /// Os trechos destes tipos com data a partir de `desde`, do mais novo para o mais antigo.
+    func recentes(desde: Date, tipos: Set<TipoDeTrecho>, limite: Int) async throws -> [Trecho]
     func total() async throws -> Int
     /// Para destilar: tudo destas fontes e tipos, do mais novo para o mais antigo.
     func maisNovos(fontes: [String], tipos: Set<TipoDeTrecho>) async throws -> [Trecho]

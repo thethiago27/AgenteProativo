@@ -101,8 +101,9 @@ O objetivo é um assistente que:
 | `BuscaCodex`, `LeitorHTTP` | Infra | fazem a busca e baixam as páginas |
 | `EnderecoDaWeb`, `Pagina` | Dominio | as travas de cada endereço e a conversão da página em texto |
 | `ExpressaoCron`, `Rotina`, `Agendador`, `ExecutorDeRotina` | Dominio, Aplicacao | as rotinas |
-| `Iniciativa`, `Panorama` | Aplicacao | o "como posso ajudar agora?" |
-| Janela "Assistente" | App | abas Perfil, Rotinas e Permissões |
+| `Iniciativa`, `Panorama` | Dominio, Aplicacao | o "como posso ajudar agora?" |
+| `Preparador`, `Preparo` | Aplicacao | a sessão "só preparar" das rotinas e da iniciativa |
+| Janela "Assistente" | App | abas Perfil, Iniciativa, Rotinas e Permissões |
 
 ### O caminho de cada ação
 
@@ -494,12 +495,16 @@ Task 14: Iniciativa
     - os arquivos novos em Downloads e na Mesa, só os nomes;
     - as rotinas ativas;
     - o que você dispensou.
-  - Uma assinatura do panorama mostra se algo mudou desde a última passada.
+  - Cada parte do panorama deixa marcas, e o que não estava nas marcas da passada anterior é novidade. Só as novidades vão para o Claude, menos a agenda, que vai inteira. Uma reunião ganha outra marca quando faltam 2 horas: antes disso pode ser cedo para preparar algo.
+  - Uma parte que falha fica de fora e mantém as marcas que tinha, para não parecer toda nova quando voltar.
   - `Iniciativa` não faz nada fora do horário, quando nada mudou, quando já chamou o número máximo de vezes no dia ou quando o plano está no teto.
-  - Nos outros casos, abre uma sessão no modo "só preparar" com o perfil, o panorama e as ferramentas das rotinas. Ganha ainda `chamar`, `ficar_quieto` e `propor_rotina`, que mostra um cartão.
-  - `chamar` cria uma conversa e notifica com "Abrir" e "Agora não". A conversa fica trancada se o panorama tinha e-mail ou agenda.
-  - "Agora não" grava a dispensa em `iniciativa.json`, protegido, e ela entra nas passadas seguintes.
-  - Painel: um terceiro ciclo e um botão para ligar e desligar a iniciativa. A iniciativa e as rotinas nunca rodam ao mesmo tempo.
+  - Nos outros casos, abre uma sessão no modo "só preparar" com o perfil, o panorama e as ferramentas das rotinas: `avisar` chama, e `nada_novo` fica quieto. `criar_rotina`, nessa sessão, só faz um cartão, que vai junto com a chamada.
+    - `Preparador` abre e encerra a sessão. Saiu do `ExecutorDeRotina`, que agora também o usa.
+    - Para o revisor, a intenção é uma frase fixa: você não escreveu nada, e o que ele leu não pode ir para o Google.
+  - `avisar` cria uma conversa e notifica com "Abrir" e "Agora não". A conversa fica trancada se o panorama tinha e-mail ou agenda.
+  - "Agora não" grava a dispensa em `iniciativa.json`, protegido, e ela entra nas passadas seguintes. O app também barra outra chamada com o mesmo título.
+  - Painel: a iniciativa roda no ciclo dos alertas e das pesquisas, depois deles. É o que garante que nunca usam o Claude ao mesmo tempo. Com a indexação em andamento, ela fica para a volta seguinte do ciclo.
+  - Aba Iniciativa: um botão para ligar e desligar, por que ela ficou quieta e as últimas chamadas, com "Abrir" e "Agora não". Nasce desligada, porque lê e-mails e gasta o plano sem você pedir na hora.
 - **Testes:** `IniciativaTests`:
   - fora do horário, nada acontece;
   - quando nada mudou, o motor nem é chamado;

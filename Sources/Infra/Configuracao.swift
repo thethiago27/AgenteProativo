@@ -148,7 +148,7 @@ public struct Configuracao: Codable, Sendable {
     /// Sem o teto do plano, que existe para o agente não gastar a cota sozinho. No chat, quem pede é você.
     public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log") }
 
-    /// Para as rotinas: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
+    /// Para as rotinas e a iniciativa: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
     /// a da conversa nem a das tarefas.
     public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
 
@@ -209,7 +209,7 @@ public struct Configuracao: Codable, Sendable {
     }
 
     /// A internet do assistente. Usa o porteiro do `acessoAoMac`, então falta quando ele falta. Sem o `codex`, só abre páginas.
-    /// `comTeto` é para as rotinas, que pesquisam sem você pedir na hora.
+    /// `comTeto` é para as rotinas e a iniciativa, que pesquisam sem você pedir na hora.
     public func navegador(codex: MotorCodex?, comTeto: Bool = false) -> Navegador? {
         guard assistente != nil, sandbox else { return nil }
         let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca"), comTeto: comTeto) }
@@ -229,6 +229,18 @@ public struct Configuracao: Codable, Sendable {
         LimitesDasRotinas(
             intervaloMinimo: assistente?.rotinas?.intervaloMinimoEmMinutos ?? 30, expiraEmDias: assistente?.rotinas?.expiraEmDias ?? 30,
             execucoesPorDia: assistente?.rotinas?.execucoesPorDia ?? 24
+        )
+    }
+
+    public var arquivoDaIniciativa: IniciativaEmArquivo { IniciativaEmArquivo(arquivo: Self.pasta.appendingPathComponent("iniciativa.json")) }
+
+    /// Nulo quando falta o `acessoAoMac`. Lança quando um horário do `config.json` não existe.
+    public func ajustesDaIniciativa() throws -> AjustesDaIniciativa? {
+        guard let assistente, sandbox else { return nil }
+        let iniciativa = assistente.iniciativa
+        return try AjustesDaIniciativa(
+            intervaloEmMinutos: iniciativa?.intervaloEmMinutos ?? 30, de: iniciativa?.de ?? "08:00", ate: iniciativa?.ate ?? "20:00",
+            chamadasPorDia: iniciativa?.chamadasPorDia ?? 3
         )
     }
 

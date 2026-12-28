@@ -12,14 +12,28 @@ struct Avisos {
     fileprivate nonisolated static let lembrete = "lembrete"
     /// A categoria com o botão "Abrir", e o campo que diz qual conversa.
     fileprivate nonisolated static let conversa = "conversa"
+    /// A mesma, com "Agora não": você não pediu.
+    fileprivate nonisolated static let sugestao = "sugestao"
+    fileprivate nonisolated static let agoraNao = "agora-nao"
+
+    /// As conversas a que você respondeu "Agora não". Quem lê é o `Painel`, e o que chegar antes dele espera.
+    var dispensas: AsyncStream<Chat.ID> { entrega.dispensas }
 
     /// Com o app na frente, o sistema engole as notificações. O que você agendou aparece mesmo assim.
     private final class Entrega: NSObject, UNUserNotificationCenterDelegate {
+        let dispensas: AsyncStream<Chat.ID>
+        private let dispensar: AsyncStream<Chat.ID>.Continuation
+
+        override init() {
+            (dispensas, dispensar) = AsyncStream.makeStream()
+            super.init()
+        }
+
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler responder: @escaping (UNNotificationPresentationOptions) -> Void
         ) {
-            let agendada = [Avisos.lembrete, Avisos.conversa].contains(notification.request.content.categoryIdentifier)
+            let agendada = [Avisos.lembrete, Avisos.conversa, Avisos.sugestao].contains(notification.request.content.categoryIdentifier)
             responder(agendada ? [.banner, .list, .sound] : [])
         }
 
@@ -28,7 +42,7 @@ struct Avisos {
             _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler responder: @escaping () -> Void
         ) {
             if let id = (response.notification.request.content.userInfo[Avisos.conversa] as? String).flatMap(UUID.init) {
-                Task { @MainActor in Avisos.mostrar(id) }
+                if response.actionIdentifier == Avisos.agoraNao { dispensar.yield(id) } else { Task { @MainActor in Avisos.mostrar(id) } }
             }
             responder()
         }
@@ -38,7 +52,11 @@ struct Avisos {
         central = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         central?.delegate = entrega
         let abrir = UNNotificationAction(identifier: "abrir", title: "Abrir", options: .foreground)
-        central?.setNotificationCategories([UNNotificationCategory(identifier: Self.conversa, actions: [abrir], intentIdentifiers: [])])
+        let agoraNao = UNNotificationAction(identifier: Self.agoraNao, title: "Agora não")
+        central?.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.conversa, actions: [abrir], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.sugestao, actions: [abrir, agoraNao], intentIdentifiers: []),
+        ])
         // @Sendable porque o sistema responde fora da thread principal.
         central?.requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
     }
@@ -58,12 +76,12 @@ struct Avisos {
         await notificar(titulo, texto, categoria: Self.lembrete)
     }
 
-    /// O aviso de uma rotina, com "Abrir", que leva à conversa. Falso como em `lembrar`.
-    func avisar(titulo: String, mensagem: String, conversa: Chat.ID) async -> Bool {
+    /// O aviso de uma rotina, com "Abrir", que leva à conversa. Uma sugestão tem também "Agora não". Falso como em `lembrar`.
+    func avisar(titulo: String, mensagem: String, conversa: Chat.ID, sugestao: Bool = false) async -> Bool {
         // A notificação não entende Markdown.
         let texto = (try? AttributedString(markdown: Citacoes.tirar(de: mensagem), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             .map { String($0.characters) } ?? mensagem
-        return await notificar(titulo, texto, categoria: Self.conversa, dados: [Self.conversa: conversa.uuidString])
+        return await notificar(titulo, texto, categoria: sugestao ? Self.sugestao : Self.conversa, dados: [Self.conversa: conversa.uuidString])
     }
 
     /// Só um endereço abre uma janela que ainda não existe. Vai para esta cópia do app, e não para outra que o macOS conheça.

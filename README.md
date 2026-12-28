@@ -79,6 +79,7 @@ Todos os ajustes são opcionais:
 ```json
 "assistente": {
   "revisor": { "modelo": "gemini-decision-2", "limiar": 0.8 },
+  "iniciativa": { "intervaloEmMinutos": 30, "de": "08:00", "ate": "20:00", "chamadasPorDia": 3 },
   "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 }
 }
 ```
@@ -107,7 +108,7 @@ O Claude não alcança a internet sozinho. Ele pede ao app, que tem duas ferrame
 | `pesquisar`    | busca com a sua assinatura do ChatGPT, pelo Codex, e traz títulos, endereços e trechos | livre. Segredos com formato conhecido saem da consulta                |
 | `abrir_pagina` | lê uma página, um PDF ou um texto, até 5 MB, e entrega os primeiros 30.000 caracteres  | o [revisor](#revisor) confere cada endereço e, na dúvida, pede a você |
 
-A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você. Numa [rotina](#rotinas), que roda sozinha, respeita.
+A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você. Numa [rotina](#rotinas) e na [iniciativa](#iniciativa), que rodam sozinhas, respeita.
 
 Fica barrado em código, sem depender do revisor:
 
@@ -157,6 +158,30 @@ As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, a 
 
 A aba **Rotinas**, na janela **Assistente…**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
 
+### Iniciativa
+
+O assistente também pode te chamar sem você pedir. Vem desligado: ligue em **Assistente…** › **Iniciativa**.
+
+A cada 30 minutos, das 8h às 20h, o app monta em código um panorama do que mudou:
+
+- a agenda das próximas 12 horas. Uma reunião conta como novidade quando aparece e de novo quando faltam 2 horas;
+- os e-mails que chegaram, até 15, com o começo de cada um. Os que você enviou ficam de fora;
+- o que o agente fez nos repositórios, sem o texto de quem é de fora;
+- o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
+- as rotinas que já existem e o que ele já te disse.
+
+Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, como um resumo para a reunião das 15h, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se o panorama tinha e-mail ou agenda, a conversa nasce trancada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
+
+**Agora não** faz a sugestão não voltar: ele fica sabendo nas próximas vezes, e o app barra outra com o mesmo título. Dá para responder depois, na mesma aba, que lista as vezes em que ele te chamou e diz por que ficou quieto da última.
+
+Para não gastar a sua cota nem a sua atenção:
+
+- são até `chamadasPorDia` por dia (3). Depois da última, ele não pensa mais até o dia seguinte;
+- com o plano do Claude acima de `usoMaximoDoPlano`, espera ele renovar;
+- a iniciativa e as rotinas usam o Claude uma de cada vez, e as rotinas têm preferência.
+
+O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. O que ele já viu e o que você dispensou ficam em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
+
 ### Permissões
 
 Uma aprovação basta para o mesmo molde: o programa, a operação com as opções e as pastas que ela toca. Aprovar `brew install jq` libera `brew install wget`. Mover de `~/Downloads` para `~/Documents` libera mover outros arquivos entre as mesmas pastas, e editar um arquivo em `~/Documents` libera editar outros ali. Em `~/Library`, onde ficam os dados de todos os apps, o molde desce um nível, como `~/Library/Preferences`.
@@ -180,7 +205,7 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | Para o Google (Gemini Decisions) | O quê                                                                                                                                                                     |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
-| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou                              |
+| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou. Na iniciativa e nas rotinas que ela sugeriu, uma frase fixa do app |
 | o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
 | uma rotina nova                  | o tipo, o título, o texto, o horário e a data de hoje                                                                                                                     |
 | os sinais                        | se a conversa leu e-mail ou agenda, se algum alvo fica fora da pasta pessoal e, numa página, de onde veio o endereço: de você, de uma busca, de outra página ou do Claude |
@@ -194,7 +219,7 @@ O Claude é instruído a não pôr na consulta nem num endereço nada do perfil,
 
 Nunca vão e-mails, agenda, arquivos, o perfil nem as respostas do Claude. Use uma chave de um projeto com cobrança ativa: no nível gratuito, o Google pode usar o que recebe para melhorar os produtos dele. O `swift run diagnostico revisor` roda os casos de `Sources/Diagnostico/casos-do-revisor.json` e mostra, para cada limiar, quantas mudanças passariam sem dever e quantas perguntariam sem precisar. No fim, mostra os textos da internet que ele acharia suspeitos. Ele faz uma pergunta ao Gemini por caso, na sua chave.
 
-Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergunta se o Agente Proativo pode.
+Na primeira vez que ele ler a Mesa, os Documentos ou os Downloads, o macOS pergunta se o Agente Proativo pode. Com a iniciativa ligada, isso acontece logo na primeira passada. Se você negar, ela segue sem os arquivos.
 
 A conversa nunca fica guardada no Claude Code, só no app.
 

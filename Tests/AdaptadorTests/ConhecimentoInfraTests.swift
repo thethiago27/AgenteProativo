@@ -169,6 +169,11 @@ private func codificado(
         let achados = try await indice.noPeriodo(DateInterval(start: dia(1), end: dia(3)), tipos: [.evento], limite: 9)
         #expect(achados.map(\.titulo) == ["dia 1", "dia 2"])
         #expect(try await indice.noPeriodo(DateInterval(start: dia(0), end: dia(99)), tipos: [.email], limite: 9).isEmpty)
+        // `recentes` vai do mais novo para o mais antigo, e o limite corta os antigos.
+        #expect(try await indice.recentes(desde: dia(2), tipos: [.evento], limite: 9).map(\.titulo) == ["dia 9", "dia 3", "dia 2"])
+        #expect(try await indice.recentes(desde: dia(0), tipos: [.evento], limite: 2).map(\.titulo) == ["dia 9", "dia 3"])
+        #expect(try await indice.recentes(desde: dia(0), tipos: [.email], limite: 9).isEmpty)
+        #expect(try await indice.recentes(desde: dia(0), tipos: [], limite: 9).isEmpty)
         // As duas buscas respeitam o período, e o fim não entra.
         let doisDias = Filtro(tipos: [.evento], escopos: [Escopo.pessoal], periodo: DateInterval(start: dia(2), end: dia(9)))
         #expect(try await Set(titulos(await indice.porPalavras(["consulta"], filtro: doisDias, limite: 9), indice)) == ["dia 2", "dia 3"])

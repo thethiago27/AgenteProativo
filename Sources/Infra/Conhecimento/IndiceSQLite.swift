@@ -243,6 +243,15 @@ public actor IndiceSQLite: Indice {
         ).compactMap { $0 }
     }
 
+    public func recentes(desde: Date, tipos: Set<TipoDeTrecho>, limite: Int) throws -> [Trecho] {
+        guard !tipos.isEmpty, limite > 0 else { return [] }
+        return try banco.consultar(
+            // Na mesma data, o começo do documento vem antes.
+            "SELECT \(Self.colunas) FROM trechos WHERE data >= ? AND tipo IN (\(Self.vagas(tipos.count))) ORDER BY data DESC, id LIMIT ?",
+            [.real(desde.timeIntervalSince1970)] + tipos.map { .texto($0.rawValue) } + [.inteiro(Int64(limite))], Self.trecho
+        ).compactMap { $0 }
+    }
+
     public func maisNovos(fontes: [String], tipos: Set<TipoDeTrecho>) throws -> [Trecho] {
         guard !fontes.isEmpty, !tipos.isEmpty else { return [] }
         return try banco.consultar(

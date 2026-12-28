@@ -443,6 +443,10 @@ private actor IndiceFalso: Indice {
             .sorted { $0.data < $1.data }.prefix(limite))
     }
 
+    func recentes(desde: Date, tipos: Set<TipoDeTrecho>, limite: Int) -> [Trecho] {
+        Array(linhas.map(\.item.trecho).filter { tipos.contains($0.tipo) && $0.data >= desde }.sorted { $0.data > $1.data }.prefix(limite))
+    }
+
     func esquecer(pastas: [String]) { linhas.removeAll { pastas.contains($0.item.trecho.pasta ?? "") } }
 
     func vetoresConhecidos(_ textos: [String], modelo: String) -> [String: [Float]] {
