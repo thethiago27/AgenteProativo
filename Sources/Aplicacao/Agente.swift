@@ -31,6 +31,8 @@ public actor Agente {
 
     public private(set) var estado: Estado
     private var rodando = false
+    /// Outro agente vai tomar o lugar deste.
+    private var desligado = false
 
     public init(
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
@@ -66,7 +68,7 @@ public actor Agente {
 
     /// Uma passada completa. Chamadas sobrepostas são ignoradas.
     public func ciclo() async throws {
-        guard !rodando, estado.pausa == nil else { return }
+        guard !rodando, !desligado, estado.pausa == nil else { return }
         rodando = true
         defer { rodando = false }
 
@@ -111,7 +113,7 @@ public actor Agente {
     }
 
     private func proximo() -> Evento? {
-        guard estado.pausa == nil, !estado.fila.isEmpty else { return nil }
+        guard !desligado, estado.pausa == nil, !estado.fila.isEmpty else { return nil }
         if let adiadoAte = estado.adiadoAte {
             guard agora() >= adiadoAte else { return nil }
             estado.adiadoAte = nil
@@ -253,6 +255,13 @@ public actor Agente {
         guard !conhecidos.contains(evento.id) else { return }
         estado.fila.append(evento)
         try persistir()
+    }
+
+    /// Para trocar este agente por outro, com ajustes novos: termina a tarefa em andamento e não começa mais nenhuma. Falso
+    /// enquanto ela não acaba. A fila fica no disco, para o próximo.
+    public func desligar() -> Bool {
+        desligado = true
+        return !rodando
     }
 
     public func pausar() throws {

@@ -296,6 +296,21 @@ struct MotorCodexTests {
     @Test func semLoginNaoComeca() async throws {
         await #expect(throws: ErroDoMotor.precisaDeVoce(MotorCodex.semLogin)) { try await rodar([], exigirAssinatura: true) }
     }
+
+    /// O endereço é o da OpenAI, mas ninguém o abre: o teste desiste, como o botão Cancelar.
+    @Test func oLoginAbreOEnderecoEDaParaDesistir() async throws {
+        try await BancadaDoCodex.usar([], exigirAssinatura: true) { bancada in
+            #expect(try await bancada.motor.conta() == nil)
+            let (enderecos, abriu) = AsyncStream<URL>.makeStream()
+            let login = Task { try await bancada.motor.entrar { abriu.yield($0) } }
+            let endereco = try #require(await enderecos.first { _ in true })
+            #expect(endereco.scheme == "https" && endereco.query()?.contains("redirect_uri") == true)
+            await #expect(throws: ErroDoMotor.self) { try await bancada.motor.entrar { _ in Issue.record("abriu dois") } }
+            login.cancel()
+            await #expect(throws: CancellationError.self) { try await login.value }
+            #expect(try await bancada.motor.conta() == nil)
+        }
+    }
 }
 
 @Suite struct PedidosDoCodexTests {

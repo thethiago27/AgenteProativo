@@ -51,7 +51,7 @@ public actor MotorCodex: MotorDeSubagentes {
         var resultados: [ResultadoDaBusca] = []
     }
 
-    static let semLogin = "Entre no ChatGPT para usar os modelos GPT: rode scripts/instalar-subagentes.sh."
+    static let semLogin = "Entre no ChatGPT, em Ajustes › Conexões, para pesquisar na internet e usar os modelos GPT."
 
     private let ajustes: Ajustes
     private var abertura: Task<ConexaoJSONRPC, any Error>?
@@ -59,6 +59,8 @@ public actor MotorCodex: MotorDeSubagentes {
     /// Número da conexão atual. O aviso atrasado de uma que fechou não pode mexer nas sessões da seguinte.
     private var numero = 0
     private var sessoes: [String: Sessao] = [:]
+    /// O fim do login que está aberto no navegador.
+    private var login: (fim: AsyncStream<JSON>.Continuation, conexao: Int)?
 
     public init(_ ajustes: Ajustes) { self.ajustes = ajustes }
 
@@ -118,6 +120,51 @@ public actor MotorCodex: MotorDeSubagentes {
             _ = try await self.abrirSessao(conexao, Tarefa(instrucoes: "", pasta: pasta))
             return Diagnostico(conta: conta, uso: try await self.janelas(conexao))
         }
+    }
+
+    // MARK: Login
+
+    /// O plano do ChatGPT em que os subagentes entraram. Nulo sem login. Não envia nenhum prompt.
+    public func conta() async throws -> String? {
+        try await comConexao { conexao in Self.plano(try await conexao.pedir("account/read", [:])["account"]) }
+    }
+
+    /// Abre a página da OpenAI e espera você entrar. Quem recebe a volta do navegador e guarda o login é o Codex. Cancelar a
+    /// tarefa desiste.
+    public func entrar(abrir: @escaping @Sendable (URL) async -> Void) async throws -> String {
+        try await comConexao { conexao in try await self.entrar(por: conexao, abrir: abrir) }
+    }
+
+    public func sair() async throws { try await comConexao { conexao in _ = try await conexao.pedir("account/logout", [:]) } }
+
+    private func entrar(por conexao: ConexaoJSONRPC, abrir: @Sendable (URL) async -> Void) async throws -> String {
+        guard login == nil else { throw ErroDoMotor.falhou("Já há um login aberto no navegador.") }
+        // Antes do pedido, para um fim que chegue logo não se perder.
+        let (avisos, fim) = AsyncStream<JSON>.makeStream()
+        login = (fim, numero)
+        defer { login = nil }
+
+        let resposta = try await conexao.pedir("account/login/start", ["type": "chatgpt"])
+        guard let id = resposta["loginId"].comoTexto, let endereco = resposta["authUrl"].comoTexto.flatMap(URL.init), endereco.scheme == "https" else {
+            throw ErroDoMotor.falhou("O Codex não deu o endereço do login.")
+        }
+        await abrir(endereco)
+        let resultado = await avisos.first { $0["loginId"].comoTexto == id }
+        if Task.isCancelled {
+            _ = try? await conexao.pedir("account/login/cancel", ["loginId": .texto(id)])
+            throw CancellationError()
+        }
+        guard let resultado else { throw ErroRPC.encerrada }
+        guard resultado["success"] == true else {
+            throw ErroDoMotor.falhou("O ChatGPT não concluiu o login: \(resultado["error"].comoTexto ?? "sem motivo")")
+        }
+        guard let plano = Self.plano(try await conexao.pedir("account/read", [:])["account"]) else { throw ErroDoMotor.precisaDeVoce(Self.semLogin) }
+        return plano
+    }
+
+    private static func plano(_ conta: JSON) -> String? {
+        guard conta["type"].comoTexto == "chatgpt" else { return nil }
+        return "ChatGPT \(conta["planType"].comoTexto ?? "")".trimmingCharacters(in: .whitespaces)
     }
 
     /// Para quando o app fecha no meio de uma tarefa. Fora disso, a conexão se fecha sozinha.
@@ -210,6 +257,7 @@ public actor MotorCodex: MotorDeSubagentes {
     /// A conexão caiu: quem esperava o fim de um turno não vai recebê-lo.
     private func largar(_ conexao: Int) {
         for sessao in sessoes.values where sessao.conexao == conexao { sessao.fim.finish() }
+        if login?.conexao == conexao { login?.fim.finish() }
     }
 
     private func ligarGuarda(_ conexao: ConexaoJSONRPC) async throws {
@@ -239,8 +287,8 @@ public actor MotorCodex: MotorDeSubagentes {
     private func conferirConta(_ conexao: ConexaoJSONRPC) async throws -> String {
         let conta = try await conexao.pedir("account/read", [:])["account"]
         guard ajustes.exigirAssinatura else { return "sem conferência" }
-        guard conta["type"].comoTexto == "chatgpt" else { throw ErroDoMotor.precisaDeVoce(Self.semLogin) }
-        return "ChatGPT \(conta["planType"].comoTexto ?? "")".trimmingCharacters(in: .whitespaces)
+        guard let plano = Self.plano(conta) else { throw ErroDoMotor.precisaDeVoce(Self.semLogin) }
+        return plano
     }
 
     private func janelas(_ conexao: ConexaoJSONRPC) async throws -> [JanelaDoPlano] {
@@ -304,6 +352,7 @@ public actor MotorCodex: MotorDeSubagentes {
     // MARK: Mensagens do Codex
 
     private func anotar(_ metodo: String, _ parametros: JSON) {
+        if metodo == "account/login/completed" { login?.fim.yield(parametros) }
         guard let id = parametros["threadId"].comoTexto, sessoes[id] != nil else { return }
         let item = parametros["item"]
         switch (metodo, item["type"].comoTexto) {

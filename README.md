@@ -4,31 +4,47 @@ App para macOS que cuida dos seus repositórios sem você pedir. Ele observa o G
 
 ## Colocar para rodar
 
-Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 e do Claude Code já logado na sua conta.
+Precisa de macOS 26, Xcode 26 (só as Command Line Tools não bastam), Node 22 ou mais novo e do Claude Code já logado na sua conta.
 
-1. Crie um token [fine-grained](https://github.com/settings/personal-access-tokens/new) só para os repositórios que o agente vai cuidar:
-   - leitura e escrita: Contents, Pull requests
-   - leitura: Actions, Issues, Dependabot alerts
-   - não marque Workflows, para o GitHub barrar mudança na automação
-2. Rode no Terminal:
+```sh
+scripts/empacotar.sh && open dist/AgenteProativo.app
+```
 
-   ```sh
-   scripts/instalar.sh dono/repo dono/outro-repo
-   scripts/testar-adaptador.sh        # confere permissões e sandbox no seu Mac
-   scripts/empacotar.sh && open dist/AgenteProativo.app
-   scripts/diagnostico.sh             # confere Apple Intelligence, logins, uso do plano, GitHub e as permissões do macOS
-   ```
+Na primeira vez, o app instala o conector do Claude na pasta dele, o que leva alguns minutos, e abre **Ajustes** › [**Conexões**](#conexões). Você já pode conversar: o resto liga ali, quando quiser.
 
-O macOS pede acesso ao Keychain na primeira leitura do token. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
+Para conferir tudo pelo Terminal:
+
+```sh
+scripts/diagnostico.sh             # Apple Intelligence, logins, uso do plano, GitHub e as permissões do macOS
+scripts/testar-adaptador.sh        # permissões e sandbox no seu Mac
+```
+
+O macOS pode pedir acesso ao Keychain quando o app lê uma chave. Com um certificado Apple Development no Mac, as próximas compilações mantêm a permissão. Sem ele, cada uma conta como outro app e pede de novo.
 
 O diagnóstico não gasta limite do plano nem dinheiro. Com `--gemini`, faz também uma ou duas perguntas curtas ao Gemini, na sua chave.
 
 Para o agente dividir o trabalho com outros modelos, veja [Subagentes](#subagentes). É opcional. Para falar com ele, veja [Conversar](#conversar).
 
+### Conexões
+
+Tudo o que o app usa de fora fica em **Ajustes** › **Conexões**. Só o Claude é obrigatório. Uma mudança vale na hora, ou assim que a tarefa ou a resposta em andamento acabar.
+
+| Conexão                | O que fazer                                                                                              | Sem ela                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Claude                 | nada, se o Claude Code já entrou na sua conta                                                            | nada funciona                                                |
+| ChatGPT                | **Entrar…**, no navegador. Se o Mac não tiver o Codex, o app o instala na pasta dele                     | o assistente não [pesquisa](#internet), mas abre páginas     |
+| Gemini                 | cole uma [chave](https://aistudio.google.com/apikey) de um projeto com cobrança ativa                    | toda mudança nova e toda página perguntam a você             |
+| GitHub                 | **Criar** abre o GitHub com as permissões certas. Escolha os repositórios lá, cole o token e marque-os na lista | o agente de repositórios fica parado                  |
+| Gmail e Calendário     | veja [E-mail e agenda](#e-mail-e-agenda)                                                                 | o assistente não lê e-mails nem compromissos                 |
+
+O app confere cada chave antes de guardar e só a guarda no Keychain. O token do GitHub é um [fine-grained](https://github.com/settings/personal-access-tokens/new), com leitura e escrita em Contents e Pull requests e só leitura em Actions, Issues e Dependabot alerts. Não marque Workflows, para o GitHub barrar mudança na automação. Ele vence em até um ano.
+
+O botão **Deixar o assistente usar o Mac e a internet** vem ligado. O que ele libera está em [Assistente](#assistente).
+
 ## As telas
 
 - **Agente Proativo** é a janela principal, onde você [conversa](#conversar). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta a [memória e a personalidade](#memória-e-personalidade), as [fontes](#e-mail-e-agenda), o que está no [índice](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
+- **Ajustes** (⌘,) junta as [conexões](#conexões), a [memória e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
@@ -57,7 +73,7 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
 
-Sem o bloco [`assistente`](#assistente) no `config.json`, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
+Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
 
 | Ferramenta       | O que faz                                          | Limite                                    |
 | ---------------- | -------------------------------------------------- | ----------------------------------------- |
@@ -76,15 +92,9 @@ O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `us
 
 ## Assistente
 
-Com o bloco `assistente` no `config.json`, a conversa passa a alcançar o Mac e a internet, a criar [rotinas](#rotinas) e, se você quiser, a [tomar a iniciativa](#iniciativa). Sem ele, o chat continua como acima. A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](#memória-e-personalidade).
+A conversa alcança o Mac e a internet, cria [rotinas](#rotinas) e, se você quiser, [toma a iniciativa](#iniciativa). A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](#memória-e-personalidade). Vem ligado: para desligar, use o botão em **Ajustes** › **Conexões**. Aí o chat fica como acima.
 
-```sh
-scripts/instalar-assistente.sh       # chave do Gemini, que o revisor usa, e o bloco no config.json
-scripts/instalar-subagentes.sh       # opcional: o login do ChatGPT liga também a pesquisa na internet
-swift run diagnostico revisor        # casos de exemplo: o que o revisor libera em cada limiar
-```
-
-Todos os ajustes são opcionais:
+Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Application Support/AgenteProativo` se ele não existir. Todos são opcionais:
 
 ```json
 "assistente": {
@@ -120,7 +130,7 @@ O Claude não alcança a internet sozinho. Ele pede ao app, que tem duas ferrame
 | `pesquisar`    | busca com a sua assinatura do ChatGPT, pelo Codex, e traz títulos, endereços e trechos | livre. Segredos com formato conhecido saem da consulta                |
 | `abrir_pagina` | lê uma página, um PDF ou um texto, até 5 MB, e entrega os primeiros 30.000 caracteres  | o [revisor](#revisor) confere cada endereço e, na dúvida, pede a você |
 
-A pesquisa precisa do Codex e do login do ChatGPT, os mesmos dos [Subagentes](#subagentes). Sem eles, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você. Numa [rotina](#rotinas) e na [iniciativa](#iniciativa), que rodam sozinhas, respeita.
+A pesquisa precisa do login do ChatGPT, em **Ajustes** › **Conexões**. Sem ele, `pesquisar` não aparece, e o Claude ainda abre as páginas que você indicar. Ela gasta a cota do ChatGPT e não respeita o `usoMaximoDoPlano`, porque quem pede é você. Numa [rotina](#rotinas) e na [iniciativa](#iniciativa), que rodam sozinhas, respeita.
 
 Fica barrado em código, sem depender do revisor:
 
@@ -241,16 +251,16 @@ Depois de mudar o `config.json`, reabra o app.
 
 | Para desligar                | Faça                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| O assistente inteiro         | tire o bloco `assistente` do `config.json`. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
-| Só a pesquisa na internet    | tire `codex` do bloco `subagentes`. Os subagentes do GPT desligam junto, e ele ainda abre páginas                             |
-| O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o bloco `assistente`                                                           |
+| O assistente inteiro         | o botão em **Ajustes** › **Conexões**. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
+| Só a pesquisa na internet    | **Sair**, no ChatGPT, em **Ajustes** › **Conexões**. Os subagentes do GPT desligam junto, e ele ainda abre páginas            |
+| O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o assistente                                                           |
 | A iniciativa                 | **Ajustes** › **Iniciativa**                                                                                                 |
 | Uma rotina                   | **Pausar** ou **Apagar**, em **Ajustes** › **Rotinas**                                                                       |
 | O que ele faz sem perguntar  | **Esquecer tudo**, em **Ajustes** › **Permissões**. O que o revisor achar seguro ainda passa: sem a chave do Gemini, nem isso |
 | O que ele sabe de você       | edite ou use **Apagar memória…**, em **Ajustes** › **Memória**                                                               |
 | Atualização automática da memória | ponha `"personalidade": { "atualizarMemoria": false }` no `config.json`                                                 |
 | Ajuste automático da personalidade | ponha `"personalidade": { "mudarAlma": false }` no `config.json`                                                       |
-| O Gmail                      | **Desconectar**, em **Ajustes** › **Fontes**                                                                                 |
+| O Gmail                      | **Desconectar**, em **Ajustes** › **Conexões**                                                                              |
 | A agenda, as pastas e avisos | Ajustes do Sistema do macOS, em Privacidade e Segurança ou em Notificações                                                   |
 
 ## O que vai para fora
@@ -273,12 +283,11 @@ O índice, a triagem, o aprendizado do perfil e os lembretes rodam no próprio M
 O agente principal pode entregar partes de uma tarefa a outros modelos, do Claude e do GPT. Para cada parte, o [Gemini Decisions](https://ai.google.dev/gemini-api/docs/decisions) aponta o modelo mais leve que resolve.
 
 ```sh
-scripts/instalar-subagentes.sh       # login do ChatGPT e chave do Gemini. Use --sem-gpt para ficar só no Claude
 scripts/testar-adaptador.sh          # confere permissões e sandbox também no Codex
 swift run diagnostico roteador       # 20 subtarefas de exemplo: que modelo sai para cada uma
 ```
 
-Precisa do Codex 0.180.0 e de uma chave do Gemini em projeto com cobrança ativa. Para desligar, tire o bloco `subagentes` do `config.json`.
+Ligue em **Ajustes** › **Conexões**, no GitHub. Precisa da chave do Gemini. **Incluir os modelos do GPT** é um botão à parte, porque o código que eles lerem vai para a OpenAI: entrar no ChatGPT para pesquisar não os liga.
 
 | Papel                   | Pode                         | Ao mesmo tempo                   |
 | ----------------------- | ---------------------------- | -------------------------------- |
@@ -304,7 +313,7 @@ O motivo de cada escolha aparece ao passar o mouse sobre o subagente no painel.
 | OpenAI (Codex)     | o pedido completo da parte e o código que o subagente ler                             |
 | Anthropic (Claude) | o mesmo, quando o escolhido é um Claude                                               |
 
-O agente é instruído a não pôr código, nomes nem nada da sua memória no resumo. Isso reduz o risco, não elimina. Se o código de um repositório não pode ir para a OpenAI, use `--sem-gpt`.
+O agente é instruído a não pôr código, nomes nem nada da sua memória no resumo. Isso reduz o risco, não elimina. Se o código de um repositório não pode ir para a OpenAI, deixe **Incluir os modelos do GPT** desligado.
 
 ### Travas
 
@@ -319,7 +328,7 @@ Os comandos do Codex rodam **sem rede**. O principal precisa instalar as depend�
 No `config.json`, todos opcionais:
 
 ```json
-"subagentes": { "codex": "/caminho/do/codex", "aoMesmoTempo": 3, "porTarefa": 6, "decisor": "gemini-decision-1", "confiancaMinima": 0.5 }
+"subagentes": { "ligado": true, "gpt": false, "codex": "/caminho/do/codex", "aoMesmoTempo": 3, "porTarefa": 6, "decisor": "gemini-decision-1", "confiancaMinima": 0.5 }
 ```
 
 `decisor` aceita outro modelo do Gemini Decisions, como o `gemini-decision-2`. `modelos` troca a lista que vem em `Subagentes.swift`, com os mesmos campos.
@@ -367,7 +376,7 @@ Um PR de repositório público pode citar o que o agente leu. Ele é instruído 
 
 ### E-mail e agenda
 
-São ligados no app, em **Ajustes** › **Fontes**, e só o app os lê. Ficam separados do resto: chegam apenas às conversas, às rotinas e à iniciativa, ao `memoria buscar --pessoal "pergunta"` e à ferramenta `buscar_pessoal` do Claude Code.
+São ligados no app, em **Ajustes** › **Conexões**, e só o app os lê. Ficam separados do resto: chegam apenas às conversas, às rotinas e à iniciativa, ao `memoria buscar --pessoal "pergunta"` e à ferramenta `buscar_pessoal` do Claude Code.
 
 Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso só seu no Google Cloud:
 
@@ -375,7 +384,7 @@ Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso s�
 2. Deixe **Criar um novo projeto** e escolha o tipo **App para computador**.
 3. Marque **Usar este cliente para um agente com tecnologia de IA**. Sem isso, o Gmail recusa os pedidos.
 4. Aceite a política do Google, continue e clique em **Baixar o JSON** antes de fechar a janela: a chave não aparece de novo.
-5. No app, em **Ajustes** › **Fontes** › **Conectar conta…**, escolha o JSON e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
+5. No app, em **Ajustes** › **Conexões** › **Escolher o JSON…**, escolha o arquivo e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
 
 A primeira carga vai aos poucos, até 150 conversas por conferência. O que você apaga no Gmail sai do índice em até um dia. Anexos não são lidos. De cada mensagem saem a citação da anterior, a assinatura, os endereços completos dos links e os códigos de verificação.
 
@@ -459,6 +468,6 @@ Para vigiar outra coisa, escreva outro `FonteDeEventos`. Para trocar a assinatur
 
 ## Trocar a versão do adaptador ou do Codex
 
-Mude `VERSAO` em `scripts/instalar.sh`, rode o script e depois `scripts/testar-adaptador.sh`. O adaptador abre sessões no modo `auto`, em que o Claude aprova as próprias permissões. O app troca para o manual, e esse teste é o que garante que a troca continua funcionando.
+Mude a versão em `PacoteNpm`, no `Programas.swift`, compile e abra o app, que instala a nova. Depois rode `scripts/testar-adaptador.sh`. O adaptador abre sessões no modo `auto`, em que o Claude aprova as próprias permissões. O app troca para o manual, e esse teste é o que garante que a troca continua funcionando.
 
 Depois de atualizar o Codex, rode o mesmo teste. Se a versão nova não conhecer uma das travas, ele se recusa a abrir e só os modelos do Claude concorrem.

@@ -94,7 +94,8 @@ public actor Atendente {
         criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
         caderno: Caderno? = nil, personalidade: Personalidade? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         navegador: Navegador? = nil, agendador: Agendador? = nil, prazo: Duration = .seconds(300),
-        agora: @escaping @Sendable () -> Date = { .now }, aoDescansar: (@Sendable () async -> Void)? = nil
+        leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
+        aoDescansar: (@Sendable () async -> Void)? = nil
     ) {
         self.mac = mac
         self.navegador = mac == nil ? nil : navegador
@@ -109,6 +110,7 @@ public actor Atendente {
         self.personalidade = personalidade
         self.aprendiz = aprendiz
         self.prazo = prazo
+        leiturasPorConversa = leituras
         self.agora = agora
         self.aoDescansar = aoDescansar
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -323,6 +325,9 @@ public actor Atendente {
     public func conversas() -> [Chat] { retrato.chats }
 
     public func leituras(de id: Chat.ID) -> [Leitura] { leiturasPorConversa[id]?.itens ?? [] }
+
+    /// Para o atendente que entra no lugar deste, com ajustes novos: elas só existem na memória.
+    public var leiturasGuardadas: [Chat.ID: BufferDeLeituras] { leiturasPorConversa }
 
     /// Descarta só as Leituras que uma Passada boa consumiu. O que chegou durante ela fica.
     public func descartarLeituras(_ usadas: [Chat.ID: [Leitura]]) {
@@ -656,8 +661,8 @@ public actor Atendente {
         }
     }
 
-    /// Para os testes: espera o aprendizado em andamento.
-    func aprendido() async { await aprendendo?.value }
+    /// Espera o aprendizado em andamento: quem entra no lugar deste lê a conversa do disco, já com a anotação.
+    public func aprendido() async { await aprendendo?.value }
 
     // MARK: Ferramentas do Claude
 

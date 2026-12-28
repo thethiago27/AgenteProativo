@@ -8,20 +8,27 @@ public struct TokenAusente: Error, CustomStringConvertible {
 }
 
 public enum CofreDeToken {
-    /// Gravado no Keychain por `scripts/instalar.sh`.
+    /// O que se cola na aba Conexões.
+    public enum Chave: String, Sendable { case github, gemini }
+
     @Sendable public static func github() throws -> String {
-        try ler("github", variavel: "AGENTE_GITHUB_TOKEN", falta: "Token do GitHub não encontrado. Rode scripts/instalar.sh.")
+        try ler("github", variavel: "AGENTE_GITHUB_TOKEN", falta: "Falta o token do GitHub. Cole em Ajustes › Conexões.")
     }
 
-    /// Gravada no Keychain por `scripts/instalar-subagentes.sh` ou `scripts/instalar-assistente.sh`.
     @Sendable public static func gemini() throws -> String {
         try ler("gemini", variavel: "AGENTE_GEMINI_CHAVE", falta: "chave do Gemini não encontrada")
     }
 
+    /// Quem copia de uma página ou de um arquivo leva junto espaços, quebras de linha e aspas. Nenhuma chave tem isso.
+    public static func limpar(_ colado: String) -> String { colado.filter { !$0.isWhitespace && !"\"'".contains($0) } }
+
+    /// Quem usa outra pasta de dados está testando e não pode mexer nas chaves nem nas contas de verdade.
+    private static let servico = ProcessInfo.processInfo.environment["AGENTE_PASTA"] == nil ? "AgenteProativo" : "AgenteProativo.teste"
+
     private static func ler(_ conta: String, variavel: String, falta: String) throws -> String {
         #if canImport(Security)
         let consulta: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: "AgenteProativo", kSecAttrAccount: conta,
+            kSecClass: kSecClassGenericPassword, kSecAttrService: servico, kSecAttrAccount: conta,
             kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
@@ -37,16 +44,48 @@ public enum CofreDeToken {
     }
 }
 
-#if canImport(Network) && canImport(CryptoKit) && canImport(Security)
+#if canImport(Security)
 struct ErroDoCofre: Error, CustomStringConvertible {
     let codigo: OSStatus
     var description: String { "Keychain: \(SecCopyErrorMessageString(codigo, nil) as String? ?? "erro \(codigo)")" }
 }
 
+extension CofreDeToken {
+    private static func item(_ chave: Chave) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: servico, kSecAttrAccount: chave.rawValue]
+    }
+
+    /// Não lê o segredo, então o macOS não pergunta nada.
+    public static func tem(_ chave: Chave) -> Bool { SecItemCopyMatching(item(chave) as CFDictionary, nil) == errSecSuccess }
+
+    /// Apaga a entrada antiga em vez de mudá-la: a que os scripts criavam é do Terminal, e o macOS perguntaria a cada leitura.
+    public static func guardar(_ segredo: String, como chave: Chave) async throws {
+        try await apagar(chave)
+        let nome = chave == .github ? "Agente Proativo: GitHub" : "Agente Proativo: Gemini"
+        let nova: [CFString: Any] = [kSecValueData: Data(segredo.utf8), kSecAttrLabel: nome]
+        let codigo = SecItemAdd(item(chave).merging(nova) { $1 } as CFDictionary, nil)
+        guard codigo == errSecSuccess else { throw ErroDoCofre(codigo: codigo) }
+    }
+
+    public static func apagar(_ chave: Chave) async throws { try await apagar(conta: chave.rawValue) }
+
+    private static func apagar(conta: String) async throws {
+        let item: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: servico, kSecAttrAccount: conta]
+        let codigo = SecItemDelete(item as CFDictionary)
+        // O macOS só deixa o app apagar o que esta mesma compilação criou. O que veio dos scripts antigos ou, sem certificado,
+        // de uma versão anterior do app, só o `security` apaga.
+        if codigo == errSecInvalidOwnerEdit {
+            _ = try await Comando.rodar("/usr/bin/security", ["delete-generic-password", "-s", servico, "-a", conta], ambiente: [:])
+            return
+        }
+        guard codigo == errSecSuccess || codigo == errSecItemNotFound else { throw ErroDoCofre(codigo: codigo) }
+    }
+}
+#endif
+
+#if canImport(Network) && canImport(CryptoKit) && canImport(Security)
 /// Uma entrada por conta do Google, com o cliente e o token de renovação.
 extension CofreDeToken {
-    /// Quem usa outra pasta de dados está testando e não pode mexer nas contas de verdade.
-    private static let servico = ProcessInfo.processInfo.environment["AGENTE_PASTA"] == nil ? "AgenteProativo" : "AgenteProativo.teste"
     private static let prefixo = "gmail:"
 
     private static func item(_ conta: String) -> [CFString: Any] {
@@ -77,9 +116,6 @@ extension CofreDeToken {
         guard codigo == errSecSuccess else { throw ErroDoCofre(codigo: codigo) }
     }
 
-    static func apagarGoogle(_ conta: String) throws {
-        let codigo = SecItemDelete(item(conta) as CFDictionary)
-        guard codigo == errSecSuccess || codigo == errSecItemNotFound else { throw ErroDoCofre(codigo: codigo) }
-    }
+    static func apagarGoogle(_ conta: String) async throws { try await apagar(conta: prefixo + conta) }
 }
 #endif

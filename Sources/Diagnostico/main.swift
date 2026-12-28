@@ -78,7 +78,9 @@ for (titulo, texto, esperada) in semApple != nil ? [] : [
 #endif
 
 do {
-    let configuracao = try Configuracao.carregar()
+    var ajustes = try Configuracao.carregar()
+    ajustes.acharCodex()
+    let configuracao = ajustes
     let motor = configuracao.motor
     let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("agente-diagnostico")
     try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
@@ -89,9 +91,15 @@ do {
         return "\(diagnostico.conta), modo manual aceito, uso: \(uso.isEmpty ? "não informado" : uso)"
     }
     await motor.encerrar()
-    if configuracao.subagentes != nil {
-        if let codex = configuracao.codex {
+    // Com o login, ele pesquisa na internet e, se você quiser, faz partes das tarefas.
+    if let codex = configuracao.codex {
+        let conta: Result<String?, any Error>
+        do { conta = .success(try await codex.conta()) } catch { conta = .failure(error) }
+        if case .success(nil) = conta {
+            print("      ChatGPT: sem login. Para pesquisar na internet, entre em Ajustes › Conexões, no app")
+        } else {
             await conferir("Codex") {
+                _ = try conta.get()
                 let diagnostico = try await codex.diagnosticar(pasta: pasta)
                 let uso = diagnostico.uso.map { "\($0.nome) \(Int($0.percentual))%" }.joined(separator: ", ")
                 let modelos = configuracao.catalogo.filter { $0.provedor == .gpt }
@@ -99,9 +107,9 @@ do {
                 let nomes = modelos.filter { livres.contains($0.id) }.map(\.nome).joined(separator: ", ")
                 return "\(diagnostico.conta), travas aceitas, uso: \(uso.isEmpty ? "não informado" : uso), livres: \(nomes.isEmpty ? "nenhum" : nomes)"
             }
-        } else {
-            print("      Codex: sem `codex` no config.json. Só os modelos do Claude concorrem.")
         }
+    } else {
+        print("      ChatGPT: sem o Codex neste Mac. O app o instala quando você entra em Ajustes › Conexões")
     }
     await conferirAssistente(configuracao)
     await conferirGemini(configuracao)

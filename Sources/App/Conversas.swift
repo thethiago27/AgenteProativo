@@ -13,6 +13,7 @@ final class Conversas {
     var rascunho = ""
 
     private var atendente: Atendente?
+    private var espelho: Task<Void, Never>?
     private var resposta: Task<Void, Never>?
     private var descanso: Task<Void, Never>?
     private var janelaAberta = false
@@ -30,7 +31,22 @@ final class Conversas {
 
     func ligar(_ atendente: Atendente) {
         self.atendente = atendente
-        Task { for await novo in atendente.mudancas { retrato = novo } }
+        espelho = Task { for await novo in atendente.mudancas { retrato = novo } }
+        // O descanso que o `desligar` cancelou, e com ele a atualização da memória, volta a contar.
+        if descanso != nil { soltarDepois() }
+    }
+
+    /// Para o `Painel` trocar o atendente por um com ajustes novos. O rascunho fica. Falso enquanto uma resposta está chegando.
+    func desligar() async -> Bool {
+        guard !respondendo else { return false }
+        let antigo = atendente
+        atendente = nil
+        espelho?.cancel()
+        descanso?.cancel()
+        await descanso?.value
+        await antigo?.aprendido()
+        await antigo?.encerrar()
+        return true
     }
 
     func enviar() {

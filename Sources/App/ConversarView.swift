@@ -135,7 +135,9 @@ struct ConversarView: View {
 
     private var campo: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let erro = conversas.retrato.erro ?? (conversas.pronto ? nil : painel.erro) {
+            if let preparo = painel.preparo {
+                HStack { ProgressView().controlSize(.small); Text(preparo).font(.callout).foregroundStyle(.secondary) }
+            } else if let erro = conversas.retrato.erro ?? (conversas.pronto ? nil : painel.erro) {
                 Label(erro, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
             }
             HStack(alignment: .bottom) {

@@ -45,3 +45,28 @@ struct ClienteGemini: Sendable {
         return json
     }
 }
+
+/// A chave que se cola na aba Conexões.
+public enum ChaveDoGemini {
+    public static let criar = URL(string: "https://aistudio.google.com/apikey")!
+
+    /// Pede a lista de modelos, que não custa nada. Não diz se o projeto tem cobrança ativa.
+    public static func conferir(
+        _ chave: String, enviar: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws {
+        var pedido = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1")!, timeoutInterval: 15)
+        pedido.httpMethod = "GET"
+        pedido.setValue(chave, forHTTPHeaderField: "x-goog-api-key")
+        let (dados, resposta): (Data, URLResponse)
+        do {
+            (dados, resposta) = try await enviar(pedido)
+        } catch let erro as URLError where erro.code != .cancelled {
+            throw ErroGemini(description: "sem conexão com o Gemini: \(erro.localizedDescription)")
+        }
+        let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
+        guard !(200..<300).contains(status) else { return }
+        let motivo = (try? JSONDecoder().decode(JSON.self, from: dados))?["error"]["message"].comoTexto ?? "sem detalhe"
+        let recusa = [400, 401, 403].contains(status) ? "o Gemini não aceitou esta chave" : "o Gemini respondeu \(status)"
+        throw ErroGemini(description: "\(recusa): \(motivo.prefix(200))")
+    }
+}

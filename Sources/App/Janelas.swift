@@ -43,7 +43,9 @@ struct IconeView: View {
     var body: some View {
         Image(systemName: painel.icone)
             .onChange(of: delegado.pedidos, initial: true) { _, pedidos in
-                if pedidos > 0 { abrirJanela(id: Janela.principal) }
+                guard pedidos > 0 else { return }
+                abrirJanela(id: Janela.principal)
+                if painel.apresentarConexoes() { abrirJanela(id: Janela.ajustes) }
             }
     }
 }

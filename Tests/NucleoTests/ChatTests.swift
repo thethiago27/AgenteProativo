@@ -733,7 +733,7 @@ private final class AprendizFalso: Aprendiz {
         }])
         await atendente(motor, mac: mac(), navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: id)
         #expect(respostas.valor.withLock { $0 } == [FerramentaIndisponivel().description])
-        #expect(motor.instrucoes.first?.contains("scripts/instalar-subagentes.sh") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
+        #expect(motor.instrucoes.first?.contains("Ajustes › Conexões") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
 
         // Sem o porteiro do Mac, nem página.
         let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.tarefas]) }])
@@ -923,6 +923,25 @@ private final class AprendizFalso: Aprendiz {
         )
         _ = await consolidador.rodar()
         #expect(await atendente.leituras(de: id).isEmpty)
+    }
+
+    /// Mudar uma conexão troca o atendente no meio da conversa. A memória ainda precisa do que ele leu.
+    @Test func quemEntraNoLugarHerdaAsLeituras() async throws {
+        func novo(_ motor: MotorDeConversaFalso, _ leituras: [Chat.ID: BufferDeLeituras] = [:]) -> Atendente {
+            Atendente(
+                motor: motor, consultas: Consultas(buscador: buscador, estadoDoAgente: { Estado() }), arquivo: arquivo,
+                repositorios: [repositorio], pasta: URL(fileURLWithPath: "/tmp"), criarTarefa: { _ in }, leituras: leituras
+            )
+        }
+        let antigo = novo(MotorDeConversaFalso([{ ferramentas, _ in _ = try await ferramentas.buscarPessoal("orçamento", periodo: nil, limite: nil) }]))
+        await antigo.enviar("veja os e-mails de orçamento", em: id)
+        await antigo.encerrar()
+        let lidas = await antigo.leituras(de: id)
+        #expect(!lidas.isEmpty)
+
+        let seguinte = novo(MotorDeConversaFalso([]), await antigo.leiturasGuardadas)
+        #expect(await seguinte.leituras(de: id) == lidas)
+        #expect(await seguinte.conversas().map(\.id) == [id])
     }
 
     /// Req 2.9 e 2.10: conversa antiga com anotações no formato legado abre sem erro e Desfazer encontra o tópico por seção+texto.

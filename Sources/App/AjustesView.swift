@@ -3,22 +3,24 @@ import AppKit
 import Infra
 import SwiftUI
 
+enum AbaDosAjustes: Hashable { case geral, conexoes, memoria, personalidade, indice, iniciativa, rotinas, permissoes }
+
 /// O que o app sabe, de onde ele lê e o que pode fazer, num lugar só.
 struct AjustesView: View {
-    let painel: Painel
+    @Bindable var painel: Painel
 
     var body: some View {
-        TabView {
-            Tab("Geral", systemImage: "gearshape") { GeralView(painel: painel) }
-            Tab("Memória", systemImage: "person.text.rectangle") { MemoriaArquivoView(painel: painel) }
-            Tab("Personalidade", systemImage: "sparkles") { PersonalidadeView(painel: painel) }
-            Tab("Fontes", systemImage: "tray.and.arrow.down") { FontesView(painel: painel) }
-            Tab("Índice", systemImage: "books.vertical") { MemoriaView(painel: painel, acervo: painel.acervo) }
-            Tab("Iniciativa", systemImage: "lightbulb") { IniciativaView(painel: painel) }
-            Tab("Rotinas", systemImage: "bell.badge") { RotinasView(painel: painel) }
-            Tab("Permissões", systemImage: "checkmark.shield") { PermissoesView(painel: painel) }
+        TabView(selection: $painel.aba) {
+            Tab("Geral", systemImage: "gearshape", value: AbaDosAjustes.geral) { GeralView(painel: painel) }
+            Tab("Conexões", systemImage: "link", value: AbaDosAjustes.conexoes) { ConexoesView(painel: painel) }
+            Tab("Memória", systemImage: "person.text.rectangle", value: AbaDosAjustes.memoria) { MemoriaArquivoView(painel: painel) }
+            Tab("Personalidade", systemImage: "sparkles", value: AbaDosAjustes.personalidade) { PersonalidadeView(painel: painel) }
+            Tab("Índice", systemImage: "books.vertical", value: AbaDosAjustes.indice) { MemoriaView(painel: painel, acervo: painel.acervo) }
+            Tab("Iniciativa", systemImage: "lightbulb", value: AbaDosAjustes.iniciativa) { IniciativaView(painel: painel) }
+            Tab("Rotinas", systemImage: "bell.badge", value: AbaDosAjustes.rotinas) { RotinasView(painel: painel) }
+            Tab("Permissões", systemImage: "checkmark.shield", value: AbaDosAjustes.permissoes) { PermissoesView(painel: painel) }
         }
-        // Na barra de cima, sete abas não cabem e somem num menu.
+        // Na barra de cima, oito abas não cabem e somem num menu.
         .tabViewStyle(.sidebarAdaptable)
         .frame(minWidth: 700, minHeight: 460)
     }
@@ -38,7 +40,7 @@ private struct GeralView: View {
                     Button("Mostrar no Finder") { NSWorkspace.shared.activateFileViewerSelecting([Configuracao.arquivo]) }
                         .disabled(!FileManager.default.fileExists(atPath: Configuracao.arquivo.path))
                 }
-                explicacao("Repositórios, modelo, limites e os horários da iniciativa ficam nele. Reabra o app depois de mudar.")
+                explicacao("Opcional: modelo, limites e os horários da iniciativa mudam nele. Reabra o app depois de editar. O resto fica em Conexões.")
             }
             if let erro = painel.erro {
                 Section { Label(erro, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).textSelection(.enabled) }

@@ -137,7 +137,7 @@ import Testing
     }
 
     @Test func semChaveNadaEEnviadoEOMotivoDizComoResolver() async throws {
-        await #expect(throws: ErroGemini(description: "falta a chave do Gemini, que scripts/instalar-assistente.sh grava")) {
+        await #expect(throws: ErroGemini(description: "falta a chave do Gemini. Cole em Ajustes › Conexões")) {
             try await avaliar(chave: { throw TokenAusente(description: "chave do Gemini não encontrada") }, recebeu: { _ in Issue.record("enviou") })
         }
     }

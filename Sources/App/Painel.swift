@@ -8,7 +8,7 @@ import ServiceManagement
 import Synchronization
 import TriagemApple
 
-/// Uma conta do Gmail como a aba Fontes a mostra.
+/// Uma conta do Gmail como a aba Conexões a mostra.
 struct ContaDoGmail: Identifiable, Hashable {
     let id: String
     var indexadas = 0
@@ -35,6 +35,12 @@ final class Painel {
     private(set) var desconectando = false
     private(set) var erroDoGmail: String?
     let conversas = Conversas()
+    let conexoes = Conexoes()
+    var aba = AbaDosAjustes.geral
+    /// O que o app faz antes de funcionar pela primeira vez, como instalar o conector do Claude.
+    private(set) var preparo: String?
+    /// Uma conexão mudou e espera o trabalho em andamento acabar.
+    private(set) var religando = false
     let acervo = Acervo()
     /// O que o assistente sabe de você (MEMORIA.md), como está no disco.
     private(set) var documentoMemoria = DocumentoMarkdown(ModeloInicial.memoria)
@@ -51,7 +57,7 @@ final class Painel {
     private(set) var versoesDaAlma: [VersaoGuardada] = []
     let caderno: Caderno
     let personalidade = Personalidade(arquivo: ConhecimentoLocal.alma, historico: ConhecimentoLocal.historico)
-    /// O que o assistente faz no Mac sem perguntar, porque você já aprovou algo igual. Nulo sem o bloco `assistente`.
+    /// O que o assistente faz no Mac sem perguntar, porque você já aprovou algo igual. Nulo com o assistente desligado.
     private(set) var porteiro: Porteiro?
     private(set) var liberadas: [Aprovacao] = []
     private(set) var erroDasPermissoes: String?
@@ -61,7 +67,7 @@ final class Painel {
     /// A rotina que está usando o Claude agora.
     private(set) var rodando: Rotina.ID?
     private(set) var iniciativa = Iniciativa.Retrato()
-    /// Nulos sem o bloco `assistente`, ou com um horário errado nele.
+    /// Nulos com o assistente desligado, ou com um horário errado no config.json.
     private(set) var ajustesDaIniciativa: AjustesDaIniciativa?
     private(set) var erroDaIniciativa: String?
 
@@ -75,11 +81,16 @@ final class Painel {
     private var consolidador: Consolidador?
     private var lapidador: Lapidador?
     private var arquivoDoConsolidador: ConsolidadorEmArquivo?
-    /// Nulo sem o bloco `assistente`.
+    private var consolidando: Task<Void, Never>?
+    /// Nulo com o assistente desligado.
     private var agendador: Agendador?
     private var iniciador: Iniciativa?
     /// Um para os lembretes e outro para o que usa o Claude: as rotinas e a iniciativa, uma de cada vez.
     private var ciclos: [Task<Void, Never>] = []
+    /// O que acompanha o agente, o porteiro e as rotinas de agora. Ao religar, acaba e começa de novo com os seguintes.
+    private var companhia: [Task<Void, Never>] = []
+    private var religador: Task<Void, Never>?
+    private var mudou = false
     /// A espera de cada ciclo até a próxima rotina. Mexer numa delas interrompe as duas, porque a próxima pode ter mudado.
     private var sonos: [Int: Task<Void, Never>] = [:]
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
@@ -128,9 +139,21 @@ final class Painel {
         NSApplication.shared.setActivationPolicy(.accessory)
         Task { [caderno] in for await novo in caderno.mudancas { self.receberMemoria(novo) } }
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
+        // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
+        Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
+        conexoes.aoMudar = { [weak self] in self?.religar() }
         lerMemoria()
         lerAlma()
-        iniciar()
+        religar()
+    }
+
+    /// Verdadeiro só na primeira vez que o app abre a janela.
+    func apresentarConexoes() -> Bool {
+        let chave = "conexoesVistas:\(Configuracao.pasta.path)"
+        guard !UserDefaults.standard.bool(forKey: chave) else { return false }
+        UserDefaults.standard.set(true, forKey: chave)
+        aba = .conexoes
+        return true
     }
 
     // MARK: Memória e Personalidade
@@ -187,12 +210,12 @@ final class Painel {
     }
 
     private func rodarRotinas(_ agendador: Agendador, _ executor: ExecutorDeRotina, _ atendente: Atendente) {
-        Task {
+        companhia.append(Task {
             for await novas in agendador.mudancas {
                 rotinas = novas
                 acordar()
             }
-        }
+        })
         ciclos = [
             Task {
                 do { try await agendador.ler() } catch { erroDasRotinas = "Não consegui abrir rotinas.json, então nenhuma roda: \(error)" }
@@ -279,8 +302,7 @@ final class Painel {
             )
             ajustesDaIniciativa = ajustes
             self.iniciador = iniciador
-            Task { for await novo in iniciador.mudancas { iniciativa = novo } }
-            Task { [avisos] in for await conversa in avisos.dispensas { dispensar(conversa) } }
+            companhia.append(Task { for await novo in iniciador.mudancas { iniciativa = novo } })
             Task {
                 do { try await iniciador.ler() } catch { erroDaIniciativa = "Não consegui abrir iniciativa.json, então ela fica parada: \(error)" }
             }
@@ -293,7 +315,7 @@ final class Painel {
 
     /// O que se repete nos últimos 90 dias da agenda. Nada sai do Mac.
     func sugerirPelaAgenda() async throws -> [Sugestao] {
-        guard AgendaDoMac.acesso() == .liberado else { throw FonteIndisponivel("permita o calendário em Ajustes › Fontes para ver as sugestões") }
+        guard AgendaDoMac.acesso() == .liberado else { throw FonteIndisponivel("permita o calendário em Ajustes › Conexões para ver as sugestões") }
         let agora = Date()
         let periodo = DateInterval(start: agora.addingTimeInterval(-Double(SugestoesDaAgenda.dias) * 86_400), end: agora)
         return SugestoesDaAgenda.sugerir(try await lerAgenda(periodo))
@@ -301,7 +323,7 @@ final class Painel {
 
     /// O `memoria perfil` pelo app: envia notas e pedidos ao Claude e usa o seu plano, com o mesmo teto das tarefas.
     func sugerirPelasNotas() async throws -> [Sugestao] {
-        let configuracao = try Configuracao.carregar()
+        let configuracao = try await Configuracao.preparar()
         let liberados = configuracao.conhecimento?.liberadosNoPerfil ?? []
         let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
         let texto = try await configuracao.comMotorAvulso { motor, pasta in
@@ -469,7 +491,19 @@ final class Painel {
         Task { await atualizarHistoricoDaAlma() }
     }
 
+    /// Uma de cada vez e numa tarefa própria: mandar uma mensagem cancela o descanso, e uma Passada cortada no meio contaria como falha.
     private func consolidar() async {
+        let anterior = consolidando
+        let atual = Task {
+            await anterior?.value
+            await consolidarUmaVez()
+        }
+        consolidando = atual
+        await atual.value
+        if consolidando == atual { consolidando = nil }
+    }
+
+    private func consolidarUmaVez() async {
         guard let consolidador else { return }
         _ = await consolidador.rodar()
         await atualizarHistoricoDaMemoria()
@@ -575,6 +609,7 @@ final class Painel {
 
     func sair() {
         Task {
+            religador?.cancel()
             // Uma rotina interrompida aqui não conta: ela roda de novo quando o app voltar.
             for ciclo in ciclos { ciclo.cancel() }
             acordar()
@@ -589,18 +624,72 @@ final class Painel {
 
     // MARK: Ciclo
 
-    private func iniciar() {
+    /// Monta o agente e as conversas com os ajustes do disco: ao abrir o app e sempre que uma conexão muda.
+    func religar() {
+        mudou = true
+        guard religador == nil else { return }
+        religador = Task {
+            while mudou, !Task.isCancelled {
+                mudou = false
+                if agente != nil {
+                    // Vários cliques seguidos, como ao marcar repositórios, viram uma volta só.
+                    try? await Task.sleep(for: .seconds(1))
+                    if mudou { continue }
+                    religando = true
+                    await desligar()
+                }
+                if !Task.isCancelled { await ligar() }
+                religando = false
+            }
+            religador = nil
+        }
+    }
+
+    /// Espera o que está em andamento: mudar um ajuste não pode custar uma tarefa, uma resposta nem uma rotina.
+    private func desligar() async {
+        while let agente, await !agente.desligar(), !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
+        while !Task.isCancelled {
+            if rodando == nil, !iniciativa.pensando, consolidando == nil, await conversas.desligar() { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        // O app está fechando, e quem encerra é o `sair`.
+        guard !Task.isCancelled else { return }
+        let antigas = ciclos + companhia
+        (ciclos, companhia) = ([], [])
+        for tarefa in antigas { tarefa.cancel() }
+        acordar()
+        for tarefa in antigas { await tarefa.value }
+        await motor?.encerrar()
+        await codex?.encerrar()
+        (agente, aprovacoes, motor, codex) = (nil, nil, nil, nil)
+        // O atendente fica: o próximo herda dele as leituras.
+        (consolidador, lapidador, motorDaPersonalidade) = (nil, nil, nil)
+        (porteiro, agendador, iniciador, ajustesDaIniciativa) = (nil, nil, nil, nil)
+        (liberadas, rotinas, pedidos) = ([], [], [])
+        (erroDasPermissoes, erroDasRotinas, erroDaIniciativa) = (nil, nil, nil)
+    }
+
+    private func ligar() async {
+        erro = nil
+        conexoes.ler()
         do {
-            let configuracao = try Configuracao.carregar()
-            let intervalo = Duration.seconds(max(1, configuracao.intervaloEmMinutos) * 60)
             // Ciclo próprio: uma tarefa demorada não atrasa a memória, e pausar o agente não a para.
-            pastasExcluidas = configuracao.conhecimento?.pastasExcluidas ?? []
-            Task {
-                while !Task.isCancelled {
-                    await indexar()
-                    try? await Task.sleep(for: intervalo)
+            let ajustes = try Configuracao.carregar()
+            let primeira = pastasExcluidas == nil
+            pastasExcluidas = ajustes.conhecimento?.pastasExcluidas ?? []
+            if primeira {
+                Task {
+                    while !Task.isCancelled {
+                        await indexar()
+                        try? await Task.sleep(for: .seconds(max(1, ajustes.intervaloEmMinutos) * 60))
+                    }
                 }
             }
+            defer { preparo = nil }
+            var configuracao = try await Configuracao.preparar { passo in Task { @MainActor in self.preparo = passo } }
+            configuracao.acharCodex()
+            conexoes.configuracao = configuracao
+            let intervalo = Duration.seconds(max(1, configuracao.intervaloEmMinutos) * 60)
             tarefasPorDia = configuracao.limites.tarefasPorDia
             let motor = configuracao.motor
             let codex = configuracao.codex
@@ -623,7 +712,7 @@ final class Painel {
             let mac = configuracao.acessoAoMac(aprovador: aprovacoes)
             if let porteiro = mac?.porteiro {
                 self.porteiro = porteiro
-                Task { for await novas in porteiro.mudancas { self.liberadas = novas } }
+                companhia.append(Task { for await novas in porteiro.mudancas { self.liberadas = novas } })
             }
             agendador = configuracao.agendador(notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) })
             limitesDasRotinas = configuracao.limitesDasRotinas
@@ -632,6 +721,9 @@ final class Painel {
                 estadoDoAgente: { await agente.estado }
             )
             let pasta = try Configuracao.pastaDoChat()
+            // Sem o login, o Claude tentaria pesquisar e falharia toda vez.
+            let daBusca = Conexoes.chatgptLigado ? codex : nil
+            let anterior = self.atendente
             let atendente = Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
                 motor: configuracao.motorDoChat, consultas: consultas, arquivo: configuracao.chats,
@@ -641,9 +733,9 @@ final class Painel {
                     Task { @MainActor in await self.passar() }
                 },
                 caderno: caderno, personalidade: personalidade, aprendiz: AprendizApple(), mac: mac,
-                navegador: configuracao.navegador(codex: codex), agendador: agendador,
+                navegador: configuracao.navegador(codex: daBusca), agendador: agendador,
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
-                prazo: mac == nil ? .seconds(300) : .seconds(1_200),
+                prazo: mac == nil ? .seconds(300) : .seconds(1_200), leituras: await anterior?.leiturasGuardadas ?? [:],
                 aoDescansar: { [weak self] in await self?.consolidar() }
             )
             self.atendente = atendente
@@ -658,33 +750,36 @@ final class Painel {
                 conversas: { await atendente.conversas() },
                 leituras: { await atendente.leituras(de: $0) },
                 descartarLeituras: { await atendente.descartarLeituras($0) },
-                habilitado: { configuracao.atualizarMemoria }
+                habilitado: { [configuracao] in configuracao.atualizarMemoria }
             )
             lapidador = Lapidador(
                 motor: motorDaPersonalidade, personalidade: personalidade, arquivo: arquivoDoConsolidador, pasta: pasta,
                 conversas: { await atendente.conversas() },
-                habilitado: { configuracao.mudarAlma },
-                intervaloEmHoras: { configuracao.intervaloDaAlmaEmHoras }
+                habilitado: { [configuracao] in configuracao.mudarAlma },
+                intervaloEmHoras: { [configuracao] in configuracao.intervaloDaAlmaEmHoras }
             )
-            Task { await self.consolidar() }
+            // Ao religar, a conversa ainda pode estar no meio: quem consolida é o descanso.
+            if anterior == nil { Task { await self.consolidar() } }
 
             if let agendador, let mac {
                 let preparador = Preparador(
-                    motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: codex, comTeto: true),
+                    motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: daBusca, comTeto: true),
                     porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
                 )
                 prepararIniciativa(configuracao, preparador, agendador, agente)
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
             }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
-            atividade = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
-            Task {
+            atividade = atividade ?? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
+            companhia.append(Task {
                 estado = await agente.estado
                 while !Task.isCancelled {
                     await passar()
                     try? await Task.sleep(for: intervalo)
                 }
-            }
+            })
+            // Você pode ter entrado ou saído por fora. Se mudou, liga de novo com ou sem a pesquisa.
+            Task { await conexoes.conferirChatGPT() }
         } catch {
             erro = "\(error)"
         }

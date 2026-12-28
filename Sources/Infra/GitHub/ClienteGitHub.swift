@@ -10,11 +10,31 @@ public struct ErroGitHub: Error, CustomStringConvertible {
     public var description: String { "GitHub \(status): \(mensagem)" }
 }
 
+/// Um repositório para você marcar na aba Conexões.
+public struct RepositorioDoGitHub: Identifiable, Hashable, Sendable {
+    public let id: Repositorio
+    public let privado: Bool
+}
+
 public struct ClienteGitHub: Sendable {
+    /// Abre a página do GitHub com as permissões de que o agente precisa já marcadas. Falta só escolher os repositórios.
+    /// Sem `workflows`, para o GitHub barrar mudança na automação.
+    public static let criarToken = URL(string: """
+        https://github.com/settings/personal-access-tokens/new?name=Agente+Proativo&description=Corrige+e+abre+PRs+em+rascunho&expires_in=366\
+        &contents=write&pull_requests=write&actions=read&issues=read&vulnerability_alerts=read
+        """)!
+
     private let token: @Sendable () throws -> String
+    private let transporte: @Sendable (URLRequest) async throws -> (Data, URLResponse)
     private let raiz = URL(string: "https://api.github.com")!
 
-    public init(token: @escaping @Sendable () throws -> String) { self.token = token }
+    public init(
+        token: @escaping @Sendable () throws -> String,
+        transporte: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) {
+        self.token = token
+        self.transporte = transporte
+    }
 
     func obter<T: Decodable>(_ caminho: String, _ consulta: [String: String] = [:]) async throws -> T {
         try Self.decodificador.decode(T.self, from: try await chamar("GET", caminho, consulta))
@@ -27,6 +47,33 @@ public struct ClienteGitHub: Sendable {
     func apagar(_ caminho: String) async throws { _ = try await chamar("DELETE", caminho) }
 
     func texto(_ caminho: String) async throws -> String { String(decoding: try await chamar("GET", caminho), as: UTF8.self) }
+
+    /// De quem é o token.
+    public func usuario() async throws -> String {
+        struct Resposta: Decodable { let login: String }
+        let resposta: Resposta = try await obter("user")
+        return resposta.login
+    }
+
+    /// Onde você pode gravar, do mexido há menos tempo ao mais antigo. Para em mil, que já não cabem numa lista.
+    public func repositorios() async throws -> [RepositorioDoGitHub] {
+        struct Item: Decodable {
+            struct Permissoes: Decodable { let push: Bool? }
+            let full_name: String
+            let `private`: Bool
+            let archived: Bool?
+            let permissions: Permissoes?
+        }
+        let porPagina = 100
+        var lista: [RepositorioDoGitHub] = []
+        for pagina in 1...10 {
+            let itens: [Item] = try await obter("user/repos", ["per_page": "\(porPagina)", "sort": "pushed", "page": "\(pagina)"])
+            lista += itens.filter { $0.archived != true && $0.permissions?.push == true }
+                .compactMap { item in Repositorio(item.full_name).map { RepositorioDoGitHub(id: $0, privado: item.private) } }
+            if itens.count < porPagina { break }
+        }
+        return lista
+    }
 
     /// Confere se o token enxerga o repositório.
     public func branchPrincipal(de repositorio: Repositorio) async throws -> String {
@@ -66,7 +113,7 @@ public struct ClienteGitHub: Sendable {
         pedido.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         pedido.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
-        let (dados, resposta) = try await URLSession.shared.data(for: pedido)
+        let (dados, resposta) = try await transporte(pedido)
         let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             struct Falha: Decodable { let message: String }

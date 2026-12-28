@@ -3,10 +3,10 @@ import Dominio
 import Foundation
 import Infra
 
-/// O que o bloco `assistente` precisa para funcionar. O login do ChatGPT já foi conferido com o Codex.
+/// O que o assistente precisa para funcionar. O login do ChatGPT já foi conferido com o Codex.
 @MainActor func conferirAssistente(_ configuracao: Configuracao) async {
     guard configuracao.assistente != nil else {
-        return print("      Assistente: desligado. Para ligar: scripts/instalar-assistente.sh")
+        return print("      Assistente: desligado. Para ligar: Ajustes › Conexões, no app")
     }
     guard configuracao.sandbox else {
         return print("      Assistente: sem efeito com \"sandbox\": false no config.json. Ele não alcança o Mac nem a internet")
@@ -15,15 +15,16 @@ import Infra
         guard let iniciativa = try configuracao.ajustesDaIniciativa() else { return "ligado" }
         return "ligado. A iniciativa, se você ligar no app, olha a cada \(Int(iniciativa.intervalo / 60)) min"
     }
-    if configuracao.codex == nil {
-        print("      Pesquisa na internet: desligada. Usa o login do ChatGPT: scripts/instalar-subagentes.sh")
-    }
 }
 
 /// A chave é conferida sempre. As perguntas são cobradas nela, uma fração de centavo cada, e só vão com `--gemini`.
 @MainActor func conferirGemini(_ configuracao: Configuracao) async {
     let revisa = configuracao.assistente != nil && configuracao.sandbox
     guard revisa || configuracao.subagentes != nil else { return }
+    // Sem ela o app funciona, só pergunta mais. Quem pediu o teste com `--gemini` precisa dela.
+    if !comGemini, (try? CofreDeToken.gemini()) == nil {
+        return print("      Gemini: sem chave. Toda mudança nova e toda página vão perguntar. Para pôr uma: Ajustes › Conexões, no app")
+    }
     await conferir("Chave do Gemini") {
         _ = try CofreDeToken.gemini()
         return "no Keychain" + (comGemini ? "" : ". Para testar com uma pergunta curta: scripts/diagnostico.sh --gemini")
