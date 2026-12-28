@@ -4,48 +4,34 @@ import SwiftUI
 
 @main
 struct AgenteProativoApp: App {
+    @NSApplicationDelegateAdaptor private var delegado: Delegado
     @State private var painel = Painel()
-    @State private var pergunta = Pergunta()
 
     var body: some Scene {
         MenuBarExtra {
             PainelView(painel: painel)
         } label: {
-            Image(systemName: painel.icone)
+            IconeView(painel: painel, delegado: delegado)
         }
         .menuBarExtraStyle(.window)
 
-        // Só abrem quando pedidas: o app continua sendo de barra de menu. O endereço de uma conversa abre a primeira, e as
-        // outras dizem que não o atendem, senão qualquer uma poderia recebê-lo.
-        Window("Conversar", id: "conversar") {
-            ConversarView(painel: painel, conversas: painel.conversas)
+        // Quem abre a janela principal é o `Delegado`. O endereço de uma conversa também a abre, e os ajustes dizem que não o
+        // atendem, senão poderiam recebê-lo.
+        Window("Agente Proativo", id: Janela.principal) {
+            ConversarView(painel: painel, conversas: painel.conversas).modifier(NoDock())
         }
         .handlesExternalEvents(matching: [LinkDoApp.conversa])
         .defaultSize(width: 860, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        .commands { Comandos(painel: painel) }
 
-        Window("Perguntar à memória", id: "perguntar") {
-            PerguntarView(pergunta: pergunta)
+        // Não é a cena `Settings`: a partir da barra de menu, ela às vezes não abre ou abre atrás das outras.
+        Window("Ajustes", id: Janela.ajustes) {
+            AjustesView(painel: painel).modifier(NoDock())
         }
         .handlesExternalEvents(matching: [])
-        .defaultSize(width: 620, height: 640)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-
-        Window("E-mail e calendário", id: "fontes") {
-            FontesView(painel: painel)
-        }
-        .handlesExternalEvents(matching: [])
-        .defaultSize(width: 560, height: 480)
-        .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
-
-        Window("Assistente", id: "assistente") {
-            AssistenteView(painel: painel)
-        }
-        .handlesExternalEvents(matching: [])
-        .defaultSize(width: 640, height: 640)
+        .defaultSize(width: 820, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
     }

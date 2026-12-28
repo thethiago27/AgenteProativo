@@ -53,7 +53,7 @@ public struct Perfil: Codable, Hashable, Sendable {
     }
 
     public enum Destino: Sendable {
-        /// Chat, Perguntar…, iniciativa e rotinas: tudo.
+        /// Chat, iniciativa e rotinas: tudo.
         case assistente
         /// Tarefas de repositório e o índice: só o trabalho.
         case tarefa

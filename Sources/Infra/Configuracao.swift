@@ -90,8 +90,9 @@ public struct Configuracao: Codable, Sendable {
         return URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/AgenteProativo")
     }
 
+    public static var arquivo: URL { pasta.appendingPathComponent("config.json") }
+
     public static func carregar() throws -> Configuracao {
-        let arquivo = pasta.appendingPathComponent("config.json")
         guard FileManager.default.fileExists(atPath: arquivo.path) else { throw SemConfiguracao() }
         return try JSONDecoder().decode(Self.self, from: Data(contentsOf: arquivo))
     }

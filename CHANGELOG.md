@@ -11,10 +11,18 @@
 - O assistente marca lembretes. O que você pediu nasce valendo, com Desfazer; o que foi ideia dele vira um cartão. A aba Rotinas mostra, pausa, edita, renova e apaga.
 - O assistente agenda alertas e pesquisas. Na hora, uma sessão do Claude que só lê confere o que você pediu e só avisa se há algo novo. O aviso entra numa conversa da rotina, e o botão Abrir da notificação leva até ela.
 - Os alertas e as pesquisas rodam até 24 vezes por dia, somados (`execucoesPorDia`), e esperam quando o plano do Claude ou o do ChatGPT passa de `usoMaximoDoPlano`.
-- O assistente toma a iniciativa, se você ligar em Assistente… › Iniciativa. A cada 30 minutos, das 8h às 20h, olha a agenda, os e-mails novos, o que o agente fez e os arquivos que chegaram, e só te chama quando preparou algo, até 3 vezes por dia. "Agora não" faz a sugestão não voltar.
+- O assistente toma a iniciativa, se você ligar em Ajustes › Iniciativa. A cada 30 minutos, das 8h às 20h, olha a agenda, os e-mails novos, o que o agente fez e os arquivos que chegaram, e só te chama quando preparou algo, até 3 vezes por dia. "Agora não" faz a sugestão não voltar.
 - O endereço `agenteproativo://conversa/ID` abre uma conversa no app. Ele só escolhe o que aparece na tela.
 - O Claude do chat sabe a hora, e não só o dia.
 - `swift run diagnostico revisor` tem casos de páginas, de textos da internet e de rotinas.
+
+### Mudou
+
+- A conversa é a janela principal: abre com o app e pelo Dock. Com uma janela aberta, o app aparece no Dock e tem menus. No login, abre só na barra de menu.
+- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Perfil, Fontes, Memória, Iniciativa, Rotinas e Permissões.
+- A aba Memória mostra o que está indexado, por tipo, sem o texto.
+- A janela Perguntar saiu: quem consulta a memória é o Claude, quando você conversa.
+- Os menus e os textos do sistema aparecem em português.
 
 ### Corrigido
 

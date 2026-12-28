@@ -110,7 +110,7 @@ public actor Agendador {
 
     private func caber(em atuais: [Rotina]) throws {
         guard atuais.count(where: \.ativa) < limites.ativas else {
-            throw Rotina.Invalida("Já há \(limites.ativas) rotinas ativas, que é o máximo. Pause ou apague uma em Assistente… › Rotinas.")
+            throw Rotina.Invalida("Já há \(limites.ativas) rotinas ativas, que é o máximo. Pause ou apague uma em Ajustes › Rotinas.")
         }
     }
 
@@ -288,7 +288,7 @@ public actor Agendador {
         mudar(id) { $0.encerrar() }
         // A data de fim foi você que escolheu, e o que está pausado não avisa. Só o que pararia sem você saber.
         if rotina.fim == nil, !rotina.pausada {
-            _ = await notificar("A rotina \"\(rotina.titulo)\" expirou", "Ela já não roda. Para continuar, renove em Assistente… › Rotinas.")
+            _ = await notificar("A rotina \"\(rotina.titulo)\" expirou", "Ela já não roda. Para continuar, renove em Ajustes › Rotinas.")
         }
     }
 

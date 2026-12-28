@@ -125,7 +125,7 @@ enum Instrucoes {
         texto.replacingOccurrences(of: #"(?i)<\s*/?\s*(evento|memoria|conversa|agente|perfil|web|avisos?|panorama|trechos)\b[^>]*>"#, with: "", options: .regularExpression)
     }
 
-    /// O que se sabe de quem está falando. Vai para o chat e o Perguntar…, nunca para uma tarefa de repositório.
+    /// O que se sabe de quem está falando. Vai para o chat, nunca para uma tarefa de repositório.
     static func blocoDoPerfil(_ texto: String?) -> String {
         guard let texto, !texto.isEmpty else { return "" }
         return """
@@ -224,7 +224,7 @@ enum Instrucoes {
         lê \(comPesquisa ? "a internet, " : "")a memória, os e-mails e a agenda, não vê esta conversa, não muda nada e gasta o plano da pessoa: escolha o horário mais \
         espaçado que resolve.\(comPesquisa ? "" : " Sem a pesquisa ligada, eles só abrem páginas que a pessoa indicar.") Use quando a pessoa pedir. Se a ideia for sua, ela recebe um cartão para \
         confirmar. Só diga que está criado se a resposta da ferramenta disser, e repita o dia e a hora. Para ver, mudar ou apagar, ela \
-        abre Assistente… › Rotinas.
+        abre Ajustes › Rotinas.
         """
     }
 

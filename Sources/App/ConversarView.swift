@@ -7,6 +7,7 @@ struct ConversarView: View {
     let painel: Painel
     @Bindable var conversas: Conversas
     @State private var apagando: Chat?
+    @Environment(\.openWindow) private var abrirJanela
     @FocusState private var digitando: Bool
 
     var body: some View {
@@ -23,6 +24,12 @@ struct ConversarView: View {
                 }
             }
             .onDeleteCommand { apagando = conversas.respondendoAqui ? nil : conversas.chat }
+            .safeAreaInset(edge: .bottom) {
+                Button { abrirJanela(id: Janela.ajustes) } label: { Label("Ajustes", systemImage: "gearshape") }
+                    .buttonStyle(.borderless)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
             .navigationSplitViewColumnWidth(min: 170, ideal: 210)
             .toolbar {
                 Button("Nova conversa", systemImage: "square.and.pencil", action: comecar).help("Nova conversa").keyboardShortcut("n")
@@ -57,8 +64,7 @@ struct ConversarView: View {
         .onDisappear { conversas.janela(aberta: false) }
         .onOpenURL { url in
             conversas.abrir(url)
-            // Sem ícone no Dock, a janela nasceria atrás das outras.
-            NSApplication.shared.activate()
+            NSApplication.shared.virParaFrente()
         }
     }
 

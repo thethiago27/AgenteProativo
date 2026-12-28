@@ -7,7 +7,7 @@ import Observation
 import ServiceManagement
 import TriagemApple
 
-/// Uma conta do Gmail como a janela de fontes a mostra.
+/// Uma conta do Gmail como a aba Fontes a mostra.
 struct ContaDoGmail: Identifiable, Hashable {
     let id: String
     var indexadas = 0
@@ -34,6 +34,7 @@ final class Painel {
     private(set) var desconectando = false
     private(set) var erroDoGmail: String?
     let conversas = Conversas()
+    let acervo = Acervo()
     /// O que o assistente sabe de você, como está no disco.
     private(set) var perfil = Perfil()
     /// Falso até a primeira leitura: antes dela, um perfil vazio não quer dizer nada.
@@ -68,7 +69,7 @@ final class Painel {
     private var sonos: [Int: Task<Void, Never>] = [:]
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
-    private var indexando = false
+    private(set) var indexando = false
     /// A primeira passada desde que o app abriu já terminou.
     private var indexado = false
     /// Alguém pediu enquanto outra passada rodava.
@@ -260,7 +261,7 @@ final class Painel {
 
     /// O que se repete nos últimos 90 dias da agenda. Nada sai do Mac.
     func sugerirPelaAgenda() async throws -> [Sugestao] {
-        guard AgendaDoMac.acesso() == .liberado else { throw FonteIndisponivel("permita o calendário em Fontes… para ver as sugestões") }
+        guard AgendaDoMac.acesso() == .liberado else { throw FonteIndisponivel("permita o calendário em Ajustes › Fontes para ver as sugestões") }
         let agora = Date()
         let periodo = DateInterval(start: agora.addingTimeInterval(-Double(SugestoesDaAgenda.dias) * 86_400), end: agora)
         return SugestoesDaAgenda.sugerir(try await lerAgenda(periodo))
@@ -316,6 +317,7 @@ final class Painel {
 
     // MARK: Ações da interface
 
+    func conferirMemoria() { Task { await indexar() } }
     func rodarAgora() {
         Task { await passar() }
         Task { await indexar() }
@@ -375,7 +377,7 @@ final class Painel {
                 erroDoGmail = "\(error)"
             }
             conectando = false
-            NSApplication.shared.activate()
+            NSApplication.shared.virParaFrente()
             conferirContas(falhas: [])
             await indexar()
         }
@@ -607,7 +609,7 @@ final class Painel {
     }
 
     private var conversaNaFrente: Bool {
-        NSApplication.shared.isActive && NSApplication.shared.keyWindow?.identifier?.rawValue.hasPrefix("conversar") == true
+        NSApplication.shared.isActive && NSApplication.shared.keyWindow?.identifier?.rawValue.hasPrefix(Janela.principal) == true
     }
 }
 #endif

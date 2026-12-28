@@ -48,7 +48,7 @@ func buscar(_ argumentos: [String]) async throws {
     let pergunta = argumentos.dropFirst(pessoal ? 1 : 0).joined(separator: " ")
     let achados = try await Conversa(buscador: abrir().recuperador).procurar(pergunta, onde: pessoal ? .pessoal : .trabalho)
     guard !achados.isEmpty else {
-        return print(pessoal ? "Nada nos e-mails e na agenda. Eles são ligados no app, em Fontes…" : "Nada encontrado. Já rodou `memoria indexar`?")
+        return print(pessoal ? "Nada nos e-mails e na agenda. Eles são ligados no app, em Ajustes › Fontes" : "Nada encontrado. Já rodou `memoria indexar`?")
     }
     for (numero, achado) in achados.enumerated() {
         let posicoes = achado.posicaoPorSentido == nil && achado.posicaoPorPalavra == nil ? "pela data" : "sentido \(achado.posicaoPorSentido.map(String.init) ?? "-"), palavra \(achado.posicaoPorPalavra.map(String.init) ?? "-")"
@@ -115,7 +115,7 @@ func perfil(_ acao: String?) async throws {
         try FileManager.default.removeItem(at: proposto)
         print("""
             Perfil aceito: \(arquivo.arquivo.path)
-            A parte de trabalho vale a partir da próxima tarefa do agente. Veja e corrija no app, em Assistente….
+            A parte de trabalho vale a partir da próxima tarefa do agente. Veja e corrija no app, em Ajustes › Perfil.
             """)
         try await indexar()
     case nil:

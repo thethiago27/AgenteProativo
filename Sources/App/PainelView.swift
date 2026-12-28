@@ -22,11 +22,9 @@ struct PainelView: View {
             historico
             Divider()
             HStack {
-                Button("Conversar…") { abrir("conversar") }
-                Button("Perguntar…") { abrir("perguntar") }
+                Button("Conversar") { abrir(Janela.principal) }.buttonStyle(.borderedProminent)
                 Spacer()
-                Button("Assistente…") { abrir("assistente") }
-                Button("Fontes…") { abrir("fontes") }
+                Button("Ajustes…") { abrir(Janela.ajustes) }
             }
             .controlSize(.small)
             Text(painel.conhecimento)
@@ -41,8 +39,8 @@ struct PainelView: View {
 
     private func abrir(_ janela: String) {
         abrirJanela(id: janela)
-        // Sem ícone no Dock, a janela nasceria atrás das outras.
-        NSApplication.shared.activate()
+        // Uma janela que já estava aberta não aparece de novo: precisa vir para a frente.
+        NSApplication.shared.virParaFrente()
     }
 
     private var cabecalho: some View {
@@ -81,10 +79,8 @@ struct PainelView: View {
 
     private var rodape: some View {
         HStack {
-            Toggle("Abrir no login", isOn: Binding(get: { painel.abreNoLogin }, set: { painel.abrirNoLogin($0) }))
-                .toggleStyle(.checkbox)
-            Spacer()
             Button("Rodar agora") { painel.rodarAgora() }
+            Spacer()
             Button("Sair") { painel.sair() }
         }
         .controlSize(.small)
