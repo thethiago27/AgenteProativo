@@ -49,6 +49,10 @@ final class Painel {
     private(set) var limitesDasRotinas = LimitesDasRotinas()
     /// A rotina que está usando o Claude agora.
     private(set) var rodando: Rotina.ID?
+    private(set) var iniciativa = Iniciativa.Retrato()
+    /// Nulos sem o bloco `assistente`, ou com um horário errado nele.
+    private(set) var ajustesDaIniciativa: AjustesDaIniciativa?
+    private(set) var erroDaIniciativa: String?
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
@@ -57,13 +61,16 @@ final class Painel {
     private var codex: MotorCodex?
     /// Nulo sem o bloco `assistente`.
     private var agendador: Agendador?
-    /// Um para os lembretes e outro para o que usa o Claude.
+    private var iniciador: Iniciativa?
+    /// Um para os lembretes e outro para o que usa o Claude: as rotinas e a iniciativa, uma de cada vez.
     private var ciclos: [Task<Void, Never>] = []
     /// A espera de cada ciclo até a próxima rotina. Mexer numa delas interrompe as duas, porque a próxima pode ter mudado.
     private var sonos: [Int: Task<Void, Never>] = [:]
     /// Nulo enquanto a configuração não carrega: sem saber o que excluir, nada é indexado.
     private var pastasExcluidas: [String]?
     private var indexando = false
+    /// A primeira passada desde que o app abriu já terminou.
+    private var indexado = false
     /// Alguém pediu enquanto outra passada rodava.
     private var indexarDeNovo = false
     private var passada: Task<Passada, any Error>?
@@ -160,7 +167,7 @@ final class Painel {
             },
             Task { [avisos] in
                 await repetir(1) {
-                    await agendador.trabalhar { rotina in
+                    let quando = await agendador.trabalhar { rotina in
                         await self.mostrar(rodando: rotina.id)
                         let desfecho: Result<Desfecho, any Error>
                         do { desfecho = .success(try await executor.rodar(rotina)) } catch { desfecho = .failure(error) }
@@ -170,6 +177,8 @@ final class Painel {
                         let conversa = try await atendente.avisar(aviso, de: rotina)
                         return await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa)
                     }
+                    await self.tomarIniciativa(atendente)
+                    return quando
                 }
             },
         ]
@@ -187,6 +196,63 @@ final class Painel {
             let sono = Task { _ = try? await Task.sleep(for: .seconds(max(0.5, quando.timeIntervalSinceNow))) }
             sonos[ciclo] = sono
             await sono.value
+        }
+    }
+
+    // MARK: Iniciativa
+
+    var temIniciativa: Bool { iniciador != nil }
+
+    func ligarIniciativa(_ sim: Bool) {
+        mexerNaIniciativa { try await $0.ligar(sim) }
+    }
+
+    func dispensar(_ conversa: Chat.ID) { mexerNaIniciativa { try await $0.dispensar(conversa) } }
+
+    private func mexerNaIniciativa(_ operacao: @escaping @Sendable (Iniciativa) async throws -> Void) {
+        guard let iniciador else { return }
+        Task {
+            do {
+                try await operacao(iniciador)
+                erroDaIniciativa = nil
+                acordar()
+            } catch {
+                erroDaIniciativa = "\(error)"
+            }
+        }
+    }
+
+    /// Com a indexação rodando, fica para a próxima volta do ciclo, em até um minuto: esperar por ela aqui seguraria as rotinas.
+    private func tomarIniciativa(_ atendente: Atendente) async {
+        guard let iniciador, indexado, !indexando else { return }
+        await iniciador.passar { [avisos] aviso in
+            let conversa = try await atendente.chamar(aviso)
+            return (conversa, await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa, sugestao: true))
+        }
+    }
+
+    private func prepararIniciativa(_ configuracao: Configuracao, _ preparador: Preparador, _ agendador: Agendador, _ agente: Agente) {
+        do {
+            guard let ajustes = try configuracao.ajustesDaIniciativa() else { return }
+            let excluidas = pastasExcluidas ?? []
+            let iniciador = Iniciativa(
+                arquivo: configuracao.arquivoDaIniciativa, ajustes: ajustes,
+                fontes: FontesDoPanorama(
+                    agenda: { AgendaDoMac.acesso() == .liberado ? try await self.lerAgenda($0) : [] },
+                    emails: { try await ConhecimentoLocal(pastasExcluidas: excluidas).indice.recentes(desde: $0, tipos: [.email], limite: 300) },
+                    estado: { await agente.estado }, arquivos: { try ArquivosNovos().desde($0) }, rotinas: { try await agendador.ler() }
+                ),
+                preparador: preparador, agendador: agendador
+            )
+            ajustesDaIniciativa = ajustes
+            self.iniciador = iniciador
+            Task { for await novo in iniciador.mudancas { iniciativa = novo } }
+            Task { [avisos] in for await conversa in avisos.dispensas { dispensar(conversa) } }
+            Task {
+                do { try await iniciador.ler() } catch { erroDaIniciativa = "Não consegui abrir iniciativa.json, então ela fica parada: \(error)" }
+            }
+        } catch {
+            erroDaIniciativa = "\(error)"
         }
     }
 
@@ -409,11 +475,12 @@ final class Painel {
             )
             conversas.ligar(atendente)
             if let agendador, let mac {
-                let executor = ExecutorDeRotina(
+                let preparador = Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: codex, comTeto: true),
                     porteiro: mac.porteiro, caderno: caderno, pasta: pasta
                 )
-                rodarRotinas(agendador, executor, atendente)
+                prepararIniciativa(configuracao, preparador, agendador, agente)
+                rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
             }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
@@ -454,6 +521,7 @@ final class Painel {
             await indexarUmaVez(excluidas)
         } while indexarDeNovo && !desconectando
         indexando = false
+        indexado = true
     }
 
     private func indexarUmaVez(_ excluidas: [String]) async {

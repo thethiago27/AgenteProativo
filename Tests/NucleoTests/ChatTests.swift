@@ -769,6 +769,25 @@ private final class AprendizFalso: Aprendiz {
         #expect(motor.recebidas.first?.contains("Saiu a beta") == true)
     }
 
+    @Test func cadaChamadaDaIniciativaEUmaConversaNovaEOCartaoSoCriaComOSeuSim() async throws {
+        let guardadas = RotinasFalsas()
+        let atendente = atendente(MotorDeConversaFalso([]), mac: mac(), agendador: Agendador(arquivo: guardadas, notificar: { _, _ in true }))
+        let sugestao = try Rotina(
+            tipo: .alerta, titulo: "Acme", objetivo: "o que saiu", cron: ExpressaoCron("0 8 * * 1"), umaVez: false, origem: .sugestao, criada: .now
+        )
+        var aviso = Aviso(titulo: "Preparei um resumo", mensagem: "Veja [3].", fontes: [Self.fonte(3, "a")], leuPessoal: true)
+        aviso.rotinas = [CartaoDeRotina(rotina: sugestao, motivo: "A ideia foi do assistente.", situacao: .aguardando)]
+        let primeira = try await atendente.chamar(aviso)
+        let segunda = try await atendente.chamar(Aviso(titulo: "Outra", mensagem: "m"))
+        #expect(primeira != segunda)
+        let chat = try #require(arquivo.chats.withLock { $0[primeira] })
+        #expect(chat.titulo == "Preparei um resumo" && chat.rotina == nil && chat.leuPessoal && chat.mensagens.map(\.texto) == ["**Preparei um resumo**\n\nVeja [1]."])
+        #expect(arquivo.chats.withLock { $0[segunda] }.map { !$0.leuPessoal && $0.mensagens[0].rotinas == nil } == true)
+        #expect(guardadas.rotinas.isEmpty)
+        await atendente.confirmarRotina(sugestao.id, em: primeira)
+        #expect(guardadas.rotinas.map(\.titulo) == ["Acme"] && arquivo.chats.withLock { $0[primeira]?.mensagens[0].rotinas?.first?.situacao } == .criada)
+    }
+
     @Test func umAvisoQueLeuEmailOuTextoSuspeitoTrancaAConversa() async throws {
         let atendente = atendente(MotorDeConversaFalso([]))
         let rotina = try alerta()

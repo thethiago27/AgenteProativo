@@ -13,6 +13,8 @@ public struct Aviso: Hashable, Sendable {
     /// O que a sessão leu tranca a conversa em que o aviso aparece.
     public var leuPessoal: Bool
     public var leuSuspeito: Bool
+    /// As rotinas que ela sugeriu. Nenhuma existe até você confirmar no cartão.
+    public var rotinas: [CartaoDeRotina] = []
 
     public init(titulo: String, mensagem: String, fontes: [Fonte] = [], leuPessoal: Bool = false, leuSuspeito: Bool = false) {
         self.titulo = titulo
@@ -22,14 +24,15 @@ public struct Aviso: Hashable, Sendable {
         self.leuSuspeito = leuSuspeito
     }
 
-    /// O que a rotina guarda, para não repetir. Os números das fontes mudam de uma vez para outra.
+    /// O que fica guardado, para não repetir. Os números das fontes mudam de uma vez para outra.
     var resumo: String { titulo + "\n" + Citacoes.tirar(de: mensagem) }
 
     /// Diz a mesma coisa que `outro`, sem contar maiúsculas, espaços nem pontuação?
-    func repete(_ outro: String) -> Bool {
-        func letras(_ texto: String) -> String { texto.lowercased().filter { $0.isLetter || $0.isNumber } }
-        return letras(resumo) == letras(outro)
-    }
+    func repete(_ outro: String) -> Bool { Self.letras(resumo) == Self.letras(outro) }
+
+    func temOTitulo(_ outro: String) -> Bool { Self.letras(titulo) == Self.letras(outro) }
+
+    private static func letras(_ texto: String) -> String { texto.lowercased().filter { $0.isLetter || $0.isNumber } }
 }
 
 /// Como terminou uma sessão que roda sozinha.
@@ -52,13 +55,22 @@ actor Preparo: FerramentasDoChat {
         var titulo: String
         /// O que você escreveu. É tudo o que o revisor sabe do que você quer.
         var intencao: [String]
-        var ultimoAviso: String?
+        /// Os avisos que você já recebeu. Um igual não sai.
+        var jaAvisados: [String] = []
+        /// Os títulos a que você respondeu "Agora não". Outro com o mesmo título não sai.
+        var dispensados: [String] = []
         /// Não há próxima vez para ficar quieto agora.
         var temQueAvisar = false
         /// O próprio pedido pode citar um e-mail.
         var leuPessoal = false
         var vestigios = Vestigios()
+        /// O que já vai no pedido e ele pode citar, numerado a partir de 1.
+        var trechos: [Achado] = []
+        /// Confere uma rotina que ele sugeriu, sem criar. Sem isto, ele não sugere.
+        var montar: (@Sendable (PedidoDeRotina, _ leuPessoal: Bool) async throws -> Rotina)?
     }
+
+    static let maximoDeSugestoes = 2
 
     nonisolated let capacidades: Set<CapacidadeDoChat>
     private let ajustes: Ajustes
@@ -71,6 +83,7 @@ actor Preparo: FerramentasDoChat {
     private var fontes: [Int: Fonte] = [:]
     private var vestigios: Vestigios
     private var desfecho: Desfecho?
+    private var sugestoes: [CartaoDeRotina] = []
     private var semCota: PesquisaSemCota?
     private var fechado = false
 
@@ -80,10 +93,13 @@ actor Preparo: FerramentasDoChat {
         self.navegador = navegador
         self.porteiro = porteiro
         self.pasta = pasta
-        capacidades = Set([.avisos] + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? []))
+        capacidades = Set(
+            [.avisos] + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? []) + (ajustes.montar == nil ? [] : [.rotinas])
+        )
         vestigios = ajustes.vestigios
         chat = Chat(criado: .now)
         if ajustes.leuPessoal { chat.marcarPessoal() }
+        for fonte in chat.numerar(ajustes.trechos) { fontes[fonte.numero] = fonte }
     }
 
     /// Uma ferramenta atrasada não muda mais nada. Um aviso pronto vale mesmo que uma busca tenha falhado.
@@ -93,6 +109,7 @@ actor Preparo: FerramentasDoChat {
         if case .aviso(var aviso) = desfecho {
             aviso.leuPessoal = chat.leuPessoal
             aviso.leuSuspeito = chat.leuSuspeito == true
+            aviso.rotinas = sugestoes
             return .aviso(aviso)
         }
         if let semCota { throw semCota }
@@ -163,6 +180,22 @@ actor Preparo: FerramentasDoChat {
         ))
     }
 
+    // MARK: Sugerir
+
+    /// Nada é criado aqui: o cartão vai junto com o aviso, e só você confirma.
+    func criarRotina(_ pedido: PedidoDeRotina) async throws -> String {
+        guard let montar = ajustes.montar else { throw FerramentaIndisponivel() }
+        try conferir()
+        let rotina = try await montar(pedido, chat.leuPessoal)
+        try conferir()
+        // Contado depois de esperar: duas chamadas ao mesmo tempo passariam do máximo.
+        guard sugestoes.count < Self.maximoDeSugestoes else {
+            throw Atendente.Recusa("Você já sugeriu \(Self.maximoDeSugestoes) rotinas, que é o máximo de uma vez.")
+        }
+        sugestoes.append(CartaoDeRotina(rotina: rotina, motivo: "A ideia foi do assistente.", situacao: .aguardando))
+        return "Ainda não foi criada. O cartão vai junto com o aviso, e só a pessoa pode confirmar: termine com `avisar` e explique a ideia em uma frase."
+    }
+
     // MARK: Terminar
 
     /// Só sai quando a sessão acaba, e o último vale.
@@ -174,10 +207,14 @@ actor Preparo: FerramentasDoChat {
             throw Atendente.Recusa("Faltou o título, com até \(Aviso.maximoDoTitulo) letras, ou a mensagem, com até \(Aviso.maximoDaMensagem).")
         }
         let aviso = Aviso(titulo: titulo, mensagem: mensagem, fontes: Citacoes.em(mensagem).sorted().compactMap { fontes[$0] })
-        if let ultimo = ajustes.ultimoAviso, aviso.repete(ultimo) {
-            // Repetido, ele não sai. Numa rotina que roda de novo, isso é o mesmo que não haver nada novo.
-            desfecho = .nada(motivo: "O aviso seria igual ao último.")
-            return "É igual ao último aviso, que a pessoa já recebeu, então não vai sair. Pode terminar."
+        // Repetido, ele não sai. Numa sessão que roda de novo, isso é o mesmo que não haver nada novo.
+        if ajustes.jaAvisados.contains(where: aviso.repete) {
+            desfecho = .nada(motivo: "O aviso seria igual a um anterior.")
+            return "É igual a um aviso que a pessoa já recebeu, então não vai sair. Pode terminar."
+        }
+        if ajustes.dispensados.contains(where: aviso.temOTitulo) {
+            desfecho = .nada(motivo: "Você já respondeu \"Agora não\" a essa sugestão.")
+            return "A pessoa já respondeu \"Agora não\" a isso, então não vai sair. Pode terminar."
         }
         desfecho = .aviso(aviso)
         return "O aviso está pronto e sai quando você terminar. Chame de novo só para trocar o texto."
