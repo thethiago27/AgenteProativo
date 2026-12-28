@@ -112,7 +112,10 @@ import Testing
 
         let fonte = FonteDeNotas(projetos: ProjetosLocais(casa: casa, ignorarTemporarios: false), memoria: memoria)
         var documentos: [Documento] = []
-        for origem in try await fonte.origens() { documentos += try await fonte.documentos(de: origem) }
+        let origens = try await fonte.origens()
+        for origem in origens { documentos += try await fonte.documentos(de: origem) }
+        // Com outro teto, quem já estava no índice entra de novo.
+        #expect(origens.map(\.assinatura).allSatisfy { $0.hasSuffix("-\(DocumentoMarkdown.maximoParaTarefa)") })
         #expect(documentos.map(\.titulo) == ["Perfil de trabalho"])
         #expect(documentos.first?.tipo == .estilo)
         #expect(documentos.first?.texto == "- Prefere mudanças pequenas\n- Usa Swift Testing")

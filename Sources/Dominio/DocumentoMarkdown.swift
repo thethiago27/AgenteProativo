@@ -5,10 +5,11 @@ import Foundation
 ///
 /// A fonte de verdade é o texto: mudar um tópico mexe só nas linhas dele e deixa todo o resto do arquivo igual, byte a byte.
 public struct DocumentoMarkdown: Hashable, Sendable {
-    /// O que cabe do MEMORIA.md num prompt de conversa.
-    public static let maximoParaOAssistente = 16_000
+    /// O que cabe do MEMORIA.md num prompt de conversa. São uns 24 mil tokens, 2% do que o Sonnet aceita: o teto existe pelo gasto do
+    /// plano, não pelo modelo.
+    public static let maximoParaOAssistente = 60_000
     /// O que cabe da parte de trabalho num prompt de tarefa de repositório.
-    public static let maximoParaTarefa = 2_000
+    public static let maximoParaTarefa = 15_000
     /// O que cabe do SOUL.md.
     public static let maximoDaAlma = 6_000
     public static let avisoDeCorte = "(O restante foi omitido por passar do limite.)"
@@ -411,7 +412,7 @@ public struct DocumentoMarkdown: Hashable, Sendable {
         return TextoCortado(texto: texto, cortado: true, excedente: inteiro.count - maximo)
     }
 
-    /// O que vai para o Claude: nas tarefas de repositório, só os tópicos das seções de trabalho, até 2.000 caracteres.
+    /// O que vai para o Claude: nas tarefas de repositório, só os tópicos das seções de trabalho, até `maximoParaTarefa`.
     public func texto(para destino: Perfil.Destino) -> String {
         switch destino {
         case .assistente:

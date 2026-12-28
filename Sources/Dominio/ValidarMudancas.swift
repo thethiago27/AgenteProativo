@@ -36,7 +36,7 @@ public enum ValidarMudancas {
 
     public enum Alvo: Sendable {
         /// `mensagensDaPessoa` são as que a Passada enviou. `data` é a de hoje, como vai no texto de procedência.
-        /// Com `condensar` ligado (memória acima de 12.000 caracteres), o Consolidador também pode apagar tópicos vencidos fora do trabalho.
+        /// Com `condensar` ligado (memória acima de `Consolidador.limiarParaCondensar`), o Consolidador também pode apagar tópicos vencidos fora do trabalho.
         case memoria(mensagensDaPessoa: [String], data: String, condensar: Bool = false)
         case alma
     }

@@ -197,7 +197,7 @@ Para toda lista de itens de perfil (categorias e textos gerados), migrar para ME
 **Validates: Requirements 2.2, 2.3**
 
 ### Property 3: A visão de trabalho só tem seções de trabalho e cabe no teto
-Para todo MEMORIA.md gerado, `texto(para: .tarefa)` contém apenas textos de tópicos das Seções de trabalho e no máximo 2.000 caracteres.
+Para todo MEMORIA.md gerado, `texto(para: .tarefa)` contém apenas textos de tópicos das Seções de trabalho e no máximo 15.000 caracteres.
 **Validates: Requirements 2.8, 4.5**
 
 ### Property 4: O texto do prompt é limpo
