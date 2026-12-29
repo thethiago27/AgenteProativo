@@ -54,7 +54,7 @@ Excluir downloads, horário de coleta e outros metadados evita alarmes falsos. G
 
 ## Encaixe no AgenteProativo
 
-O [Vigia e as rotinas](../README.md#pendências-e-vigia) já oferecem verificações locais e agendamento. O [índice SQLite](../Sources/Infra/Conhecimento/IndiceSQLite.swift) já usa [SHA-256 do CryptoKit](https://developer.apple.com/documentation/cryptokit/sha256). O ganho vem de decidir quando uma rotina precisa iniciar uma sessão de IA.
+O [Vigia e as rotinas](guia/rotinas.md#pendências-e-vigia) já oferecem verificações locais e agendamento. O [índice SQLite](../Sources/Infra/Conhecimento/IndiceSQLite.swift) já usa [SHA-256 do CryptoKit](https://developer.apple.com/documentation/cryptokit/sha256). O ganho vem de decidir quando uma rotina precisa iniciar uma sessão de IA.
 
 | Ponto de integração | Mudança proposta |
 |---|---|
