@@ -52,6 +52,7 @@
 
 ### Corrigido
 
+- As tabelas nas respostas das conversas apareciam como texto cru, com as barras e a linha `|---|`. Agora aparecem como tabela, com cabeçalho, alinhamento por coluna e negrito, código e links dentro das células. Um `---` sozinho na linha vira uma linha divisória.
 - O Chrome do assistente não via o conteúdo de sites feitos em React ou Ember, como o LinkedIn: as notificações, a lista de vagas e os botões de candidatura não chegavam, só o título da aba e o que ficava fora do app. Esses sites põem um ouvinte de clique no contêiner do app e em cada cartão, e o retrato tratava o contêiner como um botão sem nome e não lia o que havia dentro. Agora ele lê, e o contêiner só aparece como botão quando não há outro botão, link ou campo dentro dele.
 - Cada caixa de texto aparecia três vezes em `ver_pagina`, duas delas como campos vazios fantasmas (o editor interno do campo), e o `<label>` de um campo aparecia como um botão a mais.
 - O assistente não conseguia desmarcar caixas estilizadas, como o "Seguir empresa" no fim de uma candidatura do LinkedIn: o `input` fica escondido e o clique era recusado com "algo o cobre", ou caía no contêiner em volta sem mudar nada. Agora o clique vai pelo `<label>` do campo quando o próprio campo não pode ser clicado.
