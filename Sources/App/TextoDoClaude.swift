@@ -7,19 +7,25 @@ struct TextoDoClaude: View {
     let texto: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(Array(MarkdownDoChat.blocos(texto).enumerated()), id: \.offset) { _, bloco in
                 switch bloco {
                 case .texto(let texto):
                     Text(Self.formatado(texto))
+                        .font(.system(size: 15))
+                        .lineSpacing(5)
                 case .codigo(let codigo):
-                    Text(codigo)
-                        .font(.callout.monospaced())
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
+                    ScrollView(.horizontal) {
+                        Text(verbatim: codigo)
+                            .font(.system(size: 13, design: .monospaced))
+                            .lineSpacing(4)
+                            .padding(14)
+                    }
+                    .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
                 case .tabela(let tabela):
-                    TabelaDoClaude(tabela: tabela)
+                    ScrollView(.horizontal) {
+                        TabelaDoClaude(tabela: tabela)
+                    }
                 case .divisoria:
                     Divider()
                 }

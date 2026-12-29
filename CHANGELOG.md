@@ -4,6 +4,7 @@
 
 ### Novo
 
+- Conversas com sugestões editáveis, horários nas mensagens, histórico com indicação de resposta em andamento e rolagem horizontal em código e tabelas.
 - O Feed destaca títulos e fontes, e os resumos são curtos e informais: 1 ou 2 frases, até 300 caracteres. A publicação de uma notícia exige que o agente leia a página dela.
 - **Capas no feed**: cada item mostra a imagem que a página dele indica (`og:image` ou `twitter:image`), inclusive os que já estavam no feed. O app a baixa uma vez, com as travas de `abrir_pagina`, e a guarda menor e sem metadados em `conhecimento/capas-do-feed`. Abrir o Feed não acessa o site.
 - **Feed**: o primeiro item da barra lateral mostra notícias, achados e promoções que o assistente procura na internet com base no que sabe de você, por dia, com filtros e o contador de novos. Nasce desligado, em Ajustes › Feed, e precisa do login do ChatGPT. Uma vez por dia (`assistente.feed.horario`, `0 9 * * *`), até `assistente.feed.itensPorVez` itens (5), com **Atualizar agora**, notificação e o endereço `agenteproativo://feed`.

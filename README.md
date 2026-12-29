@@ -71,6 +71,8 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
+Uma sugestão na tela inicial acrescenta texto ao rascunho. Você pode editar antes de enviar. Para ler linhas de código ou tabelas largas, role na horizontal.
+
 Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele. As respostas aparecem formatadas: negrito, listas, links, blocos de código e tabelas.
 
 Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, arquivos nem internet. Só estas ferramentas:

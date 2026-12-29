@@ -14,15 +14,26 @@ struct ConversarView: View {
         NavigationSplitView {
             List(selection: naTela) {
                 Label("Feed", systemImage: "newspaper").badge(painel.feed.novos).tag(NaTela.feed)
-                ForEach(conversas.retrato.chats) { chat in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(chat.titulo).lineLimit(1)
-                        Text(chat.atualizado, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                Section("Conversas") {
+                    ForEach(conversas.retrato.chats) { chat in
+                        HStack(spacing: 10) {
+                            Image(systemName: chat.rotina == nil ? "bubble.left" : "clock.arrow.circlepath")
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(chat.titulo).fontWeight(.medium).lineLimit(1)
+                                if conversas.retrato.respondendo == chat.id {
+                                    Text("Respondendo…").font(.caption)
+                                } else {
+                                    Text(chat.atualizado, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        .contextMenu {
+                            Button("Apagar…", role: .destructive) { apagando = chat }.disabled(conversas.retrato.respondendo == chat.id)
+                        }
+                        .tag(NaTela.conversa(chat.id))
                     }
-                    .contextMenu {
-                        Button("Apagar…", role: .destructive) { apagando = chat }.disabled(conversas.retrato.respondendo == chat.id)
-                    }
-                    .tag(NaTela.conversa(chat.id))
                 }
             }
             .onDeleteCommand { apagando = conversas.respondendoAqui || conversas.noFeed ? nil : conversas.chat }
@@ -32,7 +43,7 @@ struct ConversarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 210)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 238)
             .toolbar {
                 Button("Nova conversa", systemImage: "square.and.pencil", action: comecar).help("Nova conversa").keyboardShortcut("n")
             }
@@ -82,9 +93,9 @@ struct ConversarView: View {
                 faixa("Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.", icone: "exclamationmark.shield")
             }
             mensagens
-            Divider()
             campo
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(conversas.chat?.titulo ?? "Nova conversa")
     }
 
@@ -132,7 +143,7 @@ struct ConversarView: View {
     @ViewBuilder private var mensagens: some View {
         if let chat = conversas.chat {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 26) {
                     ForEach(chat.mensagens) { mensagem in
                         MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
                     }
@@ -150,18 +161,18 @@ struct ConversarView: View {
                         }
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(22)
+                .frame(maxWidth: 780, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
             // Cada conversa começa do fim, e não de onde a outra estava.
             .id(chat.id)
         } else {
-            ContentUnavailableView {
-                Label("Conversar", systemImage: "bubble.left.and.bubble.right")
-            } description: {
-                Text("Pergunte sobre o seu trabalho, os e-mails ou a agenda, ou peça algo para o agente fazer.\nO que você escrever e o que o Claude consultar vão para a Anthropic. Usa o seu plano.")
+            InicioDaConversa { sugestao in
+                if !conversas.rascunho.isEmpty { conversas.rascunho += "\n" }
+                conversas.rascunho += sugestao
+                digitando = true
             }
             .frame(maxHeight: .infinity)
         }
@@ -192,21 +203,41 @@ struct ConversarView: View {
             }
             HStack(alignment: .bottom) {
                 TextField("Escreva uma mensagem", text: $conversas.rascunho, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 15))
+                    .padding(.vertical, 7)
                     .lineLimit(1...8)
                     .focused($digitando)
                     .onSubmit { conversas.enviar() }
                 if conversas.respondendoAqui {
-                    Button("Parar") { conversas.parar() }.keyboardShortcut(.cancelAction)
+                    Button("Parar", systemImage: "stop.fill") { conversas.parar() }
+                        .keyboardShortcut(.cancelAction)
+                        .help("Parar resposta")
                 } else {
-                    Button("Enviar") { conversas.enviar() }
-                        .buttonStyle(.borderedProminent)
+                    Button("Enviar", systemImage: "arrow.up") { conversas.enviar() }
                         .disabled(!conversas.podeEnviar)
                         .help(conversas.respondendo ? "Outra conversa está recebendo uma resposta" : "Enter envia, Option+Enter pula linha")
                 }
             }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .tint(conversas.respondendoAqui ? .red : .indigo)
+            .padding(.leading, 16)
+            .padding(.trailing, 9)
+            .padding(.vertical, 9)
+            .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 22))
+            .overlay {
+                RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(digitando ? Color.indigo.opacity(0.55) : Color.secondary.opacity(0.22))
+            }
+            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
         }
-        .padding(12)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .frame(maxWidth: 780)
     }
 }
 
@@ -218,14 +249,14 @@ private struct MensagemView: View {
 
     var body: some View {
         if mensagem.autor == .voce {
-            Text(mensagem.texto)
-                .textSelection(.enabled)
-                .padding(10)
-                .background(.tint.opacity(0.14), in: .rect(cornerRadius: 10))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 60)
+            BalaoDaConversa(texto: mensagem.texto, quando: mensagem.quando)
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    MarcaDaConversa()
+                    Text("Claude").font(.headline)
+                    Text(mensagem.quando, style: .time).font(.caption).foregroundStyle(.secondary)
+                }
                 if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto) }
                 ForEach(mensagem.propostas) { proposta in
                     PropostaView(painel: painel, conversas: conversas, proposta: proposta)
