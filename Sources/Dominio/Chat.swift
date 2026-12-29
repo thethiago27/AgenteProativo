@@ -201,6 +201,10 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var relatorio: Relatorio?
     /// Resoluções escolhidas pela pessoa por ID de afirmação divergente (Req 25.13).
     public var resolucoesDeDivergencia: [UUID: String]?
+    /// Hipóteses anotadas nesta resposta, cada uma com Desfazer. Opcional para abrir conversas antigas.
+    public var hipoteses: [NotaDeHipotese]?
+    /// Cartões de hipótese esperando a pessoa ou já decididos. Opcional para abrir conversas antigas.
+    public var cartoesDeHipotese: [CartaoDeHipotese]?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id

@@ -249,6 +249,8 @@ struct ConversarView: View {
         case .propondo: "Montando a tarefa"
         case .agendando: "Criando a rotina"
         case .pendencias: "Consultando pendências"
+        case .investigando: "Consultando a memória do app"
+        case .simulando: "Simulando antes de fazer"
         case .noMac(let texto): texto
         case .naWeb(let site): site.map { "Abrindo \($0)" } ?? "Pesquisando na internet"
         case .esperandoVoce: "Esperando você aprovar"

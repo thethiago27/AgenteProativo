@@ -28,12 +28,19 @@ public struct ConflitoDeArquivo: Error, Hashable, CustomStringConvertible {
     public init() {}
 }
 
+extension ArquivoDeDocumento {
+    /// Para quem não cria nada ao carregar.
+    public func carregarSemCriar() throws -> DocumentoMarkdown { try carregar() }
+}
+
 /// Onde o SOUL.md e o MEMORIA.md ficam guardados.
 public protocol ArquivoDeDocumento: Sendable {
     /// Onde ele está, para abrir no editor da pessoa. Nulo nos falsos.
     var caminho: URL? { get }
     /// Cria o arquivo do modelo inicial, ou do que havia antes, quando ele não existe.
     func carregar() throws -> DocumentoMarkdown
+    /// Como `carregar`, sem criar nem migrar arquivo nenhum.
+    func carregarSemCriar() throws -> DocumentoMarkdown
     func salvar(_ documento: DocumentoMarkdown) throws
     /// Só grava se o texto no disco ainda for `esperado`. Senão, lança `ConflitoDeArquivo`.
     func salvar(_ documento: DocumentoMarkdown, seAindaFor esperado: String) throws

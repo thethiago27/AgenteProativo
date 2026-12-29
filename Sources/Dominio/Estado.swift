@@ -26,10 +26,12 @@ public struct Registro: Codable, Hashable, Identifiable, Sendable {
     public let pullRequest: PullRequest?
     /// Quem ajudou. Nulo nos registros sem subagentes e nos de versões antigas.
     public let subagentes: [Subagente]?
+    /// Quando a tarefa começou. Nulo nos registros sem tarefa e nos de versões antigas.
+    public var iniciado: Date?
 
     public init(
         id: UUID = UUID(), quando: Date, evento: Evento, situacao: Situacao, detalhe: String,
-        pullRequest: PullRequest? = nil, subagentes: [Subagente]? = nil
+        pullRequest: PullRequest? = nil, subagentes: [Subagente]? = nil, iniciado: Date? = nil
     ) {
         self.id = id
         self.quando = quando
@@ -38,6 +40,7 @@ public struct Registro: Codable, Hashable, Identifiable, Sendable {
         self.detalhe = detalhe
         self.pullRequest = pullRequest
         self.subagentes = subagentes
+        self.iniciado = iniciado
     }
 }
 
@@ -71,12 +74,15 @@ public struct Estado: Codable, Hashable, Sendable {
 
     public init() {}
 
+    /// Quantos Registros o histórico guarda.
+    public static let maximoDoHistorico = 200
+
     /// Descarta o que não influencia mais nenhuma decisão.
     public mutating func podar(agora: Date) {
         let dia: TimeInterval = 86_400
         vistos = vistos.filter { agora.timeIntervalSince($0.value) < 90 * dia }
         tentativas = tentativas.filter { agora.timeIntervalSince($0.value.ultima) < 7 * dia }
         inicios.removeAll { agora.timeIntervalSince($0) >= dia }
-        if historico.count > 200 { historico.removeLast(historico.count - 200) }
+        if historico.count > Self.maximoDoHistorico { historico.removeLast(historico.count - Self.maximoDoHistorico) }
     }
 }

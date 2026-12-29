@@ -4,6 +4,8 @@ import Foundation
 /// do chat não são representáveis no perfil persistido.
 public enum FerramentaDeLeitura: String, Codable, Sendable, CaseIterable {
     case pesquisa, paginas, memoria, pessoal, pendencias, agente
+    /// As oito Ferramentas de investigação.
+    case investigar
 }
 
 public struct OrcamentoDeEspecialista: Hashable, Sendable, Codable {

@@ -20,6 +20,20 @@ public struct AcessoAoMac: Sendable {
     }
 }
 
+/// O que `autorizar` faria com uma ação, para a Simulação.
+public enum Previsao: Hashable, Sendable {
+    case livre(motivo: String?)
+    case peloMolde(Aprovacao)
+    case enderecoLiberado(host: String)
+    /// O Revisor decide na hora; se ele não liberar, cartão, e aprovar cria `moldeNovo`.
+    case revisor(motivo: String, moldeNovo: Molde?)
+    /// Sem Revisor configurado, ou `perguntarUmaVez`: cartão, e aprovar cria `moldeNovo`.
+    case cartao(motivo: String, moldeNovo: Molde?)
+    /// `perguntar`, ou qualquer mudança com desconfiança: aprovar não libera as próximas.
+    case cartaoSempre(motivo: String)
+    case recusada(motivo: String)
+}
+
 /// Decide cada ação do assistente no Mac. Primeiro a política em código, que nenhum texto consegue mudar. Depois o que
 /// você já aprovou, o revisor e, por fim, você.
 public actor Porteiro {
@@ -247,6 +261,55 @@ public actor Porteiro {
             }
         }
         return liberadas
+    }
+
+    /// A parte de `autorizar` que roda em código, na mesma ordem: sem chamar o Revisor nem o aprovador, sem gravar e sem
+    /// contar usos.
+    public func prever(_ acao: Acao, pasta: URL, contexto: Contexto) -> Previsao {
+        let desconfianca = contexto.desconfianca ?? Self.desconfianca(de: acao, vestigios: contexto.vestigios)
+        let motivo: String
+        /// O Revisor não vê, e o que pergunta sempre.
+        var semRevisor = false
+        var nuncaLibera = false
+        var molde: Molde?
+        switch politica.avaliar(acao, pasta: pasta) {
+        case .livre:
+            return .livre(motivo: nil)
+        case .livreSemDesconfianca(let razao):
+            guard let desconfianca else { return .livre(motivo: razao) }
+            (motivo, semRevisor, nuncaLibera) = ("\(razao). \(desconfianca)", true, true)
+        case .negar(let razao):
+            return .recusada(motivo: razao)
+        case .revisar(let razao):
+            if let desconfianca {
+                (motivo, semRevisor, nuncaLibera) = ("\(razao). \(desconfianca)", true, true)
+            } else {
+                motivo = razao
+                molde = Molde.de(acao, politica: politica, pasta: pasta)
+            }
+        case .perguntarUmaVez(let razao):
+            if let desconfianca {
+                (motivo, semRevisor, nuncaLibera) = ("\(razao). \(desconfianca)", true, true)
+            } else {
+                (motivo, semRevisor) = (razao, true)
+                molde = Molde.de(acao, politica: politica, pasta: pasta)
+            }
+        case .perguntar(let razao):
+            (motivo, semRevisor, nuncaLibera) = (razao, true, true)
+        }
+
+        if contexto.conversa == nil {
+            guard case .pagina = acao else { return .recusada(motivo: "Numa sessão que roda sozinha, nada muda") }
+        } else if aprovador == nil {
+            return .recusada(motivo: motivo)
+        }
+        if let molde, let aprovacao = aprovadas.first(where: { $0.molde == molde }) { return .peloMolde(aprovacao) }
+        if let conversa = contexto.conversa, case .rede(let host) = acao, let ate = enderecos[conversa]?[host.lowercased()], ate > agora() {
+            return .enderecoLiberado(host: host)
+        }
+        if !semRevisor, revisor != nil { return .revisor(motivo: motivo, moldeNovo: molde) }
+        guard contexto.conversa != nil, aprovador != nil else { return .recusada(motivo: motivo) }
+        return nuncaLibera ? .cartaoSempre(motivo: motivo) : .cartao(motivo: motivo, moldeNovo: molde)
     }
 
     /// Por que perguntar uma ação sem molde nem revisor: ela leva para fora um trecho pessoal que a conversa leu. Nulo no

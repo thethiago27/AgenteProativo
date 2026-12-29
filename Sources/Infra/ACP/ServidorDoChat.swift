@@ -15,6 +15,9 @@ struct ServidorDoChat: ServidorEmbutido {
         .rotinas: [visivel(criarRotina)], .acompanhar: [visivel(acompanhar)], .planejar: [visivel(planejar)], .delegar: [visivel(delegar)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
         .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda, .feed: [visivel(publicarNoFeed), visivel(nadaNovo)],
         .assuntos: [visivel(verAssunto)],
+        // As do raciocínio ficam sem `visivel`: o Claude carrega o esquema pela busca de ferramentas, só quando vai usar.
+        .investigar: ArgumentosDaInvestigacao.declaracoes(comPessoais: true, privado: false),
+        .hipoteses: [registrarHipotese], .simular: [simularAcao],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -152,16 +155,21 @@ struct ServidorDoChat: ServidorEmbutido {
                 guard !motivo.isEmpty else { return Self.texto("Faltou o `motivo`.", erro: true) }
                 return Self.texto(try await ferramentas.pedirControle(motivo))
             case "criar_rotina":
-                let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
-                let tipo = campo("tipo")
-                guard let tipo = tipo.isEmpty ? .lembrete : Rotina.Tipo(rawValue: tipo), tipo != .acompanhamento else {
-                    return Self.texto("O `tipo` é `lembrete`, `alerta` ou `pesquisa`. Para acompanhar sem gastar o plano, use `acompanhar`.", erro: true)
-                }
-                return Self.texto(try await ferramentas.criarRotina(PedidoDeRotina(
-                    tipo: tipo, titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
-                    // Sem dizer, é uma vez só: repetir por engano incomoda mais.
-                    umaVez: argumentos["repete"].comoLogico != true, fim: ate
+                return Self.texto(try await ferramentas.criarRotina(try pedidoDeRotina(argumentos, tipoEm: "tipo")))
+            case _ where ArgumentosDaInvestigacao.nomes.contains(ferramenta):
+                return Self.texto(try await ferramentas.investigar(
+                    try ArgumentosDaInvestigacao.ler(ferramenta, argumentos, calendario: calendario, comPessoais: true)
+                ))
+            case "registrar_hipotese":
+                let texto = campo("texto")
+                guard !texto.isEmpty else { return Self.texto("Faltou o `texto` da hipótese.", erro: true) }
+                let projeto = campo("projeto")
+                return Self.texto(try await ferramentas.registrarHipotese(PedidoDeHipotese(
+                    texto: texto, comoConfirmar: campo("como_confirmar"), projeto: projeto.isEmpty ? nil : projeto,
+                    pessoas: argumentos["pessoas"].comoLista.compactMap(\.comoTexto)
                 )))
+            case "simular_acao":
+                return Self.texto(try await ferramentas.simular(try pedidoDeSimulacao(argumentos)))
             case "acompanhar":
                 let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
                 let titulo = campo("titulo")
@@ -302,6 +310,57 @@ struct ServidorDoChat: ServidorEmbutido {
             }
         } catch {
             return Self.texto("\(error)", erro: true)
+        }
+    }
+
+    // MARK: Argumentos com mais de um dono
+
+    /// Os campos de uma rotina, iguais em `criar_rotina` e em `simular_acao`, que já usa `tipo` para outra coisa.
+    private func pedidoDeRotina(_ argumentos: JSON, tipoEm campoDoTipo: String) throws -> PedidoDeRotina {
+        func campo(_ nome: String) -> String { (argumentos[nome].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
+        let tipo = campo(campoDoTipo)
+        guard let tipo = tipo.isEmpty ? .lembrete : Rotina.Tipo(rawValue: tipo), tipo != .acompanhamento else {
+            throw ArgumentosDaInvestigacao.Invalido(
+                description: "O `\(campoDoTipo)` é `lembrete`, `alerta` ou `pesquisa`. Para acompanhar sem gastar o plano, use `acompanhar`."
+            )
+        }
+        return PedidoDeRotina(
+            tipo: tipo, titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
+            // Sem dizer, é uma vez só: repetir por engano incomoda mais.
+            umaVez: argumentos["repete"].comoLogico != true, fim: ate
+        )
+    }
+
+    /// Quem confere os campos que faltam é o Simulador, que diz o que cada `tipo` pede. Aqui só o que não dá para traduzir.
+    private func pedidoDeSimulacao(_ argumentos: JSON) throws -> PedidoDeSimulacao {
+        func campo(_ nome: String) -> String { (argumentos[nome].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        func opcional(_ nome: String) -> String? { campo(nome).isEmpty ? nil : campo(nome) }
+        func invalido(_ texto: String) -> ArgumentosDaInvestigacao.Invalido { .init(description: texto) }
+        let caminhos = argumentos["caminhos"].comoLista.compactMap(\.comoTexto)
+
+        switch campo("tipo") {
+        case "comando": return .comando(campo("comando"))
+        case "editar": return .editar(caminhos)
+        case "lixeira": return .lixeira(caminhos)
+        case "pagina": return .pagina(campo("endereco"))
+        case "navegar": return .navegar(campo("endereco"))
+        case "evento":
+            guard let acao = MudancaNaAgenda.Tipo(rawValue: campo("acao")) else {
+                throw invalido("O tipo `evento` pede a `acao`: `criar`, `mudar` ou `apagar`.")
+            }
+            return .evento(acao, codigo: opcional("codigo"), daquiEmDiante: argumentos["daqui_em_diante"].comoLogico == true)
+        case "pendencia":
+            guard let acao = PedidoDePendencia.Acao(rawValue: campo("acao")) else {
+                throw invalido("O tipo `pendencia` pede a `acao`: `abrir`, `concluir`, `adiar` ou `descartar`.")
+            }
+            return .pendencia(acao, codigo: campo("codigo"))
+        case "rotina": return .rotina(try pedidoDeRotina(argumentos, tipoEm: "tipo_da_rotina"))
+        case "tarefa": return .tarefa(repositorio: campo("repositorio"), titulo: opcional("titulo"))
+        default:
+            throw invalido(
+                "O `tipo` é `comando`, `editar`, `lixeira`, `pagina`, `navegar`, `evento`, `pendencia`, `rotina` ou `tarefa`."
+            )
         }
     }
 
@@ -733,6 +792,65 @@ struct ServidorDoChat: ServidorEmbutido {
         ],
     ]
 
+    private static let registrarHipotese: JSON = [
+        "name": "registrar_hipotese",
+        "description": """
+            Anota uma suspeita ainda não comprovada, para conferir depois. A pessoa vê a nota e pode desfazer, e só ela confirma \
+            ou refuta.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "texto": ["type": "string", "maxLength": .numero(Double(Hipotese.maximoDoTexto)), "description": "A suspeita, numa frase."],
+                "como_confirmar": [
+                    "type": "string", "maxLength": .numero(Double(Hipotese.maximoDoTexto)),
+                    "description": "Opcional. O que mostraria que ela é verdadeira ou falsa.",
+                ],
+                "projeto": ["type": "string", "description": "Opcional. `dono/repo` a que ela se refere."],
+                "pessoas": [
+                    "type": "array", "items": ["type": "string"], "maxItems": .numero(Double(Hipotese.maximoDePessoas)),
+                    "description": "Opcional. Quem tem a ver com ela.",
+                ],
+            ],
+            "required": ["texto"],
+        ],
+    ]
+
+    private static let simularAcao: JSON = [
+        "name": "simular_acao",
+        "description": """
+            Mostra o que uma ação faria, sem fazer nada: se passaria sozinha, pelo revisor ou por um cartão, se volta atrás, o que \
+            alcança e o que pode custar.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "tipo": [
+                    "type": "string",
+                    "enum": ["comando", "editar", "lixeira", "pagina", "navegar", "evento", "pendencia", "rotina", "tarefa"],
+                ],
+                "comando": ["type": "string", "description": "Só para `comando`: o comando de terminal."],
+                "caminhos": ["type": "array", "items": ["type": "string"], "description": "Só para `editar` e `lixeira`."],
+                "endereco": ["type": "string", "description": "Só para `pagina` e `navegar`."],
+                "acao": [
+                    "type": "string", "enum": ["criar", "mudar", "apagar", "abrir", "concluir", "adiar", "descartar"],
+                    "description": "Para `evento` (`criar`, `mudar`, `apagar`) e `pendencia` (`abrir`, `concluir`, `adiar`, `descartar`).",
+                ],
+                "codigo": ["type": "string", "description": "O `E…` do evento ou o `P…` da pendência, desta conversa."],
+                "daqui_em_diante": ["type": "boolean", "description": "Só para `evento` que se repete."],
+                "tipo_da_rotina": ["type": "string", "enum": ["lembrete", "alerta", "pesquisa"], "description": "Só para `rotina`."],
+                "titulo": ["type": "string", "description": "Para `rotina` e `tarefa`."],
+                "texto": ["type": "string", "description": "Só para `rotina`: o detalhe ou o que procurar."],
+                "cron": ["type": "string", "description": "Só para `rotina`: 5 campos, no fuso deste Mac."],
+                "repete": ["type": "boolean", "description": "Só para `rotina`."],
+                "ate": ["type": "string", "description": "Só para `rotina` que se repete: o último dia, como AAAA-MM-DD."],
+                "repositorio": ["type": "string", "description": "Só para `tarefa`: `dono/repo`."],
+            ],
+            "required": ["tipo"],
+        ],
+        "annotations": ["readOnlyHint": true],
+    ]
+
     private static let verAssunto: JSON = [
         "name": "ver_assunto",
         "description": """
@@ -795,7 +913,7 @@ struct ServidorDoChat: ServidorEmbutido {
                 "pergunta": ["type": "string", "description": "O que investigar e conferir."],
                 "ferramentas": [
                     "type": "array",
-                    "items": ["type": "string", "enum": ["pesquisa", "paginas", "memoria", "pessoal", "pendencias", "agente"]],
+                    "items": ["type": "string", "enum": ["pesquisa", "paginas", "memoria", "pessoal", "pendencias", "agente", "investigar"]],
                 ],
                 "projetos": ["type": "array", "items": ["type": "string", "description": "Repositórios `dono/repo` no escopo."]],
             ],

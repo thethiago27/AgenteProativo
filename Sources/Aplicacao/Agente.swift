@@ -44,6 +44,8 @@ public actor Agente {
     private var recusasDaTarefa: [String] = []
     /// As Lições que a tarefa em andamento recebeu. Ficam aqui para contar também quando ela falha.
     private var licoesDaTarefa: [IdentidadeDaLicao] = []
+    /// Quando a tarefa em andamento começou, para o Registro dela.
+    private var comecoDaTarefa: Date?
     /// Tarefas em andamento de um plano parado: terminam, mas não voltam para a fila.
     private var retirados: Set<Evento.ID> = []
 
@@ -157,7 +159,9 @@ public actor Agente {
         recusasDaTarefa = []
         licoesDaTarefa = []
         estado.tentativas[evento.assunto] = Tentativas(quantas: quantas, ultima: agora())
-        estado.inicios.append(agora())
+        let comeco = agora()
+        estado.inicios.append(comeco)
+        comecoDaTarefa = comeco
         try persistir()
 
         let historicoAntes = estado.historico.first?.id
@@ -389,9 +393,10 @@ public actor Agente {
     }
 
     private func registrar(_ evento: Evento, _ situacao: Situacao, _ detalhe: String, _ pullRequest: PullRequest? = nil) {
-        let equipe = estado.emAndamento?.id == evento.id ? estado.equipe : nil
+        let daTarefa = estado.emAndamento?.id == evento.id
         let registro = Registro(
-            quando: agora(), evento: evento, situacao: situacao, detalhe: detalhe, pullRequest: pullRequest, subagentes: equipe
+            quando: agora(), evento: evento, situacao: situacao, detalhe: detalhe, pullRequest: pullRequest,
+            subagentes: daTarefa ? estado.equipe : nil, iniciado: daTarefa ? comecoDaTarefa : nil
         )
         estado.historico.insert(registro, at: 0)
     }

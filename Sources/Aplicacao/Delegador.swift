@@ -74,6 +74,8 @@ public struct ConsultasDeDelegacao: Sendable {
     public let verPendencias: @Sendable (_ pessoais: Bool, _ projetosPermitidos: Set<Repositorio>) async throws -> String
     public let pesquisar: @Sendable (_ consulta: String) async throws -> String
     public let abrirPagina: @Sendable (_ endereco: String) async throws -> String
+    /// As Ferramentas de investigação. O alcance sai das Permissões efetivas, e quem o monta é a sessão da Delegação.
+    public let investigar: @Sendable (_ pedido: PedidoDeInvestigacao, _ alcance: AlcanceDaInvestigacao) async throws -> ResultadoDaInvestigacao
 
     public init(
         buscarMemoria: @escaping @Sendable (_ pergunta: String, _ projetosPermitidos: Set<Repositorio>, _ limite: Int?) async throws -> String = { _, _, _ in "Sem resultados." },
@@ -81,8 +83,11 @@ public struct ConsultasDeDelegacao: Sendable {
         verAgente: @escaping @Sendable (_ projetosPermitidos: Set<Repositorio>) async throws -> String = { _ in "Sem tarefas." },
         verPendencias: @escaping @Sendable (_ pessoais: Bool, _ projetosPermitidos: Set<Repositorio>) async throws -> String = { _, _ in "Sem pendências." },
         pesquisar: @escaping @Sendable (_ consulta: String) async throws -> String = { _ in throw FerramentaIndisponivel() },
-        abrirPagina: @escaping @Sendable (_ endereco: String) async throws -> String = { _ in throw FerramentaIndisponivel() }
+        abrirPagina: @escaping @Sendable (_ endereco: String) async throws -> String = { _ in throw FerramentaIndisponivel() },
+        investigar: @escaping @Sendable (_ pedido: PedidoDeInvestigacao, _ alcance: AlcanceDaInvestigacao) async throws
+            -> ResultadoDaInvestigacao = { _, _ in throw FerramentaIndisponivel() }
     ) {
+        self.investigar = investigar
         self.buscarMemoria = buscarMemoria
         self.buscarPessoal = buscarPessoal
         self.verAgente = verAgente
@@ -95,7 +100,8 @@ public struct ConsultasDeDelegacao: Sendable {
     public static func doApp(
         consultas: Consultas, estado: @escaping @Sendable () async -> Estado, pendencias: @escaping @Sendable () async throws -> [Pendencia],
         pesquisar: @escaping @Sendable (_ consulta: String) async throws -> String,
-        abrirPagina: @escaping @Sendable (_ endereco: String) async throws -> String
+        abrirPagina: @escaping @Sendable (_ endereco: String) async throws -> String,
+        investigador: Investigador? = nil
     ) -> Self {
         Self(
             buscarMemoria: { pergunta, projetos, limite in
@@ -122,7 +128,11 @@ public struct ConsultasDeDelegacao: Sendable {
                 }
                 return lista.isEmpty ? "Nenhuma pendência no escopo." : lista.map { "- \($0.titulo)" }.joined(separator: "\n")
             },
-            pesquisar: pesquisar, abrirPagina: abrirPagina
+            pesquisar: pesquisar, abrirPagina: abrirPagina,
+            investigar: { pedido, alcance in
+                guard let investigador else { throw FerramentaIndisponivel() }
+                return try await investigador.responder(pedido, alcance: alcance)
+            }
         )
     }
 }
@@ -152,6 +162,7 @@ public final class FerramentasDaDelegacao: FerramentasDoChat, @unchecked Sendabl
         if permissoes.ferramentas.contains(.pesquisa) { caps.insert(.pesquisa) }
         if permissoes.ferramentas.contains(.paginas) { caps.insert(.paginas) }
         if permissoes.ferramentas.contains(.pendencias) { caps.insert(.pendencias) }
+        if permissoes.ferramentas.contains(.investigar) { caps.insert(.investigar) }
         // NUNCA inclui capacidades de escrita (.tarefas, .mac, .navegador, .rotinas, .acompanhar, .mudarPendencias, .agenda, .planejar, .delegar).
         return caps
     }
@@ -187,6 +198,14 @@ public final class FerramentasDaDelegacao: FerramentasDoChat, @unchecked Sendabl
         let incluirPessoais = pessoais && permissoes.ferramentas.contains(.pessoal)
         if incluirPessoais { pessoalLido.withLock { $0 = true } }
         return try await consultas.verPendencias(incluirPessoais, permissoes.projetos)
+    }
+
+    /// Os trechos são numerados a partir de 1, como em `buscarMemoria`.
+    public func investigar(_ pedido: PedidoDeInvestigacao) async throws -> String {
+        guard permissoes.ferramentas.contains(.investigar) else { throw FerramentaIndisponivel() }
+        let resultado = try await consultas.investigar(pedido, .daDelegacao(permissoes, pessoais: pedido.pessoais))
+        if resultado.temPessoal { pessoalLido.withLock { $0 = true } }
+        return resultado.texto(aPartirDe: 1)
     }
 
     public func pesquisar(_ consulta: String) async throws -> String {
@@ -337,6 +356,8 @@ public actor Delegador {
             ? "nenhum projeto específico"
             : permissoes.projetos.map(\.description).sorted().joined(separator: ", ")
 
+        let blocoDeRaciocinio = permissoes.ferramentas.contains(.investigar) ? Instrucoes.blocoDaInvestigacao : ""
+
         // Sessão 1: Pesquisador (somente leitura, conta no Teto de execuções global — Req 25.7, 25.14, 25.15).
         let instrucoesPesquisador = """
         Você é o Pesquisador do especialista "\(perfil.nome)".
@@ -345,7 +366,7 @@ public actor Delegador {
         Responda apenas com ferramentas de leitura permitidas. Nunca cite projetos fora do escopo.
         Devolva um JSON válido no formato:
         {"afirmacoes":[{"id":"<uuid>","texto":"...","fonte":"...","projeto":"dono/repo ou null"}]}
-        \(blocoLicoes)
+        \(blocoDeRaciocinio)\(blocoLicoes)
         """
         let ferramentasPesquisador = FerramentasDaDelegacao(
             permissoes: permissoes, orcamento: perfil.orcamento, consultas: consultas
@@ -372,7 +393,7 @@ public actor Delegador {
         Verifique cada afirmação usando apenas suas ferramentas de leitura e reporte qualquer divergência em JSON válido:
         {"divergencias":[{"afirmacao":"<uuid>","motivo":"..."}]}
         Se todas as afirmações estiverem corretas, devolva {"divergencias":[]}.
-        \(blocoLicoes)
+        \(blocoDeRaciocinio)\(blocoLicoes)
         """
         let pedidoConferente = """
         Pergunta original: \(pedido.pergunta)

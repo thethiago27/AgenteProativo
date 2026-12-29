@@ -2,7 +2,19 @@ import Foundation
 
 /// Uma sessão da Iniciativa. `livre` é a Chamada que ela decide fazer a cada intervalo, sem hora marcada. Os outros têm hora:
 /// a do relógio ou a da reunião.
-public enum Momento: String, Codable, CaseIterable, CodingKeyRepresentable, Sendable { case livre, manha, reuniao, fimDoDia, semana }
+public enum Momento: String, Codable, CaseIterable, CodingKeyRepresentable, Sendable {
+    case livre, manha, reuniao, fimDoDia, semana
+
+    public var rotulo: String {
+        switch self {
+        case .livre: "Chamada livre"
+        case .manha: "Resumo da manhã"
+        case .reuniao: "Preparação de reunião"
+        case .fimDoDia: "Fechamento do dia"
+        case .semana: "Revisão da semana"
+        }
+    }
+}
 
 /// Quando os Momentos rodam e quanto eles esperam. Os horários são crons de 5 campos, lidos no fuso do Mac.
 public struct AjustesDosMomentos: Hashable, Sendable {

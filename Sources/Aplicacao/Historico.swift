@@ -17,7 +17,13 @@ public enum AutorDaMudanca: String, Codable, Sendable {
 public protocol ArquivoDeFichas: Sendable {
     /// Nulo quando ainda não existe.
     func carregar() throws -> Fichario?
+    /// Como `carregar`, sem tocar no disco nem num arquivo estragado.
+    func carregarSemMexer() throws -> Fichario?
     func salvar(_ fichario: Fichario) throws
+}
+
+extension ArquivoDeFichas {
+    public func carregarSemMexer() throws -> Fichario? { try carregar() }
 }
 
 /// Identifica um Tópico dentro de um documento para revisão (Confirmar, Corrigir, Esquecer, Aceitar, Recusar).
@@ -164,6 +170,17 @@ final class EditorDeDocumento: Sendable {
         guard fichas != nil else { return (documento, Fichario(criadoEm: agora())) }
         let (fichario, mudou) = ficharioReconciliado(para: documento, em: agora())
         if mudou { tentarNasFichas { try fichas?.salvar(fichario) } }
+        return (documento, fichario)
+    }
+
+    /// Como `lerEReconciliar`, sem gravar nada: a Reconciliação fica só na memória.
+    func lerSemGravar() throws -> (documento: DocumentoMarkdown, fichario: Fichario) {
+        let documento = try arquivo.carregarSemCriar()
+        let quando = agora()
+        guard let fichas else { return (documento, Fichario(criadoEm: quando)) }
+        let guardado = (try? fichas.carregarSemMexer()) ?? nil
+        let fichario = guardado.map { $0.reconciliado(com: documento, agora: quando) }
+            ?? Fichario.migrar(documento, agora: quando, fuso: fuso())
         return (documento, fichario)
     }
 

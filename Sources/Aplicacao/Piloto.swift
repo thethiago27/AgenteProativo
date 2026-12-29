@@ -94,6 +94,11 @@ public actor Piloto {
     /// O Site da aba ativa desta conversa, se houver.
     public func siteAtual(em conversa: Chat.ID) -> String? { estados[conversa]?.siteAtual }
 
+    /// Este site já foi liberado nesta conversa? Só lê, para a Simulação.
+    public func liberado(_ site: String, em conversa: Chat.ID) -> Bool {
+        estados[conversa]?.liberados.contains(Site.normalizado(site)) ?? false
+    }
+
     // MARK: Ferramentas
 
     public func navegar(_ texto: String, em conversa: Chat.ID, juiz: Juiz) async throws -> String {

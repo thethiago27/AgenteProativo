@@ -16,6 +16,8 @@ public protocol ArquivoDeChats: Sendable {
 public actor Atendente {
     public enum Atividade: Hashable, Sendable {
         case pensando, escrevendo, procurando, lendoPessoal, vendoAgente, propondo, agendando, pendencias
+        /// Consultando a memória do app, para raciocinar sobre ela, e mostrando o que uma ação faria.
+        case investigando, simulando
         /// O que ele está fazendo no Mac, pronto para mostrar: "Lendo ~/Downloads".
         case noMac(String)
         /// Na internet, com o site que está abrindo. Nulo quando pesquisa.
@@ -102,6 +104,10 @@ public actor Atendente {
     private let delegador: Delegador?
     /// Perfis de especialista configurados (Req 25.1).
     private let especialistas: Especialistas?
+    /// As Ferramentas de raciocínio. Nenhuma depende do `mac`: sem cada um, a sua fica de fora.
+    private let investigador: Investigador?
+    private let hipoteses: CadernoDeHipoteses?
+    private let simulador: Simulador?
     /// Chamado ao descartar uma sugestão de rotina ligada a um Padrão (Req 22.5).
     private let aoDescartarPadrao: (@Sendable (String) async -> Void)?
     private let prazo: Duration
@@ -132,6 +138,7 @@ public actor Atendente {
         caderno: Caderno? = nil, personalidade: Personalidade? = nil, livro: Livro? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         navegador: Navegador? = nil, piloto: Piloto? = nil, agendador: Agendador? = nil, acompanhador: Acompanhador? = nil, agenda: AgendaDoAssistente? = nil,
         condutor: Condutor? = nil, delegador: Delegador? = nil, especialistas: Especialistas? = nil,
+        investigador: Investigador? = nil, hipoteses: CadernoDeHipoteses? = nil, simulador: Simulador? = nil,
         aoDescartarPadrao: (@Sendable (String) async -> Void)? = nil,
         prazo: Duration = .seconds(300),
         conversa: AjustesDaConversa = .padrao,
@@ -148,6 +155,9 @@ public actor Atendente {
         self.condutor = condutor
         self.delegador = delegador
         self.especialistas = especialistas
+        self.investigador = investigador
+        self.hipoteses = hipoteses
+        self.simulador = simulador
         self.aoDescartarPadrao = aoDescartarPadrao
         self.motor = motor
         self.consultas = consultas
@@ -723,12 +733,16 @@ public actor Atendente {
                 Instrucoes.doAssistente(
                     repositorios: repositorios, perfil: perfil, alma: alma, casa: mac.casa, pesquisa: navegador?.pesquisa,
                     rotinas: agendador != nil, navegador: loginsNavegador, agenda: agenda != nil,
-                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar)
+                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar),
+                    comRaciocinio: caps.contains(.investigar), comHipoteses: caps.contains(.hipoteses),
+                    comSimular: caps.contains(.simular)
                 )
             } else {
                 Instrucoes.doChat(
                     repositorios: repositorios, perfil: perfil, alma: alma,
-                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar)
+                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar),
+                    comRaciocinio: caps.contains(.investigar), comHipoteses: caps.contains(.hipoteses),
+                    comSimular: caps.contains(.simular)
                 )
             }
             let alcance = mac.map { mac in
@@ -791,6 +805,9 @@ public actor Atendente {
             capacidades.insert(.delegar)
         }
         if livro != nil { capacidades.formUnion([.pendencias, .mudarPendencias]) }
+        if investigador != nil { capacidades.insert(.investigar) }
+        if hipoteses != nil { capacidades.insert(.hipoteses) }
+        if simulador != nil { capacidades.insert(.simular) }
         guard mac != nil else { return capacidades }
         capacidades.insert(.mac)
         if let navegador { capacidades.formUnion(navegador.pesquisa ? [.paginas, .pesquisa] : [.paginas]) }
@@ -809,6 +826,7 @@ public actor Atendente {
         if caps.contains(.pesquisa) { ferrs.insert(.pesquisa) }
         if caps.contains(.paginas) { ferrs.insert(.paginas) }
         if caps.contains(.pendencias) { ferrs.insert(.pendencias) }
+        if caps.contains(.investigar) { ferrs.insert(.investigar) }
         return PermissoesEfetivas(ferramentas: ferrs, projetos: Set(repositorios))
     }
 
@@ -826,6 +844,9 @@ public actor Atendente {
             case "propor_tarefa", "planejar": .propondo
             case "criar_rotina", "acompanhar": .agendando
             case "ver_pendencias", "mudar_pendencia": .pendencias
+            case "consultar_decisoes", "registrar_hipotese", "validar_hipotese", "detectar_contradicoes", "mapear_relacoes",
+                 "estimar_esforco", "avaliar_resultado", "retomar_trabalho", "identificar_bloqueios": .investigando
+            case "simular_acao": .simulando
             case "ver_agenda": .lendoPessoal
             case "criar_evento", "mudar_evento", "apagar_evento": .noMac("Mexendo na agenda")
             case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
@@ -1427,6 +1448,88 @@ public actor Atendente {
         avisar.yield(retrato)
     }
 
+    // MARK: Para a nota e o cartão de hipótese
+
+    public func desfazerHipotese(_ nota: NotaDeHipotese.ID, em id: Chat.ID) async {
+        guard let hipoteses,
+              let anotada = posicao(id).flatMap({ retrato.chats[$0].mensagens.compactMap(\.hipoteses).joined().first { $0.id == nota } }),
+              !anotada.desfeita
+        else { return }
+        do {
+            let voltou = try await hipoteses.desfazer(anotada.hipotese)
+            mudar(id) { chat in
+                for mensagem in chat.mensagens.indices {
+                    guard let lugar = chat.mensagens[mensagem].hipoteses?.firstIndex(where: { $0.id == nota }) else { continue }
+                    chat.mensagens[mensagem].hipoteses?[lugar].desfeita = voltou
+                    chat.mensagens[mensagem].hipoteses?[lugar].naoDeuParaDesfazer = voltou ? nil : true
+                }
+            }
+            if voltou { sessoes[id]?.recados.append("A pessoa desfez a hipótese \(anotada.hipotese.codigo).") }
+            retrato.erro = nil
+        } catch {
+            retrato.erro = "Não consegui desfazer: \(error)"
+        }
+        guardar(id)
+    }
+
+    public func confirmarHipotese(_ cartao: CartaoDeHipotese.ID, em id: Chat.ID) async {
+        await concluirHipotese(cartao, como: .confirmada, em: id)
+    }
+
+    public func refutarHipotese(_ cartao: CartaoDeHipotese.ID, em id: Chat.ID) async {
+        await concluirHipotese(cartao, como: .refutada, em: id)
+    }
+
+    /// Fecha o cartão sem mudar a Hipótese.
+    public func manterHipoteseAberta(_ cartao: CartaoDeHipotese.ID, em id: Chat.ID) async {
+        guard let hipoteses, let aberto = cartaoDeHipotese(cartao, em: id), aberto.situacao == .aguardando else { return }
+        do {
+            let atual = try await hipoteses.ler().itens.first { $0.id == aberto.hipotese }?.situacao
+            if atual == .aberta {
+                marcarCartaoDeHipotese(cartao, em: id, .mantida)
+            } else {
+                marcarCartaoDeHipotese(cartao, em: id, .jaConcluida, encontrada: atual)
+            }
+            retrato.erro = nil
+        } catch {
+            retrato.erro = "Não consegui ler as hipóteses: \(error)"
+        }
+        guardar(id)
+    }
+
+    private func concluirHipotese(_ cartao: CartaoDeHipotese.ID, como: Hipotese.Situacao, em id: Chat.ID) async {
+        guard let hipoteses, let aberto = cartaoDeHipotese(cartao, em: id), aberto.situacao == .aguardando else { return }
+        do {
+            _ = try await hipoteses.concluir(aberto.hipotese, como: como, evidencias: aberto.evidencias)
+            marcarCartaoDeHipotese(cartao, em: id, como == .confirmada ? .confirmada : .refutada)
+            sessoes[id]?.recados.append("A pessoa \(como == .confirmada ? "confirmou" : "refutou") a hipótese H\(aberto.numero).")
+            retrato.erro = nil
+        } catch is RecusaDaHipotese {
+            // Ela já não está aberta: o cartão mostra como está, sem mudar nada.
+            let atual = (try? await hipoteses.ler())?.itens.first { $0.id == aberto.hipotese }?.situacao
+            marcarCartaoDeHipotese(cartao, em: id, .jaConcluida, encontrada: atual)
+        } catch {
+            retrato.erro = "Não consegui mudar a hipótese: \(error)"
+        }
+        guardar(id)
+    }
+
+    private func cartaoDeHipotese(_ cartao: CartaoDeHipotese.ID, em id: Chat.ID) -> CartaoDeHipotese? {
+        posicao(id).flatMap { retrato.chats[$0].mensagens.compactMap(\.cartoesDeHipotese).joined().first { $0.id == cartao } }
+    }
+
+    private func marcarCartaoDeHipotese(
+        _ cartao: CartaoDeHipotese.ID, em id: Chat.ID, _ situacao: CartaoDeHipotese.Situacao, encontrada: Hipotese.Situacao? = nil
+    ) {
+        mudar(id) { chat in
+            for mensagem in chat.mensagens.indices {
+                guard let lugar = chat.mensagens[mensagem].cartoesDeHipotese?.firstIndex(where: { $0.id == cartao }) else { continue }
+                chat.mensagens[mensagem].cartoesDeHipotese?[lugar].situacao = situacao
+                chat.mensagens[mensagem].cartoesDeHipotese?[lugar].situacaoEncontrada = encontrada
+            }
+        }
+    }
+
     private func moverParaLixeira(_ caminhos: [String], em id: Chat.ID) async throws -> String {
         let vez = vez
         guard let mac else { throw FerramentaIndisponivel() }
@@ -1554,6 +1657,126 @@ public actor Atendente {
         func entregou(_ caracteres: Int) async {
             await atendente.entregou(caracteres, em: chat)
         }
+        func investigar(_ pedido: PedidoDeInvestigacao) async throws -> String {
+            try await atendente.investigar(pedido, em: chat)
+        }
+        func registrarHipotese(_ pedido: PedidoDeHipotese) async throws -> String {
+            try await atendente.registrarHipotese(pedido, em: chat)
+        }
+        func simular(_ pedido: PedidoDeSimulacao) async throws -> String {
+            try await atendente.simular(pedido, em: chat)
+        }
+    }
+
+    // MARK: Raciocínio
+
+    /// O pessoal que a resposta traz marca e grava o Assunto antes de o Claude ver qualquer coisa.
+    private func investigar(_ pedido: PedidoDeInvestigacao, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let investigador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        let resposta = posicao(id).flatMap { retrato.chats[$0].mensagens.last?.id }
+        var assuntos: [AssuntoLigavel] = []
+        if case .retomada(let descricao?, _, _, _) = pedido { assuntos = assuntosLigaveis(a: descricao, em: id) }
+        let resultado = try await investigador.responder(pedido, alcance: .doAssunto(pessoais: pedido.pessoais), assuntos: assuntos)
+        try conferir(vez, id)
+        if resultado.temPessoal {
+            try trancar(id, senao: "Não consegui gravar a conversa, então não li os registros pessoais.") { $0.marcarPessoal() }
+            for texto in resultado.pessoais { sessoes[id]?.vestigios.guardar(texto) }
+        }
+
+        var fontes: [Fonte] = []
+        if !resultado.achados.isEmpty {
+            mudar(id) { fontes = $0.numerar(resultado.achados) }
+            for fonte in fontes { sessoes[id]?.fontes[fonte.numero] = fonte }
+        }
+        var texto = resultado.texto(aPartirDe: fontes.first?.numero ?? 1)
+        for achado in resultado.achados {
+            registrarLeitura(
+                fonte: "\(Self.nomeDaLeitura(achado.trecho.tipo)) (\(achado.trecho.titulo))",
+                texto: "\(achado.trecho.titulo)\n\(achado.trecho.texto)", em: id
+            )
+        }
+
+        // Validar de novo a mesma Hipótese troca o cartão dela.
+        if let cartao = resultado.cartao, let resposta {
+            mudar(id) { chat in
+                guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+                var cartoes = chat.mensagens[lugar].cartoesDeHipotese ?? []
+                if let antigo = cartoes.firstIndex(where: { $0.hipotese == cartao.hipotese }) {
+                    cartoes[antigo] = cartao
+                } else {
+                    cartoes.append(cartao)
+                }
+                chat.mensagens[lugar].cartoesDeHipotese = cartoes
+            }
+            guardar(id)
+            texto += "\nSó a pessoa confirma ou refuta, no cartão."
+        } else if case .validar = pedido {
+            texto += "\nSó a pessoa confirma ou refuta uma hipótese: não a dê como confirmada nem refutada."
+        }
+        avisar.yield(retrato)
+        return texto
+    }
+
+    private static func nomeDaLeitura(_ tipo: TipoDeTrecho) -> String {
+        switch tipo {
+        case .email: "e-mail"
+        case .evento: "agenda"
+        case .episodioPessoal: "diário"
+        default: "memória"
+        }
+    }
+
+    /// Os Assuntos sem marca do Índice desta Sessão cujo título se liga à descrição. Só o código e o título.
+    private func assuntosLigaveis(a descricao: String, em id: Chat.ID) -> [AssuntoLigavel] {
+        let termos = Ligacao.termos(descricao)
+        return (sessoes[id]?.indice ?? [:])
+            .sorted { (Int($0.key.dropFirst()) ?? 0) < (Int($1.key.dropFirst()) ?? 0) }
+            .compactMap { codigo, alvo in
+                guard let chat = posicao(alvo).map({ retrato.chats[$0] }), !chat.marcado,
+                      Ligacao.ligado(Ligacao.termos(chat.titulo), a: termos)
+                else { return nil }
+                return AssuntoLigavel(codigo: codigo, titulo: chat.titulo)
+            }
+    }
+
+    private func registrarHipotese(_ pedido: PedidoDeHipotese, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let hipoteses else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }), let resposta = chat.mensagens.last?.id else { throw CancellationError() }
+        let resultado = try await hipoteses.registrar(
+            pedido, pessoal: chat.leuPessoal,
+            procedencia: Procedencia(origem: .conversa([id]), registrado: agora(), confianca: chat.marcado ? .baixa : .media)
+        )
+        switch resultado {
+        case .existente(let antiga):
+            return "Já existe: \(antiga.codigo) (aberta)."
+        case .nova(let nova):
+            // Se a resposta parou neste instante, a hipótese existe: a nota com Desfazer tem que aparecer do mesmo jeito.
+            mudar(id) { chat in
+                guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+                chat.mensagens[lugar].hipoteses = (chat.mensagens[lugar].hipoteses ?? []) + [NotaDeHipotese(hipotese: nova)]
+            }
+            guardar(id)
+            return "Anotei a hipótese \(nova.codigo). A pessoa vê a nota com Desfazer."
+        }
+    }
+
+    /// Só lê: o Simulador não recebe nada que mude alguma coisa.
+    private func simular(_ pedido: PedidoDeSimulacao, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let simulador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        let capacidades = await capacidadesAtuais()
+        guard let chat = posicao(id).map({ retrato.chats[$0] }) else { throw CancellationError() }
+        let texto = try await simulador.simular(pedido, em: ContextoDaSimulacao(
+            conversa: id, porteiro: contexto(chat), pasta: pasta, capacidades: capacidades,
+            pendencias: sessoes[id]?.pendenciasNumeradas ?? [:], suas: suas(em: id).first ?? "", leuPessoal: chat.leuPessoal
+        ))
+        try conferir(vez, id)
+        return texto
     }
 
     private func entregou(_ caracteres: Int, em id: Chat.ID) {

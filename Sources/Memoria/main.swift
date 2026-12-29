@@ -139,7 +139,14 @@ do {
     case "mcp":
         let ajustes = (try? Configuracao.carregar())?.conhecimento
         let projetos = ProjetosLocais(excluidas: ajustes?.pastasExcluidas ?? [])
-        await ServidorMCP(buscador: BuscaSobDemanda(pastasExcluidas: ajustes?.pastasExcluidas ?? [])) { await projetos.escopo(citado: $0) }.rodar()
+        let buscador = BuscaSobDemanda(pastasExcluidas: ajustes?.pastasExcluidas ?? [])
+        let escopo: @Sendable (String) async -> String = { await projetos.escopo(citado: $0) }
+        // As Ferramentas de investigação leem os arquivos do app direto do disco, sem gravar nada.
+        let investigador = Investigador(
+            acervo: AcervoEmArquivo(pasta: Configuracao.pasta),
+            consultas: Consultas(buscador: buscador, escopo: escopo, estadoDoAgente: { Estado() })
+        )
+        await ServidorMCP(buscador: buscador, investigador: investigador, escopo: escopo).rodar()
     case "buscar" where argumentos.count > 1: try await buscar(Array(argumentos.dropFirst()))
     case "avaliar":
         let arquivo = argumentos.count > 1 ? URL(fileURLWithPath: argumentos[1]) : ConhecimentoLocal.pasta.appendingPathComponent("avaliacao.json")

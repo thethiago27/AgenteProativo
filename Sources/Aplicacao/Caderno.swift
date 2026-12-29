@@ -43,6 +43,12 @@ public actor Caderno {
         return documento
     }
 
+    /// O documento e a Procedência sem gravar nada nem avisar ninguém, para as Ferramentas de investigação.
+    public func lerSemGravar() throws -> (documento: DocumentoMarkdown, fichas: [FichaDeTopico]) {
+        let (documento, fichario) = try editor.lerSemGravar()
+        return (documento, fichario.fichas)
+    }
+
     /// Como está no disco, sem avisar ninguém.
     public func atual() throws -> DocumentoMarkdown { try editor.arquivo.carregar() }
 
