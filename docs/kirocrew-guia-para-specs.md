@@ -94,7 +94,7 @@ Chave proposta para uma condição de CI: conta + repositório + PR + revisão +
 
 ## 5. M3 — Orçamento e ciclo de vida por monitor
 
-O KiroCrew documenta como padrões 5 minutos entre consultas, duração de 4 horas, 250 mil tokens reportados e 3 erros consecutivos. O limite de turnos concluídos é desativado por padrão. Esses números pertencem ao [produto de origem](https://github.com/kirodotdev/KiroCrew/blob/0eafe04d/src/kiro_crew/docs/monitoring.md#start-the-monitor). Preservar inicialmente os limites locais de [Rotinas](../README.md#rotinas).
+O KiroCrew documenta como padrões 5 minutos entre consultas, duração de 4 horas, 250 mil tokens reportados e 3 erros consecutivos. O limite de turnos concluídos é desativado por padrão. Esses números pertencem ao [produto de origem](https://github.com/kirodotdev/KiroCrew/blob/0eafe04d/src/kiro_crew/docs/monitoring.md#start-the-monitor). Preservar inicialmente os limites locais de [Rotinas](guia/rotinas.md#rotinas).
 
 - Antes de consultar, conferir validade, pausa, permissão e espera do provedor. Antes de chamar IA, verificar também a cota global e reservar uma vaga no orçamento individual.
 - Registrar verificações, chamadas iniciadas, chamadas concluídas e consumo reportado separadamente. Consumo ausente é desconhecido. Usar prazo e quantidade de chamadas como limites verificáveis.
@@ -117,7 +117,7 @@ A [memória operacional](../Sources/Aplicacao/MemoriaOperacional.swift) já regi
 3. Filtrar primeiro por permissão, conta, projeto e destino do modelo. Depois selecionar por assunto e orçamento de contexto. Uma regra permanente vale dentro de seu escopo. Nenhuma memória amplia acesso ou substitui uma confirmação.
 4. Mostrar em Memória por que o tópico foi escolhido. Permitir corrigir, desativar o gatilho ou esquecer o tópico e suas associações.
 
-**Aceite L1.** Usar dois projetos com recomendações contraditórias, um contexto sem projeto, um tópico legado e uma sugestão externa ainda não confirmada. Comprovar isolamento inclusive na delegação. Respeitar as restrições atuais sobre [dados enviados aos subagentes](../README.md#o-que-vai-para-os-subagentes).
+**Aceite L1.** Usar dois projetos com recomendações contraditórias, um contexto sem projeto, um tópico legado e uma sugestão externa ainda não confirmada. Comprovar isolamento inclusive na delegação. Respeitar as restrições atuais sobre [dados enviados aos subagentes](guia/agente.md#o-que-vai-para-os-subagentes).
 
 ### L2 · Gatilhos antes de ferramentas
 
@@ -164,7 +164,7 @@ Em [FeedView](../Sources/App/FeedView.swift), oferecer **Acompanhar** em itens c
 | Resposta por e-mail | Conta, conversa e participante esperado | Mensagem do próprio usuário não resolve espera por terceiro |
 | Mudança de reunião | Calendário, ocorrência, horário e cancelamento | Uma exceção não cancela a série inteira |
 
-Começar por releases. RSS e páginas exigem testes próprios de extração. E-mail e agenda passam pelos conectores autorizados e pelo Vigia. A sessão do Feed continua sem acesso às fontes pessoais. Preservar as validações de páginas e o tratamento de conteúdo externo já documentados no [Feed](../README.md#feed).
+Começar por releases. RSS e páginas exigem testes próprios de extração. E-mail e agenda passam pelos conectores autorizados e pelo Vigia. A sessão do Feed continua sem acesso às fontes pessoais. Preservar as validações de páginas e o tratamento de conteúdo externo já documentados no [Feed](guia/iniciativa.md#feed).
 
 **Aceite A1.** Criar pelo Feed um acompanhamento de release, simular uma nova tag e abrir o aviso na conversa central. Pausar, publicar outra tag simulada e confirmar que nenhuma consulta é iniciada durante a pausa. Remover o acompanhamento e verificar que a reação de interesse no Feed foi preservada.
 
@@ -193,7 +193,7 @@ O app já tem [Objetivo e ObjetivoAcompanhado](../Sources/Dominio/Objetivos.swif
 
 ### I1 · Sugestões proativas
 
-A [revisão semanal](../README.md#iniciativa) já sugere até três padrões recorrentes. Transformar uma sugestão em cartão editável de rotina com justificativa, fonte, custo, frequência e validade. Reusar o fluxo de confirmação do Atendente. Uma recusa deve respeitar o assunto e as preferências locais.
+A [revisão semanal](guia/iniciativa.md#iniciativa) já sugere até três padrões recorrentes. Transformar uma sugestão em cartão editável de rotina com justificativa, fonte, custo, frequência e validade. Reusar o fluxo de confirmação do Atendente. Uma recusa deve respeitar o assunto e as preferências locais.
 
 **Aceite.** Recusar uma sugestão não cria rotina. Confirmar duas vezes cria apenas uma. Uma sugestão originada de conteúdo externo preserva a revisão exigida. Desfazer interrompe futuras verificações.
 
