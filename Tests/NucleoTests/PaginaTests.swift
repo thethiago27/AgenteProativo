@@ -39,6 +39,25 @@ import Testing
         #expect(pagina.texto == "[Título Resumo](https://exemplo.com/a) ação [c](https://exemplo.com/c_%28d%29)")
     }
 
+    @Test(arguments: [
+        (#"<head><meta property="og:image" content="https://cdn.com/a.jpg?w=1&amp;h=2"><title>T</title></head>"#, "https://cdn.com/a.jpg?w=1&h=2"),
+        // Relativa, com o atributo trocado de ordem e em maiúsculas.
+        (#"<META CONTENT='/capa.png' PROPERTY='OG:Image'/>"#, "https://exemplo.com/capa.png"),
+        // A de rede social só vale sem a principal, e entre iguais vale a primeira.
+        (#"<meta name="twitter:image" content="/t.png"><meta property="og:image" content="/a.png"><meta property="og:image" content="/b.png">"#, "https://exemplo.com/a.png"),
+        (#"<meta name="twitter:image" content="/t.png">"#, "https://exemplo.com/t.png"),
+        // Uma vazia não esconde a seguinte.
+        (#"<meta property="og:image" content=" "><meta property="og:image" content="/b.png">"#, "https://exemplo.com/b.png"),
+    ])
+    func achaACapaQueAPaginaIndica(_ html: String, _ capa: String) { #expect(ler(html).imagem?.absoluteString == capa) }
+
+    @Test(arguments: [
+        "<p>x</p>", #"<meta property="og:image:width" content="1200">"#, #"<meta property="og:image">"#, #"<meta property="og:image" content="data:image/png;base64,AA==">"#,
+        #"<meta property="og:image" content="file:///etc/passwd">"#, #"<!-- <meta property="og:image" content="/a.png"> -->"#,
+        #"<script>'<meta property="og:image" content="/a.png">'</script>"#, #"<img src="/a.png">"#,
+    ])
+    func semCapaENula(_ html: String) { #expect(ler(html).imagem == nil) }
+
     @Test func tabelaViraLinhas() {
         #expect(ler("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>").texto == "A | B |\n1 | 2 |")
     }

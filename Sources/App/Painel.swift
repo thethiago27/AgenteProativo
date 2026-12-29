@@ -118,6 +118,9 @@ final class Painel {
     /// O Feed (`conhecimento/feed.json`). Vale também com o assistente desligado: os Itens e as reações continuam na tela.
     let mural = Mural(arquivo: ConhecimentoLocal.feed)
     private(set) var feed = Feed()
+    private let capas = Capas(leitor: LeitorHTTP(), arquivo: ConhecimentoLocal.capasDoFeed)
+    /// O arquivo da capa de cada Item que tem uma.
+    private(set) var capasDoFeed: [ItemDoFeed.ID: URL] = [:]
     private(set) var interessesDoFeed = InteressesDoFeed.calcular([], desde: nil, agora: .now)
     private(set) var montandoFeed = false
     /// Nulo com o assistente desligado, ou com o horário errado no config.json.
@@ -204,7 +207,13 @@ final class Painel {
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
         Task { [livro] in for await novas in livro.mudancas { self.pendencias = novas } }
         Task { [diario] in for await novos in diario.mudancas { self.receberDiario(novos) } }
-        Task { [mural] in for await novo in mural.mudancas { self.receberFeed(novo) } }
+        Task { [mural, capas] in
+            for await novo in mural.mudancas {
+                self.receberFeed(novo)
+                await capas.acompanhar(novo)
+            }
+        }
+        Task { [capas] in for await novas in capas.mudancas { self.capasDoFeed = novas } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
         Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
         conversas.aoEscolher = { [weak self] id in

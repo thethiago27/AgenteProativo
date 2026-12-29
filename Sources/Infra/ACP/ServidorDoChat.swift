@@ -323,7 +323,7 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
                 "resumo": [
                     "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoResumo)),
-                    "description": "O que é e por que importa, em até 3 frases. Texto simples, sem links.",
+                    "description": "O que é e por que importa, em 1 ou 2 frases curtas e informais, como quem conta para um amigo. Uns 200 caracteres. Texto simples, sem links.",
                 ],
                 "porque": [
                     "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoPorque)),

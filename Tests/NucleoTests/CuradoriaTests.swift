@@ -42,9 +42,9 @@ private struct BuscadorQueVaza: Buscador {
     }
 
     private static func proposta(
-        _ titulo: String = "Swift 7 saiu", tipo: String = "noticia", temas: [String] = ["Swift"], link: String = "https://swift.org/blog/7", preco: String? = nil
+        _ titulo: String = "Swift 7 saiu", tipo: String = "achado", temas: [String] = ["Swift"], link: String = "https://swift.org/blog/7", preco: String? = nil
     ) -> PropostaDeItem {
-        PropostaDeItem(tipo: tipo, titulo: titulo, resumo: "O que mudou.", porque: "Você programa em Swift.", temas: temas, link: link, preco: preco)
+        PropostaDeItem(tipo: tipo, titulo: titulo, resumo: "Swift 7 foi lançado.\n\nA versão melhora o compilador.", porque: "Você programa em Swift.", temas: temas, link: link, preco: preco)
     }
     private static let resultados = [
         ResultadoDaBusca(titulo: "Swift 7", endereco: "https://swift.org/blog/7", trecho: "Saiu. Veja também https://outro.com/citado"),
@@ -162,6 +162,19 @@ private struct BuscadorQueVaza: Buscador {
     }
 
     // MARK: Que Itens entram
+
+    @Test func noticiaExigeLeituraDaMateria() async throws {
+        let leitor = LeitorFalso(["https://swift.org/blog/7": .pagina(Pagina(texto: "Swift 7 foi lançado com melhorias no compilador."))])
+        let noticia = Self.proposta(tipo: "noticia")
+        let colheita = try await curar(MotorDeConversaFalso([{ f, _ in
+            _ = try await f.pesquisar("swift")
+            await anotar { try await f.publicarNoFeed(noticia) }
+            _ = try await f.abrirPagina(noticia.link)
+            _ = try await f.publicarNoFeed(noticia)
+        }]), leitor: leitor)
+        #expect(lidas == [TriagemDoFeed.Recusa.noticiaSemPagina.description])
+        #expect(colheita.itens.map(\.tipo) == [.noticia])
+    }
 
     @Test func soEntraOLinkVistoEAPromocaoComAPaginaAberta() async throws {
         let leitor = LeitorFalso(["https://loja.com/tenis": .vaiPara("https://www.loja.com/tenis-azul"), "https://www.loja.com/tenis-azul": .pagina(Pagina(texto: "R$ 300"))])

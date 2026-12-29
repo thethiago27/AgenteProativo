@@ -100,7 +100,7 @@ struct FeedView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(grupos, id: \.dia) { grupo in
-                        Text(titulo(grupo.dia, agora: agora)).font(.title3.weight(.semibold)).padding(.top, 8).accessibilityAddTraits(.isHeader)
+                        Text(titulo(grupo.dia, agora: agora)).font(.title.bold()).padding(.top, 12).accessibilityAddTraits(.isHeader)
                         ForEach(grupo.itens) { item in
                             cartao(item, agora: agora).onAppear {
                                 guard item.visto == nil else { return }
@@ -121,19 +121,45 @@ struct FeedView: View {
 
     /// Os textos vieram da internet: aparecem como texto simples, sem Markdown e sem links.
     private func cartao(_ item: ItemDoFeed, agora: Date) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        let cor: Color = switch item.tipo {
+        case .noticia: .indigo
+        case .achado: .teal
+        case .promocao: .orange
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            if let capa = painel.capasDoFeed[item.id] { CapaDoItem(arquivo: capa) }
+            conteudo(item, cor: cor, agora: agora)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(.rect(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary) }
+    }
+
+    private func conteudo(_ item: ItemDoFeed, cor: Color, agora: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
                 Label(item.tipo.titulo, systemImage: icone(item.tipo))
-                if recentes.contains(item.id) { Text("Novo").foregroundStyle(.tint) }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(cor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(cor.opacity(0.1), in: Capsule())
+                Text(verbatim: item.site).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                // O dia está no título do grupo.
-                Text(verbatim: "\(item.site) · \(Rotina.hora(item.chegou))")
+                if recentes.contains(item.id) { Text("Novo").bold().foregroundStyle(.tint) }
+                Text(verbatim: Rotina.hora(item.chegou)).monospacedDigit()
             }
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
-            Text(verbatim: item.titulo).font(.headline)
-            Text(verbatim: item.resumo).font(.callout)
+            Text(verbatim: item.titulo)
+                .font(.system(.title2, design: .serif, weight: .bold))
+            Text(verbatim: item.resumoNoCartao)
+                .font(.system(size: 15))
+                .lineSpacing(5)
+                .lineLimit(nil)
             if item.tipo == .promocao { promocao(item, agora: agora) }
+            Divider()
             Label { Text(verbatim: item.porque) } icon: { Image(systemName: "sparkles") }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -142,9 +168,8 @@ struct FeedView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
-        .padding(12)
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
     }
 
     private func promocao(_ item: ItemDoFeed, agora: Date) -> some View {
@@ -158,16 +183,22 @@ struct FeedView: View {
     }
 
     private func acoes(_ item: ItemDoFeed) -> some View {
+        ViewThatFits(in: .horizontal) {
+            botoes(item)
+            botoes(item).labelStyle(.iconOnly)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    private func botoes(_ item: ItemDoFeed) -> some View {
         HStack(spacing: 8) {
             reacao(.interessa, "Me interessa", "hand.thumbsup", item)
             reacao(.naoInteressa, "Não me interessa", "hand.thumbsdown", item)
             Spacer()
             Button("Conversar sobre isto", systemImage: "bubble.left") { painel.conversar(sobre: item) }.disabled(!painel.conversas.pronto)
-            Button("Abrir", systemImage: "safari") { painel.abrir(item) }.help(item.link)
+            Button("Ver fonte", systemImage: "safari") { painel.abrir(item) }.help(item.link)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .padding(.top, 4)
     }
 
     private func reacao(_ reacao: Reacao, _ titulo: String, _ icone: String, _ item: ItemDoFeed) -> some View {
@@ -207,6 +238,28 @@ struct FeedView: View {
     private func abrirAjustes() {
         painel.aba = .feed
         abrirJanela(id: Janela.ajustes)
+    }
+}
+
+/// A capa da matéria, lida do disco. O espaço dela já nasce reservado, para o cartão não pular quando a imagem chega.
+private struct CapaDoItem: View {
+    let arquivo: URL
+    @State private var imagem: NSImage?
+
+    var body: some View {
+        Color.clear
+            // A proporção com que os sites desenham a capa: outra cortaria o que está escrito nela.
+            .aspectRatio(1200.0 / 630, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay { if let imagem { Image(nsImage: imagem).resizable().scaledToFill() } }
+            .background(.quaternary.opacity(0.35))
+            .clipped()
+            .accessibilityHidden(true)
+            .task(id: arquivo) {
+                let arquivo = arquivo
+                let dados = await Task.detached { try? Data(contentsOf: arquivo) }.value
+                imagem = dados.flatMap(NSImage.init(data:))
+            }
     }
 }
 #endif

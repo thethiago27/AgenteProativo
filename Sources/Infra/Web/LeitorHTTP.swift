@@ -9,7 +9,7 @@ import PDFKit
 #endif
 
 /// Baixa uma página e a devolve em texto. Sem cookies, sem login, sem cache e sem rodar nada do que ela traz.
-public struct LeitorHTTP: LeitorDePaginas {
+public struct LeitorHTTP: LeitorDeCapas {
     static let maximoDeRedirecionamentos = 5
 
     private let maximoDeBytes: Int
@@ -28,6 +28,18 @@ public struct LeitorHTTP: LeitorDePaginas {
     }
 
     public func ler(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> (pagina: Pagina, endereco: URL) {
+        let aceita = "text/html, application/xhtml+xml, application/pdf;q=0.9, text/*;q=0.9, application/json;q=0.9, */*;q=0.1"
+        let (dados, tipo, final) = try await buscar(endereco, aceita: aceita, conferir: conferir)
+        return (try Self.converter(dados, tipo: tipo, endereco: final), final)
+    }
+
+    public func baixarImagem(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> Data {
+        try await buscar(endereco, aceita: "image/*", conferir: conferir).dados
+    }
+
+    private func buscar(
+        _ endereco: URL, aceita: String, conferir: @Sendable (URL) throws -> URL
+    ) async throws -> (dados: Data, tipo: String, endereco: URL) {
         // Uma sessão por leitura: nada de uma página chega à seguinte.
         let configuracao = URLSessionConfiguration.ephemeral
         configuracao.httpShouldSetCookies = false
@@ -43,10 +55,10 @@ public struct LeitorHTTP: LeitorDePaginas {
         var atual = endereco
         for _ in 0...Self.maximoDeRedirecionamentos {
             try await conferirRede(atual)
-            let (dados, resposta) = try await baixar(atual, por: sessao)
+            let (dados, resposta) = try await baixar(atual, aceita: aceita, por: sessao)
             guard (300..<400).contains(resposta.statusCode), let destino = resposta.value(forHTTPHeaderField: "Location") else {
                 guard (200..<300).contains(resposta.statusCode) else { throw FalhaNaWeb("O site respondeu HTTP \(resposta.statusCode).") }
-                return (try Self.converter(dados, tipo: resposta.value(forHTTPHeaderField: "Content-Type") ?? "", endereco: atual), atual)
+                return (dados, resposta.value(forHTTPHeaderField: "Content-Type") ?? "", atual)
             }
             guard let proximo = URL(string: destino, relativeTo: atual)?.absoluteURL else { throw FalhaNaWeb("O site mandou para um endereço que não entendi.") }
             atual = try conferir(proximo)
@@ -65,11 +77,11 @@ public struct LeitorHTTP: LeitorDePaginas {
         }
     }
 
-    private func baixar(_ url: URL, por sessao: URLSession) async throws -> (Data, HTTPURLResponse) {
+    private func baixar(_ url: URL, aceita: String, por sessao: URLSession) async throws -> (Data, HTTPURLResponse) {
         var pedido = URLRequest(url: url)
         // Diz que é um programa, sem dizer qual: o site não precisa saber o que você usa.
         pedido.setValue("Mozilla/5.0 (compatible; PageReader/1.0)", forHTTPHeaderField: "User-Agent")
-        pedido.setValue("text/html, application/xhtml+xml, application/pdf;q=0.9, text/*;q=0.9, application/json;q=0.9, */*;q=0.1", forHTTPHeaderField: "Accept")
+        pedido.setValue(aceita, forHTTPHeaderField: "Accept")
         do {
             let (bytes, resposta) = try await sessao.bytes(for: pedido)
             defer { bytes.task.cancel() }

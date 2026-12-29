@@ -173,15 +173,16 @@ import Testing
                 Preparador(motor: motor, consultas: consultasLocais, navegador: navegador, porteiro: porteiro, pasta: pasta)
             }
 
+            let resumo = "Saiu o Swift 7, e o compilador ficou bem mais rápido."
             let curadoria = MotorDeRoteiro { f in
                 _ = try await f.pesquisar("novidades da linguagem Swift")
                 _ = try await f.abrirPagina("https://swift.org/novo")
-                _ = try await f.publicarNoFeed(PropostaDeItem(tipo: "noticia", titulo: "Swift 7", resumo: "Saiu.", porque: "Você usa.", temas: ["Swift"], link: "https://swift.org/novo"))
+                _ = try await f.publicarNoFeed(PropostaDeItem(tipo: "noticia", titulo: "Swift 7", resumo: resumo, porque: "Você usa.", temas: ["Swift"], link: "https://swift.org/novo"))
             }
             let mural = Mural(arquivo: arquivo)
             await Curador(mural: mural, preparador: preparador(curadoria)).passar { _ in true }
             // A sessão do Feed rodou de verdade, com o aprendizado, e pôs o Item no disco.
-            #expect(try arquivo.carregar().itens.map(\.titulo).contains("Swift 7"))
+            #expect(try arquivo.carregar().itens.first { $0.titulo == "Swift 7" }?.resumo == resumo)
             for marcador in marcadores { #expect(curadoria.tudo.contains(marcador), "faltou \(marcador)") }
 
             #expect(consultas.withLock { $0 } == ["novidades da linguagem Swift"])

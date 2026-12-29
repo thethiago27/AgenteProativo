@@ -4,6 +4,8 @@
 
 ### Novo
 
+- O Feed destaca títulos e fontes, e os resumos são curtos e informais: 1 ou 2 frases, até 300 caracteres. A publicação de uma notícia exige que o agente leia a página dela.
+- **Capas no feed**: cada item mostra a imagem que a página dele indica (`og:image` ou `twitter:image`), inclusive os que já estavam no feed. O app a baixa uma vez, com as travas de `abrir_pagina`, e a guarda menor e sem metadados em `conhecimento/capas-do-feed`. Abrir o Feed não acessa o site.
 - **Feed**: o primeiro item da barra lateral mostra notícias, achados e promoções que o assistente procura na internet com base no que sabe de você, por dia, com filtros e o contador de novos. Nasce desligado, em Ajustes › Feed, e precisa do login do ChatGPT. Uma vez por dia (`assistente.feed.horario`, `0 9 * * *`), até `assistente.feed.itensPorVez` itens (5), com **Atualizar agora**, notificação e o endereço `agenteproativo://feed`.
 - **O feed aprende com você**: **Me interessa**, **Não me interessa**, **Abrir** e **Conversar sobre isto** mudam os temas e os tipos das próximas vezes, com **O que ele aprendeu** e **Esquecer o que aprendeu**. As reações e o aprendizado só vão ao Claude, na sessão que monta o feed, e nunca ao Gemini nem à OpenAI.
 - **Travas do feed**: a sessão só pesquisa, abre páginas e lê a memória, sem e-mail, agenda, pendências, diário, Terminal nem Chrome. O app confere cada item em código: link visto na sessão, promoção com a página aberta, sem repetidos, sem temas silenciados e nada que venha de um texto que parecia dar ordens. `conhecimento/feed.json` tem permissão 0600 e fica protegido na leitura e na escrita.

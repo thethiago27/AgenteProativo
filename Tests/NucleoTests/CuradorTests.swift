@@ -11,7 +11,7 @@ import Testing
     init() { relogio.instante.withLock { $0 = segundaAs13 } }
 
     private static func proposta(_ titulo: String, _ link: String) -> PropostaDeItem {
-        PropostaDeItem(tipo: "noticia", titulo: titulo, resumo: "O que mudou.", porque: "Você gosta.", temas: ["Swift"], link: link)
+        PropostaDeItem(tipo: "achado", titulo: titulo, resumo: "O que mudou.", porque: "Você gosta.", temas: ["Swift"], link: link)
     }
     /// Pesquisa e entrega um Item com esse número.
     private static func traz(_ numero: Int) -> MotorDeConversaFalso.Passo {
