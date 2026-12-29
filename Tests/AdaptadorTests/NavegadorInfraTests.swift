@@ -535,6 +535,67 @@ private struct SeededRNG: RandomNumberGenerator {
         #expect(blocos == esperado)
     }
 
+    /// Caixa de marcar estilizada: o `input` fica escondido e quem aparece é o `<label>`, como o "Seguir empresa"
+    /// do LinkedIn. Clicar na caixa tem de mudá-la; um botão coberto de verdade continua recusado.
+    @Test func cliqueEmCaixaEscondidaVaiPeloRotulo() async throws {
+        guard Programas.chrome() != nil else { return }
+
+        let pastaTemp = FileManager.default.temporaryDirectory.appendingPathComponent("chrome-teste-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pastaTemp) }
+
+        let html = """
+            <!doctype html>
+            <html><head><title>Candidatura</title><style>
+              .recortado { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+                           overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+              .desenhado { position: absolute; left: 0; top: 0; opacity: 0; width: 16px; height: 16px; margin: 0; }
+              .desenhado + label { position: relative; padding-left: 24px; display: inline-block; }
+              .desenhado + label::before { content: ""; position: absolute; left: 0; top: 0; width: 16px; height: 16px;
+                                           border: 1px solid #333; background: white; }
+              #capa { position: absolute; left: 0; top: 200px; width: 300px; height: 60px; background: white; }
+            </style></head><body>
+            <div style="position: relative; height: 40px">
+              <input type="checkbox" id="seguir" class="recortado" checked />
+              <label for="seguir">Seguir Jobgether</label>
+            </div>
+            <div style="position: relative; height: 40px">
+              <input type="checkbox" id="novidades" class="desenhado" checked />
+              <label for="novidades">Receber novidades da empresa</label>
+            </div>
+            <button type="button" style="position: absolute; left: 10px; top: 210px">Botão por baixo</button>
+            <div id="capa">capa</div>
+            </body></html>
+            """
+        let chrome = ChromePorPipe(
+            pasta: pastaTemp,
+            headless: true,
+            resolver: { _ in ["93.184.216.34"] },
+            servir: { _ in RespostaServida(html: html) }
+        )
+        defer { Task { await chrome.encerrar() } }
+
+        let (aba, _) = try await chrome.abrirAba()
+        _ = try await chrome.navegar(aba, para: URL(string: "https://vagas.teste/candidatura")!, prazo: .seconds(15))
+
+        for rotulo in ["Seguir Jobgether", "Receber novidades da empresa"] {
+            let antes = ApresentacaoDaPagina(retrato: try await chrome.retratar(aba))
+            let caixa = try #require(antes.codigos.values.first { $0.rotulo == rotulo }, "\(antes.textoCompleto)")
+            #expect(caixa.tipo == .campo(.marcar(true)), "\(antes.textoCompleto)")
+
+            _ = try await chrome.clicar(aba, caixa.alvo, confirmar: false)
+
+            let depois = ApresentacaoDaPagina(retrato: try await chrome.retratar(aba))
+            let mudou = depois.codigos.values.first { $0.rotulo == rotulo }
+            #expect(mudou?.tipo == .campo(.marcar(false)), "\(rotulo): \(depois.textoCompleto)")
+        }
+
+        let vista = ApresentacaoDaPagina(retrato: try await chrome.retratar(aba))
+        let coberto = try #require(vista.codigos.values.first { $0.rotulo == "Botão por baixo" })
+        await #expect(throws: FalhaNaWeb.self) {
+            _ = try await chrome.clicar(aba, coberto.alvo, confirmar: false)
+        }
+    }
+
     /// Sites feitos em React ou Ember (o LinkedIn, por exemplo) põem um ouvinte de clique no contêiner raiz e
     /// em cada cartão. O Chrome marca esses `div` como clicáveis, e o retrato não pode engolir o que há dentro deles.
     @Test func retratoNaoEngoleOConteudoDeContainerComOuvinteDeClique() async throws {

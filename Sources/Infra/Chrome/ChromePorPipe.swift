@@ -1288,14 +1288,27 @@ public actor ChromePorPipe: ControleDoChrome {
                     if (this.disabled || this.getAttribute('aria-disabled') === 'true') {
                         return { ok: false, motivo: 'está desativado' };
                     }
-                    var r = this.getBoundingClientRect();
-                    if (r.width <= 0 || r.height <= 0) return { ok: false, motivo: 'saiu da página' };
-                    var cx = r.left + r.width / 2;
-                    var cy = r.top + r.height / 2;
-                    var hit = document.elementFromPoint(cx, cy);
-                    if (hit && hit !== this && !this.contains(hit) && !hit.contains(this)) {
-                        return { ok: false, motivo: 'algo o cobre' };
+                    var alvo = this;
+                    // Clicar no `<label>` de um campo aciona o campo. Caixas de marcar estilizadas (o "Seguir"
+                    // do LinkedIn) escondem o `input` e mostram só o rótulo: é nele que se clica.
+                    var rotulos = Array.prototype.slice.call(this.labels || []);
+                    var raiz = this.getRootNode();
+                    var tela = (raiz && raiz.elementFromPoint) ? raiz : document;
+                    function aciona(hit, doProprio) {
+                        if (!hit) return doProprio;
+                        if (hit === alvo || alvo.contains(hit)) return true;
+                        return rotulos.some(function(l) { return l === hit || l.contains(hit); });
                     }
+                    var cx = null, cy = null, coberto = false;
+                    var candidatos = [this].concat(rotulos);
+                    for (var i = 0; i < candidatos.length && cx === null; i++) {
+                        var r = candidatos[i].getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) continue;
+                        var px = r.left + r.width / 2, py = r.top + r.height / 2;
+                        // Um contêiner em volta no ponto não conta: o clique pararia nele, sem chegar ao campo.
+                        if (aciona(tela.elementFromPoint(px, py), i === 0)) { cx = px; cy = py; } else { coberto = true; }
+                    }
+                    if (cx === null) return { ok: false, motivo: coberto ? 'algo o cobre' : 'saiu da página' };
                     // Soma o deslocamento de iframes do mesmo processo para as coordenadas da janela da aba.
                     var x = cx, y = cy, w = window;
                     try {
