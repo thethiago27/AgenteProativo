@@ -36,11 +36,17 @@ final class ProcessoComPipe: Sendable {
             throw ErroDeProcessoComPipe(description: "Não consegui abrir o pipe de resposta (errno \(errno)).")
         }
 
-        // Marca todas as pontas como close-on-exec; `dup2` nas file actions cria os descritores 3 e 4 sem CLOEXEC no filho.
-        _ = fcntl(paraFilho[0], F_SETFD, FD_CLOEXEC)
-        _ = fcntl(paraFilho[1], F_SETFD, FD_CLOEXEC)
-        _ = fcntl(doFilho[0], F_SETFD, FD_CLOEXEC)
-        _ = fcntl(doFilho[1], F_SETFD, FD_CLOEXEC)
+        // Leva as quatro pontas para descritores a partir de 5, todas com close-on-exec. Se `pipe()` devolver 3 ou 4
+        // (num processo com poucos arquivos abertos), `dup2(3, 3)` não tira o CLOEXEC e o filho nasce sem o
+        // descritor, ou um `dup2` apaga a ponta do outro pipe antes de copiá-la. O Chrome então sai na hora com
+        // "Remote debugging pipe file descriptors are not open".
+        for ponta in [0, 1] {
+            guard Self.acimaDe4(&paraFilho[ponta]), Self.acimaDe4(&doFilho[ponta]) else {
+                let erro = errno
+                for fd in paraFilho + doFilho { close(fd) }
+                throw ErroDeProcessoComPipe(description: "Não consegui preparar os pipes (errno \(erro)).")
+            }
+        }
 
         var acoes: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&acoes)
@@ -94,6 +100,16 @@ final class ProcessoComPipe: Sendable {
         }
         self.fonteDeSaida.withLock { $0 = fonte }
         fonte.resume()
+    }
+
+    /// Troca `fd` por uma cópia com close-on-exec num descritor 5 ou maior e fecha o original.
+    /// Devolve falso, com `fd` intacto, se a cópia falhar.
+    private static func acimaDe4(_ fd: inout Int32) -> Bool {
+        let copia = fcntl(fd, F_DUPFD_CLOEXEC, 5)
+        guard copia >= 5 else { return false }
+        close(fd)
+        fd = copia
+        return true
     }
 
     var emExecucao: Bool { vivo.withLock { $0 } }

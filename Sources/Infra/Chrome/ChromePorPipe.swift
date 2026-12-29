@@ -317,7 +317,7 @@ public actor ChromePorPipe: ControleDoChrome {
         return RetratoDaPagina(endereco: urlPrincipal, titulo: titulo, blocos: blocos)
     }
 
-    private struct InfoNoDOM {
+    struct InfoNoDOM {
         let marca: String
         let tipoInput: String?
         let href: String?
@@ -502,16 +502,20 @@ public actor ChromePorPipe: ControleDoChrome {
         return (mapa, frameIds)
     }
 
-    private static func extrairBlocosDaAXTree(_ nos: [JSON], sessao: String, mapaDOM: [Int: InfoNoDOM]) -> [RetratoDaPagina.Bloco] {
+    /// Até este tamanho, o texto de dentro de um contêiner que só reage ao clique vira o rótulo dele.
+    static let maximoDoRotuloDeContainer = 200
+
+    static func extrairBlocosDaAXTree(_ nos: [JSON], sessao: String, mapaDOM: [Int: InfoNoDOM]) -> [RetratoDaPagina.Bloco] {
         var porId: [String: JSON] = [:]
         for no in nos {
             if let id = no["nodeId"].comoTexto { porId[id] = no }
         }
         guard let raizId = nos.first?["nodeId"].comoTexto else { return [] }
 
-        var blocos: [RetratoDaPagina.Bloco] = []
         var visitados: Set<String> = []
         var alvosEmitidos: Set<Int> = []
+        /// Contêineres que só reagem ao clique e entraram no retrato como botão.
+        var containers: Set<Int> = []
 
         func propBool(_ no: JSON, _ nome: String) -> Bool {
             for p in no["properties"].comoLista where p["name"].comoTexto == nome {
@@ -528,62 +532,88 @@ public actor ChromePorPipe: ControleDoChrome {
             return nil
         }
 
-        func percorrer(_ id: String) {
-            guard visitados.insert(id).inserted, let no = porId[id] else { return }
+        func umaLinha(_ texto: String) -> String {
+            texto.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+
+        func percorrer(_ id: String) -> [RetratoDaPagina.Bloco] {
+            guard visitados.insert(id).inserted, let no = porId[id] else { return [] }
             let ignorado = no["ignored"].comoLogico == true
             let papel = no["role"]["value"].comoTexto ?? ""
             let nome = (no["name"]["value"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let filhos = no["childIds"].comoLista.compactMap(\.comoTexto)
 
-            if !ignorado {
-                if let bid = no["backendDOMNodeId"].comoNumero.map(Int.init), bid > 0 {
-                    let dom = mapaDOM[bid]
-                    let editavelAX = propTexto(no, "editable") != nil
-                    let desativadoAX = propBool(no, "disabled")
-                    let marcadoAX = propBool(no, "checked")
-                    let bruto = ElementoBruto(
-                        papel: papel,
-                        marca: dom?.marca ?? "",
-                        tipoInput: dom?.tipoInput,
-                        href: dom?.href,
-                        autocomplete: dom?.autocomplete,
-                        editavel: (dom?.editavel ?? false) || editavelAX,
-                        clicavel: dom?.clicavel ?? false,
-                        marcado: (dom?.marcado ?? false) || marcadoAX,
-                        opcoes: dom?.opcoes ?? []
-                    )
-                    if let (tipo, sensivel) = Classificacao.de(bruto), alvosEmitidos.insert(bid).inserted {
-                        let rotulo = !nome.isEmpty ? nome : (dom?.rotuloDOM ?? "")
+            func dosFilhos() -> [RetratoDaPagina.Bloco] { filhos.flatMap(percorrer) }
+
+            guard !ignorado else { return dosFilhos() }
+
+            if let bid = no["backendDOMNodeId"].comoNumero.map(Int.init), bid > 0, !alvosEmitidos.contains(bid) {
+                let dom = mapaDOM[bid]
+                let editavelAX = propTexto(no, "editable") != nil
+                let desativadoAX = propBool(no, "disabled")
+                let marcadoAX = propBool(no, "checked")
+                let bruto = ElementoBruto(
+                    papel: papel,
+                    marca: dom?.marca ?? "",
+                    tipoInput: dom?.tipoInput,
+                    href: dom?.href,
+                    autocomplete: dom?.autocomplete,
+                    editavel: (dom?.editavel ?? false) || editavelAX,
+                    clicavel: dom?.clicavel ?? false,
+                    marcado: (dom?.marcado ?? false) || marcadoAX,
+                    opcoes: dom?.opcoes ?? []
+                )
+                if let (tipo, sensivel) = Classificacao.de(bruto) {
+                    let rotulo = !nome.isEmpty ? nome : (dom?.rotuloDOM ?? "")
+                    func emitir(_ rotulo: String, container: Bool = false) -> RetratoDaPagina.Bloco {
+                        alvosEmitidos.insert(bid)
+                        if container { containers.insert(bid) }
                         let valorAX = no["value"]["value"].comoTexto
-                        let valorFinal: String? = sensivel ? nil : (dom?.valor ?? valorAX)
-                        let elemento = ElementoDaPagina(
+                        return .elemento(ElementoDaPagina(
                             alvo: AlvoNaPagina(sessao: sessao, no: bid),
                             tipo: tipo,
                             rotulo: rotulo,
-                            valor: valorFinal,
+                            valor: sensivel ? nil : (dom?.valor ?? valorAX),
                             sensivel: sensivel,
                             desativado: (dom?.desativado ?? false) || desativadoAX,
                             preenchidoPorLogin: false,
                             formulario: dom?.formulario
-                        )
-                        blocos.append(.elemento(elemento))
-                        // Não desce nos filhos de botão/link/select para não duplicar o rótulo como texto solto.
-                        if case .campo(.lista) = tipo { return }
-                        if case .botao = tipo { return }
-                        if case .link = tipo { return }
+                        ))
                     }
-                }
 
-                if papel == "StaticText" && !nome.isEmpty {
-                    blocos.append(.texto(nome))
-                    return
+                    // Contêiner que só reage ao clique: o nome dele não traz o que há dentro, então desce sempre.
+                    if Classificacao.soReageAoClique(bruto) {
+                        let dentro = dosFilhos()
+                        // Com botões, links ou campos dentro, quem age são eles: o contêiner não aparece.
+                        if dentro.contains(where: { if case .elemento = $0 { true } else { false } }) { return dentro }
+                        let texto = umaLinha(dentro.compactMap { if case .texto(let t) = $0 { t } else { nil } }.joined(separator: " "))
+                        if texto.isEmpty { return rotulo.isEmpty ? [] : [emitir(rotulo, container: true)] }
+                        if !rotulo.isEmpty && umaLinha(rotulo) != texto { return [emitir(rotulo, container: true)] + dentro }
+                        if texto.count <= maximoDoRotuloDeContainer { return [emitir(texto, container: true)] }
+                        return [emitir(String(texto.prefix(80)) + "…", container: true)] + dentro
+                    }
+
+                    // Botão, link e campo já trazem no nome ou no valor o que há dentro deles. Descer repetiria o
+                    // texto e, num `input` ou `textarea`, faria do editor interno dois campos fantasmas.
+                    return [emitir(rotulo)]
                 }
             }
 
-            for filho in filhos { percorrer(filho) }
+            if papel == "StaticText" && !nome.isEmpty { return [.texto(nome)] }
+            return dosFilhos()
         }
 
-        percorrer(raizId)
+        var blocos = percorrer(raizId)
+        // O `<label>` de um campo reage ao clique, mas só leva ao campo, que já aparece com o mesmo nome.
+        // Se o campo estiver escondido (caixa de marcar estilizada), o rótulo fica: é por ele que se clica.
+        let nomesDeCampo = Set(blocos.compactMap { bloco -> String? in
+            guard case .elemento(let elemento) = bloco, case .campo = elemento.tipo else { return nil }
+            return umaLinha(elemento.rotulo)
+        })
+        blocos.removeAll { bloco in
+            guard case .elemento(let elemento) = bloco, containers.contains(elemento.alvo.no) else { return false }
+            return nomesDeCampo.contains(umaLinha(elemento.rotulo))
+        }
         return blocos
     }
 

@@ -217,6 +217,12 @@ public struct RetratoDaPagina: Hashable, Sendable {
 - o que mais se clica é Botão, inclusive `a href="#"` e `javascript:`;
 - o resto é texto.
 
+`Classificacao.soReageAoClique(_:)` diz se um Botão só é Botão porque reage ao clique, sem papel de botão ou link: um `div` com o ouvinte que React e Ember põem no contêiner do app e em cada cartão, ou um `a` sem destino. O nome que o Chrome dá a esse elemento não traz o texto de dentro. Ao montar o retrato:
+
+- Botão, Link e Campo de verdade entram com o nome (e o valor) e o retrato não desce neles, porque o nome já traz o que há dentro e, num `input` ou `textarea`, o editor interno viraria campos fantasmas;
+- o contêiner que só reage ao clique sempre tem os filhos lidos. Com Botão, Link ou Campo dentro, só eles entram. Só com texto, entra como Botão com o texto por rótulo (até 200 caracteres; acima disso, os primeiros 80 com `…`, e o texto inteiro logo abaixo);
+- o contêiner cujo rótulo é o nome de um Campo da mesma página (o `<label>` dele) sai do retrato.
+
 **`ApresentacaoDaPagina`** (nova). Transforma o retrato no texto de `ver_pagina`:
 
 - numera os Elementos na ordem, `e1`, `e2`…, e devolve o mapa de Código para `AlvoNaPagina`;

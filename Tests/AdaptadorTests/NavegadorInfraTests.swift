@@ -481,6 +481,129 @@ private struct SeededRNG: RandomNumberGenerator {
         let autofill = try #require(prefs["autofill"] as? [String: Any])
         #expect(autofill["credit_card_enabled"] as? Bool == false)
     }
+
+    /// A mesma coisa sem o Chrome: árvore de acessibilidade montada à mão, como o Chrome a entrega para um app
+    /// com ouvinte de clique na raiz e em cada cartão.
+    @Test func arvoreComContainerClicavelEntregaOQueHaDentro() {
+        func no(_ id: Int, _ papel: String, nome: String = "", filhos: [Int] = []) -> JSON {
+            [
+                "nodeId": .texto("\(id)"), "backendDOMNodeId": .numero(Double(id)),
+                "role": ["value": .texto(papel)], "name": ["value": .texto(nome)],
+                "childIds": .lista(filhos.map { .texto("\($0)") }),
+            ]
+        }
+        func dom(_ marca: String, clicavel: Bool = false) -> ChromePorPipe.InfoNoDOM {
+            .init(marca: marca, tipoInput: nil, href: nil, autocomplete: nil, editavel: false, clicavel: clicavel,
+                  desativado: false, marcado: false, valor: nil, opcoes: [], formulario: nil, rotuloDOM: nil)
+        }
+        let longo = String(repeating: "Texto comprido de uma publicação. ", count: 10).trimmingCharacters(in: .whitespaces)
+        let nos: [JSON] = [
+            no(1, "RootWebArea", nome: "Vagas", filhos: [2]),
+            no(2, "generic", filhos: [3, 10, 20, 30, 40]),                    // raiz do app, com ouvinte
+            no(3, "StaticText", nome: "Vagas recomendadas"),
+            no(10, "generic", filhos: [11, 12, 13]),                          // cartão com botão dentro
+            no(11, "StaticText", nome: "Engenheira de Software iOS"),
+            no(12, "StaticText", nome: "Empresa Alfa"),
+            no(13, "button", nome: "Candidatura simplificada", filhos: [14]),
+            no(14, "StaticText", nome: "Candidatura simplificada"),
+            no(20, "generic", filhos: [21, 22]),                              // aviso só com texto
+            no(21, "StaticText", nome: "Maria comentou"),
+            no(22, "StaticText", nome: "na sua publicação"),
+            no(30, "generic", filhos: [31]),                                  // texto comprido
+            no(31, "StaticText", nome: longo),
+            no(40, "generic", filhos: [41]),                                  // ícone sem texto: some
+            no(41, "image"),
+        ]
+        let mapa: [Int: ChromePorPipe.InfoNoDOM] = [
+            1: dom("#document"), 2: dom("div", clicavel: true), 10: dom("div", clicavel: true),
+            13: dom("button", clicavel: true), 20: dom("div", clicavel: true), 30: dom("div", clicavel: true),
+            40: dom("div", clicavel: true),
+        ]
+
+        let blocos = ChromePorPipe.extrairBlocosDaAXTree(nos, sessao: "s", mapaDOM: mapa)
+        let alvo = { (id: Int) in AlvoNaPagina(sessao: "s", no: id) }
+        let esperado: [RetratoDaPagina.Bloco] = [
+            .texto("Vagas recomendadas"),
+            .texto("Engenheira de Software iOS"),
+            .texto("Empresa Alfa"),
+            .elemento(ElementoDaPagina(alvo: alvo(13), tipo: .botao, rotulo: "Candidatura simplificada")),
+            .elemento(ElementoDaPagina(alvo: alvo(20), tipo: .botao, rotulo: "Maria comentou na sua publicação")),
+            .elemento(ElementoDaPagina(alvo: alvo(30), tipo: .botao,
+                                       rotulo: String(longo.prefix(80)) + "…")),
+            .texto(longo),
+        ]
+        #expect(blocos == esperado)
+    }
+
+    /// Sites feitos em React ou Ember (o LinkedIn, por exemplo) põem um ouvinte de clique no contêiner raiz e
+    /// em cada cartão. O Chrome marca esses `div` como clicáveis, e o retrato não pode engolir o que há dentro deles.
+    @Test func retratoNaoEngoleOConteudoDeContainerComOuvinteDeClique() async throws {
+        guard Programas.chrome() != nil else { return }
+
+        let pastaTemp = FileManager.default.temporaryDirectory.appendingPathComponent("chrome-teste-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pastaTemp) }
+
+        let paginas: [String: RespostaServida] = [
+            "https://vagas.teste/lista": RespostaServida(html: """
+                <!doctype html>
+                <html><head><title>(2) Vagas | Rede Teste</title></head><body>
+                <aside><p>Experimente o Premium grátis</p></aside>
+                <div id="raiz">
+                  <main>
+                    <h1>Vagas recomendadas</h1>
+                    <label for="busca">Buscar vagas</label><input id="busca" type="text" value="swift" />
+                    <textarea aria-label="Mensagem">Olá</textarea>
+                    <ul>
+                      <li><div class="cartao" data-vaga="1">
+                        <span>Engenheira de Software iOS</span>
+                        <span>Empresa Alfa · São Paulo</span>
+                        <button type="button">Candidatura simplificada</button>
+                      </div></li>
+                      <li><div class="cartao" data-vaga="2">
+                        <span>Desenvolvedor Swift Pleno</span>
+                        <span>Empresa Beta · Remoto</span>
+                        <button type="button">Candidatura simplificada</button>
+                      </div></li>
+                    </ul>
+                    <div class="aviso">Maria comentou na sua publicação</div>
+                  </main>
+                </div>
+                <script>
+                  document.getElementById('raiz').addEventListener('click', function() {});
+                  document.querySelectorAll('.cartao, .aviso').forEach(function(c) { c.addEventListener('click', function() {}); });
+                </script>
+                </body></html>
+                """),
+        ]
+
+        let chrome = ChromePorPipe(
+            pasta: pastaTemp,
+            headless: true,
+            resolver: { _ in ["93.184.216.34"] },
+            servir: { url in paginas[url.absoluteString] }
+        )
+        defer { Task { await chrome.encerrar() } }
+
+        let (aba, _) = try await chrome.abrirAba()
+        let nav = try await chrome.navegar(aba, para: URL(string: "https://vagas.teste/lista")!, prazo: .seconds(15))
+        #expect(nav.barrada == nil && nav.carregouNoPrazo)
+
+        let apresentacao = ApresentacaoDaPagina(retrato: try await chrome.retratar(aba))
+        let texto = apresentacao.textoCompleto
+        #expect(texto.contains("Vagas recomendadas"), "\(texto)")
+        #expect(texto.contains("Engenheira de Software iOS"), "\(texto)")
+        #expect(texto.contains("Empresa Beta · Remoto"), "\(texto)")
+        #expect(texto.contains("Maria comentou na sua publicação"), "\(texto)")
+        let candidaturas = apresentacao.codigos.values.filter { $0.tipo == .botao && $0.rotulo == "Candidatura simplificada" }
+        #expect(candidaturas.count == 2, "\(texto)")
+        // Nenhum botão sem nome: o contêiner clicável não vira um "botão" vazio no lugar do conteúdo.
+        #expect(!apresentacao.codigos.values.contains { $0.tipo == .botao && $0.rotulo.isEmpty }, "\(texto)")
+        // Cada campo aparece uma vez: nem o editor interno do `input` nem o `<label>` viram Elementos.
+        let campos = apresentacao.codigos.values.filter { if case .campo = $0.tipo { true } else { false } }
+        #expect(campos.map(\.rotulo).sorted() == ["Buscar vagas", "Mensagem"], "\(texto)")
+        #expect(campos.first { $0.rotulo == "Buscar vagas" }?.valor == "swift", "\(texto)")
+        #expect(!apresentacao.codigos.values.contains { $0.tipo == .botao && $0.rotulo == "Buscar vagas" }, "\(texto)")
+    }
 }
 
 private final class LoginsFalsosLocal: ArquivoDeLogins {

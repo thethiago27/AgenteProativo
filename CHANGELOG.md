@@ -52,6 +52,9 @@
 
 ### Corrigido
 
+- O Chrome do assistente não via o conteúdo de sites feitos em React ou Ember, como o LinkedIn: as notificações, a lista de vagas e os botões de candidatura não chegavam, só o título da aba e o que ficava fora do app. Esses sites põem um ouvinte de clique no contêiner do app e em cada cartão, e o retrato tratava o contêiner como um botão sem nome e não lia o que havia dentro. Agora ele lê, e o contêiner só aparece como botão quando não há outro botão, link ou campo dentro dele.
+- Cada caixa de texto aparecia três vezes em `ver_pagina`, duas delas como campos vazios fantasmas (o editor interno do campo), e o `<label>` de um campo aparecia como um botão a mais.
+- O Chrome do assistente podia sair logo ao abrir, com "Remote debugging pipe file descriptors are not open", quando o app tinha poucos arquivos abertos: os pipes de controle caíam nos descritores 3 e 4 e se perdiam na passagem para o Chrome.
 - Uma memória grande chegava cortada: as conversas recebiam só os primeiros 16.000 caracteres do `MEMORIA.md`, e as tarefas e o índice, 2.000 da parte de trabalho. Agora são 60.000 e 15.000. O Consolidador só pede para juntar tópicos acima de 45.000.
 - Trocar ou apagar uma chave, e desconectar o Gmail, falhava quando ela tinha sido gravada pelo Terminal ou por outra compilação do app.
 - As buscas do Claude Code liam pastas protegidas quando o assistente procurava na pasta pessoal inteira, como as conversas com assistentes. Elas saíram, e as do Terminal são barradas pelo sandbox.

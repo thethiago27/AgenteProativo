@@ -383,6 +383,26 @@ import Testing
         }
     }
 
+    @Test func soReageAoCliqueSeparaContainerDeBotaoDeVerdade() {
+        // Contêiner com ouvinte de clique (React, Ember): o retrato tem de descer nele.
+        #expect(Classificacao.soReageAoClique(ElementoBruto(papel: "generic", marca: "div", clicavel: true)))
+        #expect(Classificacao.soReageAoClique(ElementoBruto(papel: "generic", marca: "li", clicavel: true)))
+        #expect(Classificacao.soReageAoClique(ElementoBruto(papel: "", marca: "#document", clicavel: true)))
+        // `a` sem destino: o Chrome dá papel genérico e não tira o nome do texto de dentro.
+        #expect(Classificacao.soReageAoClique(ElementoBruto(papel: "generic", marca: "a")))
+
+        // Botões e links de verdade levam o texto de dentro no nome.
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "button", marca: "button", clicavel: true)))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "button", marca: "div", clicavel: true)))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "link", marca: "a", href: "#", clicavel: true)))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "button", marca: "input", tipoInput: "submit")))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "tab", marca: "div", clicavel: true)))
+        // O que não é botão nunca é contêiner clicável.
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "link", marca: "a", href: "https://x.com", clicavel: true)))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "textbox", marca: "input", tipoInput: "text", clicavel: true)))
+        #expect(!Classificacao.soReageAoClique(ElementoBruto(papel: "generic", marca: "div")))
+    }
+
     @Test func property12TrechoPessoalCopiadoReconhecidoEmTexto() {
         let pontuacao = ["", " ", "-", ".", "/", ",", " (", ") "]
         verificarPropriedade("Property 12: trecho pessoal copiado reconhecido em texto") { g in

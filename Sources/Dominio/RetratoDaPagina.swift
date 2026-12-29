@@ -162,6 +162,17 @@ public enum Classificacao {
         // 7. O resto é texto.
         return nil
     }
+
+    /// Botão que só conta como botão porque reage ao clique: um `div` com o ouvinte que React e Ember põem
+    /// no contêiner do app e em cada cartão, ou um `a` sem destino. Sem papel de botão ou link, o nome que o
+    /// Chrome dá a ele não traz o texto de dentro, então o retrato precisa descer nos filhos dele.
+    public static func soReageAoClique(_ bruto: ElementoBruto) -> Bool {
+        guard case .botao? = de(bruto)?.tipo else { return false }
+        let papel = bruto.papel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let marca = bruto.marca.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if marca == "button" || marca == "input" { return false }
+        return !papeisDeBotao.contains(papel) && papel != "link"
+    }
 }
 
 /// Transforma um `RetratoDaPagina` no texto paginado de `ver_pagina` e no mapa de Códigos.
