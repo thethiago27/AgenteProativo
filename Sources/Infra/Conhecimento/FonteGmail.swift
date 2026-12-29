@@ -15,6 +15,9 @@ struct ListaDoGmail: Codable, Equatable, Sendable {
 
     /// Mudou o que se busca, a lista guardada não serve mais.
     var consulta: String
+    /// O ponto de partida: só entra o que chegou daqui em diante. Fixo depois da primeira lista, para o que
+    /// chegar depois ficar no índice sem prazo. Nulo nas listas gravadas antes de existir.
+    var desde: Date?
     var completaEm: Date
     /// Até quando se sabe o que mudou.
     var conferidaEm: Date
@@ -34,7 +37,8 @@ struct ListaDoGmail: Codable, Equatable, Sendable {
 /// Uma conta do Gmail: uma origem por conversa, um documento por mensagem.
 public struct FonteGmail: FonteDeConhecimento {
     private static let exclusoes = "-category:promotions -category:social -category:forums -in:spam -in:trash"
-    static let tudo = "newer_than:12m \(exclusoes)"
+    /// Na primeira lista, entra a semana anterior. Depois, tudo o que chegar.
+    static let diasParaTras = 7
     private static let validadeDaLista: TimeInterval = 24 * 3600
     /// 20 mil conversas. O limite do Google é de 5.000 pedidos por dia.
     private static let maximoDePaginas = 400
@@ -72,9 +76,12 @@ public struct FonteGmail: FonteDeConhecimento {
 
     public func origens() async throws -> [Origem] {
         let lista = try await atualizada()
+        // O ponto de partida vai na assinatura: quando ele muda, as conversas que ficam são relidas sem as
+        // mensagens de antes dele.
+        let marca = lista.desde.map { "\(Int($0.timeIntervalSince1970))/" } ?? ""
         // As mais novas primeiro: na primeira carga, são as que mais interessam.
         return lista.conversas.sorted { ($0.value.posicao, $0.key) < ($1.value.posicao, $1.key) }
-            .map { Origem(id: "\(nome)/\($0.key)", assinatura: $0.value.assinatura) }
+            .map { Origem(id: "\(nome)/\($0.key)", assinatura: marca + $0.value.assinatura) }
     }
 
     public func documentos(de origem: Origem) async throws -> [Documento] {
@@ -89,7 +96,12 @@ public struct FonteGmail: FonteDeConhecimento {
             if case .limite = erro { throw FonteIndisponivel("\(erro)") }
             throw erro
         }
-        return mensagens.filter { $0.marcadores.isDisjoint(with: ["DRAFT", "SPAM", "TRASH"]) }.map(documento)
+        // Uma resposta nova traz a conversa inteira: as mensagens de antes do ponto de partida ficam de fora.
+        // Mensagem sem data (o Gmail sempre manda, mas vai que não) fica: some calada seria pior.
+        let desde = ListaDoGmail.ler(arquivo)?.desde ?? .distantPast
+        return mensagens
+            .filter { $0.marcadores.isDisjoint(with: ["DRAFT", "SPAM", "TRASH"]) && ($0.data >= desde || $0.data == .distantPast) }
+            .map(documento)
     }
 
     // MARK: Texto
@@ -110,14 +122,18 @@ public struct FonteGmail: FonteDeConhecimento {
 
     // MARK: Lista
 
-    /// Uma vez por dia, a caixa inteira: é o que revela o que foi apagado. Em toda passada, o que chegou desde a última.
+    /// Uma vez por dia, tudo desde o ponto de partida: é o que revela o que foi apagado. Em toda passada, o que
+    /// chegou desde a última.
     private func atualizada() async throws -> ListaDoGmail {
         let inicio = agora()
-        let guardada = ListaDoGmail.ler(arquivo).flatMap { $0.consulta == Self.tudo && $0.conferidaEm <= inicio ? $0 : nil }
-        var lista = guardada ?? ListaDoGmail(consulta: Self.tudo, completaEm: .distantPast, conferidaEm: inicio, conversas: [:])
+        let lida = ListaDoGmail.ler(arquivo)
+        let desde = lida?.desde ?? inicio.addingTimeInterval(-Double(Self.diasParaTras) * 86400)
+        let tudo = Self.tudo(desde: desde)
+        let guardada = lida.flatMap { $0.consulta == tudo && $0.conferidaEm <= inicio ? $0 : nil }
+        var lista = guardada ?? ListaDoGmail(consulta: tudo, desde: desde, completaEm: .distantPast, conferidaEm: inicio, conversas: [:])
 
         if inicio.timeIntervalSince(lista.completaEm) >= Self.validadeDaLista {
-            let achadas = try await listar(Self.tudo, comResumo: false)
+            let achadas = try await listar(tudo, comResumo: false)
             // Uma caixa cheia não esvazia de uma hora para outra. Apagar tudo por uma resposta vazia seria pior.
             if achadas.isEmpty, !lista.conversas.isEmpty { throw FonteIndisponivel("o Gmail devolveu uma lista vazia") }
             var novas: [String: ListaDoGmail.Conversa] = [:]
@@ -139,6 +155,9 @@ public struct FonteGmail: FonteDeConhecimento {
     }
 
     static func recentes(_ dias: Int) -> String { "newer_than:\(max(2, dias))d \(exclusoes)" }
+
+    /// `after:` com segundos desde 1970 é exato, sem depender do fuso da conta.
+    static func tudo(desde: Date) -> String { "after:\(Int(desde.timeIntervalSince1970)) \(exclusoes)" }
 
     private func listar(_ consulta: String, comResumo: Bool) async throws -> [ConversaListada] {
         var conversas: [ConversaListada] = []

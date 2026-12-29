@@ -425,7 +425,7 @@ Um índice no seu Mac com o que você já resolveu e como gosta de trabalhar. O 
 | Projetos       | README, `docs/` e os seus commits com explicação, nas pastas em que você conversou com um assistente           |
 | Agente         | o que ele publicou, concluiu sem mudar ou você desfez                                                          |
 | Agenda         | app Calendário do Mac, 12 meses para cada lado, sem feriados e aniversários. Só se você permitir               |
-| E-mail         | Gmail, últimos 12 meses, sem promoções, redes sociais, fóruns, spam e lixeira. Só nas contas que você conectar |
+| E-mail         | Gmail, da semana antes da conexão em diante, sem promoções, redes, fóruns, spam, lixeira. Só contas conectadas |
 
 Segredos com formato conhecido são apagados antes de gravar. A filtragem é por padrão de texto e pode deixar passar algo.
 

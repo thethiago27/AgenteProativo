@@ -26,11 +26,14 @@ private final class GoogleFalso: Sendable {
 
     func mudar(_ mudanca: @Sendable (inout Situacao) -> Void) { situacao.withLock { mudanca(&$0) } }
 
-    static func mensagem(_ id: String, _ corpo: String, de: String = "ana@x.com", assunto: String = "Viagem", marcadores: [String] = ["INBOX"]) -> JSON {
+    static func mensagem(
+        _ id: String, _ corpo: String, de: String = "ana@x.com", assunto: String = "Viagem", marcadores: [String] = ["INBOX"], quando: Date? = nil
+    ) -> JSON {
         [
             "id": .texto(id), "subject": .texto(assunto), "sender": .texto(de), "toRecipients": ["eu@x.com"], "plaintextBody": .texto(corpo),
             "addressDisplayNames": [["displayName": "Ana Souza", "emailAddress": "ana@x.com"]],
-            "internalDate": .texto("17980000000\(id.suffix(2))"), "labelIds": .lista(marcadores.map(JSON.texto)),
+            "internalDate": .texto(quando.map { String(Int($0.timeIntervalSince1970 * 1000)) } ?? "17980000000\(id.suffix(2))"),
+            "labelIds": .lista(marcadores.map(JSON.texto)),
         ]
     }
 
@@ -82,9 +85,9 @@ private final class GoogleFalso: Sendable {
             let consulta = argumentos["query"].comoTexto ?? ""
             atual.consultas.append(consulta)
             // O modo caro é só para as recentes.
-            #expect((argumentos["view"] == "THREAD_VIEW_IDS_ONLY") == consulta.contains("newer_than:12m"))
+            #expect((argumentos["view"] == "THREAD_VIEW_IDS_ONLY") == consulta.hasPrefix("after:"))
             // As mais novas primeiro, como o Gmail.
-            let achadas = atual.conversas.reversed().filter { consulta.contains("newer_than:12m") || $0.recente }
+            let achadas = atual.conversas.reversed().filter { consulta.hasPrefix("after:") || $0.recente }
             let inicio = Int(argumentos["pageToken"].comoTexto ?? "0") ?? 0
             let pagina = achadas.dropFirst(inicio).prefix(atual.porPagina)
             // Sem nada, o Gmail de verdade devolve `{}`.
@@ -126,7 +129,8 @@ private final class GoogleFalso: Sendable {
         let origens = try await fonte().origens()
         #expect(origens.map(\.id) == ["c14", "c13", "c12", "c11", "c10"].map { "gmail:eu@x.com/\($0)" })
         let consultas = google.situacao.withLock { $0.consultas }
-        #expect(consultas.map { String($0.prefix(14)) } == ["newer_than:12m", "newer_than:12m", "newer_than:12m", "newer_than:2d "])
+        // Uma semana antes do relógio (1_798_000_000): 1_797_395_200.
+        #expect(consultas.map { String($0.prefix(16)) } == ["after:1797395200", "after:1797395200", "after:1797395200", "newer_than:2d -c"])
         #expect(consultas.allSatisfy { $0.contains("-category:promotions") && $0.contains("-in:trash") })
         let permissao = try FileManager.default.attributesOfItem(atPath: arquivo.path)[.posixPermissions] as? Int
         #expect(permissao == 0o600)
@@ -146,17 +150,46 @@ private final class GoogleFalso: Sendable {
         let depois = try await fonte().origens()
         #expect(google.situacao.withLock { $0.consultas.count } == 3)
         // A que não é recente não tem assinatura, e continua assim: nada nela mudou.
-        #expect(antes.map(\.assinatura) == ["1|m11", ""] && depois.map(\.assinatura) == ["2|m12", ""])
+        #expect(antes.map(\.assinatura) == ["1797395200/1|m11", "1797395200/"] && depois.map(\.assinatura) == ["1797395200/2|m12", "1797395200/"])
 
         // A lista completa não traz assinatura e não pode desfazer a que já se conhece.
         google.mudar { $0.conversas[0].recente = false }
         passarHoras(24)
-        #expect(try await fonte().origens().map(\.assinatura) == ["2|m12"])
+        #expect(try await fonte().origens().map(\.assinatura) == ["1797395200/2|m12"])
 
         // Uma semana com o app fechado: olha a semana toda.
         passarHoras(24 * 7)
         _ = try await fonte().origens()
         #expect(google.situacao.withLock { $0.consultas.last?.contains("newer_than:8d") } == true)
+    }
+
+    @Test func pontoDePartidaFicaFixoESubstituiAListaDeDozeMeses() async throws {
+        // Lista gravada pela versão que lia 12 meses: não serve mais, e o ponto de partida nasce uma semana atrás.
+        let antiga = ListaDoGmail(
+            consulta: "newer_than:12m -category:promotions", desde: nil, completaEm: relogio.withLock { $0 },
+            conferidaEm: relogio.withLock { $0 }, conversas: ["velha": .init(assinatura: "", posicao: 0)]
+        )
+        try antiga.gravar(arquivo)
+        google.mudar { $0.conversas = [.init(id: "c1", mensagens: [GoogleFalso.mensagem("m10", "a")])] }
+        #expect(try await fonte().origens().map(\.id) == ["gmail:eu@x.com/c1"])
+        #expect(ListaDoGmail.ler(arquivo)?.desde == Date(timeIntervalSince1970: 1_797_395_200))
+
+        // Um mês depois, a lista completa ainda começa no mesmo dia: o que chegou nesse meio tempo fica.
+        passarHoras(24 * 30)
+        _ = try await fonte().origens()
+        let completas = google.situacao.withLock { $0.consultas.filter { $0.hasPrefix("after:") } }
+        #expect(completas.count == 2 && completas.allSatisfy { $0.hasPrefix("after:1797395200 ") })
+    }
+
+    @Test func mensagemDeAntesDoPontoDePartidaFicaDeFora() async throws {
+        let agora = relogio.withLock { $0 }
+        google.mudar { $0.conversas = [.init(id: "c1", mensagens: [
+            GoogleFalso.mensagem("m10", "de um mês atrás", quando: agora.addingTimeInterval(-30 * 86400)),
+            GoogleFalso.mensagem("m11", "resposta de ontem", quando: agora.addingTimeInterval(-86400)),
+        ])] }
+        let fonte = fonte()
+        let documentos = try await fonte.documentos(de: #require(try await fonte.origens().first))
+        #expect(documentos.map(\.texto) == ["De: Ana Souza <ana@x.com>\nPara: eu@x.com\n\nresposta de ontem"])
     }
 
     @Test func umDocumentoPorMensagemJaLimpo() async throws {

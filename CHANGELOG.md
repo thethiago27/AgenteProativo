@@ -35,6 +35,7 @@
 
 ### Mudou
 
+- O Gmail não entra mais no índice com os últimos 12 meses: entram os e-mails da semana anterior à conexão e todos os que chegarem depois, sem prazo. Nas contas já conectadas, o ponto de partida é uma semana antes desta versão, e os e-mails mais antigos saem do índice na passada seguinte. Numa conversa antiga que recebe resposta, só entram as mensagens a partir do ponto de partida.
 - Ler um e-mail, a agenda ou um texto suspeito da internet não tranca mais a conversa. O Claude continua propondo tarefas (só existem quando você confirma no cartão), uma pendência anotada nasce aberta, e as mudanças, as páginas, as rotinas e o Chrome do assistente seguem o revisor e os moldes como em qualquer conversa. Os links das respostas também voltam, e a faixa "Esta conversa leu e-mail ou agenda" sai. Fica só a pergunta para um endereço ou campo que leve um trecho pessoal. Depois de ler e-mail ou agenda, o revisor recebe uma rotina sem o título nem o texto.
 - **O assistente vem ligado**, também para quem já usava o app sem o bloco `assistente` no `config.json`. Ele lê arquivos do Mac sem perguntar, menos as pastas protegidas. Para desligar, use o botão em Ajustes › Conexões.
 - Saíram `scripts/instalar.sh`, `scripts/instalar-assistente.sh` e `scripts/instalar-subagentes.sh`. O que eles gravaram continua valendo.

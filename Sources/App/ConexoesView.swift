@@ -189,7 +189,7 @@ struct ConexoesView: View {
             }
         }
         HStack {
-            explicacao("Entram os últimos 12 meses, só para leitura, sem promoções, redes sociais, fóruns, spam e lixeira. Fica no seu Mac e nunca chega ao agente.")
+            explicacao("Entram os e-mails da semana anterior à conexão e todos os que chegarem depois, só para leitura, sem promoções, redes sociais, fóruns, spam e lixeira. Fica no seu Mac e nunca chega ao agente.")
             Spacer()
             if painel.conectando {
                 ProgressView().controlSize(.small)
