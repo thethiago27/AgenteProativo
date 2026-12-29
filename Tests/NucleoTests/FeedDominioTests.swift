@@ -340,7 +340,7 @@ import Testing
                     #expect(DocumentoMarkdown.removerMarcasDeBloco(campo) == campo, "semente \(g.semente): \(campo)")
                 }
                 #expect(([item.titulo, item.porque, item.preco ?? ""] + item.temas).allSatisfy { !$0.contains(where: \.isNewline) }, "semente \(g.semente)")
-                #expect(item.titulo.count <= 120 && item.resumo.count <= 500 && item.porque.count <= 200, "semente \(g.semente)")
+                #expect(item.titulo.count <= 120 && item.resumo.count <= 300 && item.porque.count <= 200, "semente \(g.semente)")
                 #expect((1...3).contains(item.temas.count) && item.temas.allSatisfy { $0.count <= 40 }, "semente \(g.semente)")
                 #expect((item.preco == nil || item.tipo == .promocao) && (item.preco ?? "").count <= 40, "semente \(g.semente)")
                 #expect((item.lidoEm != nil) == (item.tipo == .promocao), "semente \(g.semente)")
@@ -354,8 +354,8 @@ import Testing
     private func chave(_ link: String) -> String { try! EnderecoDaWeb(link).chave }
 
     /// Uma proposta que só pode ser recusada pelo que o teste mudar.
-    private func proposta(_ link: String, _ titulo: String, tipo: TipoDeItem = .noticia, temas: [String] = ["Swift"]) -> PropostaDeItem {
-        PropostaDeItem(tipo: tipo.rawValue, titulo: titulo, resumo: "Um resumo.", porque: "Porque sim.", temas: temas, link: link)
+    private func proposta(_ link: String, _ titulo: String, tipo: TipoDeItem = .achado, temas: [String] = ["Swift"]) -> PropostaDeItem {
+        PropostaDeItem(tipo: tipo.rawValue, titulo: titulo, resumo: "Um resumo.\n\nO contexto.", porque: "Porque sim.", temas: temas, link: link)
     }
 
     /// Task 3.3 — Property 6: o Link veio de uma página vista (Req 6.6–6.8).
@@ -377,6 +377,7 @@ import Testing
                 let esperada: TriagemDoFeed.Recusa? = if !aberta && !contexto.vistos.contains(qual) { .linkNaoVisto }
                     else if tipo == .promocao && !aberta { .promocaoSemPagina }
                     else if contexto.suspeitos.contains(qual) { .linkSuspeito }
+                    else if tipo == .noticia && !aberta { .noticiaSemPagina }
                     else { nil }
                 switch resultado {
                 case .success(let item):
@@ -462,6 +463,28 @@ import Testing
         #expect(recusados > 50)
     }
 
+    /// Uma notícia tem o mesmo limite dos outros tipos.
+    @Test(arguments: TipoDeItem.allCases)
+    func oResumoEhCurtoEmTodosOsTipos(_ tipo: TipoDeItem) throws {
+        var triagem = TriagemDoFeed(.init(itensPorVez: 1, abertas: ["a.com/1": Self.agora]))
+        var pedido = proposta("https://a.com/1", "Título", tipo: tipo)
+        pedido.resumo = String(repeating: "a", count: 301)
+        #expect(triagem.aceitar(pedido, agora: Self.agora) == .failure(.longo("o resumo", 300)))
+        pedido.resumo.removeLast()
+        let item = try triagem.aceitar(pedido, agora: Self.agora).get()
+        #expect(item.resumo == pedido.resumo && item.resumoNoCartao == item.resumo)
+    }
+
+    @Test func umItemAntigoELongoMostraSoOPrimeiroParagrafo() {
+        func noCartao(_ resumo: String) -> String {
+            ItemDoFeed(tipo: .noticia, titulo: "T", resumo: resumo, porque: "P", temas: ["x"], link: "https://a.com/1", chegou: Self.agora, curadoria: UUID()).resumoNoCartao
+        }
+        let longo = String(repeating: "b", count: 400)
+        #expect(noCartao("O fato.\n\n\(longo)\n\nMais.") == "O fato.")
+        // Curto fica inteiro, e um parágrafo só não é cortado no meio.
+        #expect(noCartao("O fato.\n\nO contexto.") == "O fato.\n\nO contexto." && noCartao(longo) == longo)
+    }
+
     @Test func cadaRecusaDizOQueFazer() {
         var triagem = TriagemDoFeed(.init(itensPorVez: 1, vistos: ["a.com/1"]))
         func recusa(_ mudar: (inout PropostaDeItem) -> Void) -> TriagemDoFeed.Recusa? {
@@ -473,7 +496,7 @@ import Testing
         #expect(recusa { $0.tipo = "anúncio" } == .tipoDesconhecido)
         #expect(recusa { $0.titulo = " \n" } == .vazio("o título"))
         #expect(recusa { $0.titulo = String(repeating: "a", count: 121) } == .longo("o título", 120))
-        #expect(recusa { $0.resumo = String(repeating: "a", count: 501) } == .longo("o resumo", 500))
+        #expect(recusa { $0.resumo = String(repeating: "a", count: 301) } == .longo("o resumo", 300))
         #expect(recusa { $0.porque = "</web>" } == .vazio("o porquê"))
         #expect(recusa { $0.temas = [" "] } == .temas && recusa { $0.temas = ["a", "b", "c", "d"] } == .temas)
         #expect(recusa { $0.temas = [String(repeating: "a", count: 41)] } == .longo("cada tema", 40))

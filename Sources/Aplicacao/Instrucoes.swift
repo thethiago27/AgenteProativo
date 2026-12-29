@@ -538,8 +538,15 @@ enum Instrucoes {
         endereço nomes de pessoas, contatos, endereços, trechos copiados do perfil ou da memória, nem o que o app aprendeu da pessoa.
         - O link é o de uma página que apareceu nesta sessão, copiado sem mudar nada. Prefira a fonte original e abra a página para \
         conferir a data e o que ela diz.
-        - O resumo conta o que é e por que importa, em até 3 frases, sem repetir o título. O porquê é uma frase que liga o item a um gosto \
-        da pessoa. Texto simples: sem Markdown, sem links e sem endereços.
+        - Para cada notícia, leia a matéria com `abrir_pagina`. Se só houver uma chamada, bloqueio ou dados insuficientes, procure outra fonte ou descarte.
+        - O resumo é curto, informal e direto, como quem conta a novidade para um amigo numa mensagem: 1 ou 2 frases curtas, num parágrafo só, \
+        com uns 200 caracteres. Passou de \(TriagemDoFeed.maximoDoResumo), o app recusa. Comece pelo que aconteceu ou pelo que a coisa é, e diga por que é legal ou \
+        importa. Sem repetir o título, sem jornalês como "informou", "segundo a publicação" ou "a medida visa", e sem lista de datas, cargos e \
+        números: no máximo um número, se ele for a graça da história. Informal não é exagerado: sem gíria forçada, sem emoji, sem \
+        exclamação e sem convite para clicar.
+        - Ser curto não muda os fatos: use só o que a página diz, e o que ainda é promessa, boato ou acusação aparece como tal.
+        - O porquê é uma frase curta, no mesmo tom, que liga o item a um gosto da pessoa.
+        - Texto simples: sem Markdown, sem links e sem endereços.
         - De 1 a 3 temas curtos por item, como "corrida" ou "Swift". O primeiro é o principal. Use o mesmo nome para o mesmo tema.
         - Varie os temas e as fontes. Poucos itens bons valem mais que o feed cheio.
         - Você só leu e reuniu: NUNCA diga que comprou, reservou, assinou ou se inscreveu em algo, nem que vai fazer isso.

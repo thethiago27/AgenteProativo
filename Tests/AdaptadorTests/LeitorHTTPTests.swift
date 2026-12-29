@@ -156,6 +156,23 @@ private final class SiteLocal: Sendable {
         #expect(site.pedidos.allSatisfy { !$0.lowercased().contains("authorization:") })
     }
 
+    /// A capa de uma matéria passa pelas mesmas travas da página.
+    @Test func umaImagemTemAsMesmasTravasDeUmaPagina() async throws {
+        let site = try await SiteLocal([
+            "/a": .http(302, ["Location": "/b.png", "Set-Cookie": "id=1; Path=/"], Data()), "/b.png": .http(200, ["Content-Type": "image/png"], Data([1, 0, 2])),
+            "/fora": .http(302, ["Location": "http://192.168.0.1/x.png"], Data()), "/semfim": .semFim(["Content-Type": "image/png"]),
+        ])
+        let leitor = LeitorHTTP(maximoDeBytes: 1_000_000, prazo: 10, resolver: { _ in ["93.184.215.14"] })
+        #expect(try await leitor.baixarImagem(site.url("/a")) { $0 } == Data([1, 0, 2]))
+        #expect(site.pedidos.allSatisfy { $0.contains("Accept: image/*") && !$0.lowercased().contains("cookie:") && !$0.lowercased().contains("referer:") })
+        await #expect(throws: EnderecoDaWeb.Recusa.self) { try await leitor.baixarImagem(site.url("/fora")) { try EnderecoDaWeb($0.absoluteString).url } }
+        await #expect(throws: FalhaNaWeb.self) { try await leitor.baixarImagem(site.url("/semfim")) { $0 } }
+        await #expect(throws: FalhaNaWeb.self) { try await leitor.baixarImagem(site.url("/nada")) { $0 } }
+        let antes = site.pedidos.count
+        await #expect(throws: FalhaNaWeb.self) { try await LeitorHTTP(resolver: { _ in ["127.0.0.1"] }).baixarImagem(site.url("/b.png")) { $0 } }
+        #expect(site.pedidos.count == antes)
+    }
+
     @Test(arguments: [
         ("text/html; charset=ISO-8859-1", "<p>ação</p>", String.Encoding.isoLatin1, "ação"),
         ("text/html", "<meta charset=\"windows-1252\"><p>ação “x”</p>", .windowsCP1252, "ação “x”"),

@@ -8,20 +8,23 @@ public struct Pagina: Hashable, Sendable {
     public let texto: String
     /// Passou do máximo, e o resto ficou de fora.
     public let cortada: Bool
+    /// A capa que a página indica para quem a compartilha. Só o endereço, que o site escolhe: confira antes de baixar.
+    public let imagem: URL?
 
-    public init(titulo: String? = nil, texto: String) {
+    public init(titulo: String? = nil, texto: String, imagem: URL? = nil) {
         let limpo = texto.replacingOccurrences(of: "\r\n", with: "\n").replacing(/\n[ \t]*\n\s*\n/, with: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let nome = titulo?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         self.titulo = nome.isEmpty ? nil : String(nome.prefix(300))
         self.texto = String(limpo.prefix(Self.maximo))
         cortada = limpo.count > Self.maximo
+        self.imagem = imagem
     }
 
     /// `endereco` completa os links relativos.
     public init(html: String, endereco: URL) {
         var conversor = ConversorDeHTML(html, endereco: endereco)
         conversor.converter()
-        self.init(titulo: conversor.titulo, texto: conversor.saida)
+        self.init(titulo: conversor.titulo, texto: conversor.saida, imagem: conversor.imagem)
     }
 }
 
@@ -39,6 +42,8 @@ private struct ConversorDeHTML {
     private var espacoPendente = false
     /// O link aberto: para onde vai e onde o texto dele começa em `saida`.
     private var link: (href: String, inicio: Int)?
+    /// O que cada `<meta>` de capa trouxe, pelo nome dela.
+    private var capas: [String: String] = [:]
 
     init(_ html: String, endereco: URL) {
         bytes = Array(html.utf8)
@@ -51,6 +56,14 @@ private struct ConversorDeHTML {
         "p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "ul", "ol", "dl", "dd", "dt", "table", "tr", "form",
         "figure", "figcaption", "blockquote", "details", "summary", "hr", "address", "body",
     ]
+
+    /// Os nomes que uma capa pode ter, do preferido ao último.
+    private static let nomesDaCapa = ["og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"]
+
+    var imagem: URL? {
+        Self.nomesDaCapa.lazy.compactMap { capas[$0] }.compactMap { URL(string: $0, relativeTo: endereco)?.absoluteURL }
+            .first { ["http", "https"].contains($0.scheme?.lowercased()) }
+    }
 
     mutating func converter() {
         // Bem mais do que cabe: daqui para a frente tudo seria cortado.
@@ -83,9 +96,11 @@ private struct ConversorDeHTML {
     private struct Marca {
         var nome: String
         var fecha: Bool
-        /// O único atributo que interessa.
-        var href: String?
+        /// Só os que interessam.
+        var atributos: [String: String] = [:]
     }
+
+    private static let atributos: [String: Set<String>] = ["a": ["href"], "meta": ["property", "name", "content"]]
 
     private mutating func tratar(_ marca: Marca) {
         switch (marca.nome, marca.fecha) {
@@ -96,6 +111,11 @@ private struct ConversorDeHTML {
             posicao = fim
         case let (nome, false) where Self.mudas.contains(nome):
             posicao = achar("</\(nome)", de: posicao) ?? bytes.count
+        case ("meta", false):
+            let conteudo = marca.atributos["content"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // Uma página com várias capas põe a principal primeiro.
+            if !conteudo.isEmpty, let nome = (marca.atributos["property"] ?? marca.atributos["name"])?.lowercased(), Self.nomesDaCapa.contains(nome),
+               capas[nome] == nil { capas[nome] = conteudo }
         case ("br", _): quebrar(1)
         case ("pre", let fecha):
             // Um `</pre>` sobrando não abre nada.
@@ -110,7 +130,7 @@ private struct ConversorDeHTML {
         case ("td", true), ("th", true): escrever(" | ")
         case ("a", let fecha):
             fecharLink()
-            if !fecha, let href = marca.href {
+            if !fecha, let href = marca.atributos["href"] {
                 soltarEspaco()
                 link = (href, saida.utf8.count)
                 saida += "["
@@ -203,6 +223,7 @@ private struct ConversorDeHTML {
             return inicio..<i
         }
         var marca = Marca(nome: texto(ler(ate: fimDaMarca)).lowercased(), fecha: fecha)
+        let interessam = Self.atributos[marca.nome] ?? []
         while i < bytes.count, bytes[i] != UInt8(ascii: ">") {
             if Self.espaco(bytes[i]) || bytes[i] == UInt8(ascii: "/") { i += 1; continue }
             let atributo = ler { fimDaMarca($0) || $0 == UInt8(ascii: "=") }
@@ -221,7 +242,9 @@ private struct ConversorDeHTML {
                 valor = ler { Self.espaco($0) || $0 == UInt8(ascii: ">") }
             }
             // Vale o primeiro, como no navegador.
-            if marca.href == nil, atributo.count == 4, bytes[atributo].map(Self.minuscula) == Array("href".utf8) { marca.href = Entidades.decodificar(texto(valor)) }
+            guard !interessam.isEmpty else { continue }
+            let nome = texto(atributo).lowercased()
+            if interessam.contains(nome), marca.atributos[nome] == nil { marca.atributos[nome] = Entidades.decodificar(texto(valor)) }
         }
         posicao = min(i + 1, bytes.count)
         return marca

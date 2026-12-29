@@ -122,6 +122,12 @@ public struct ItemDoFeed: Codable, Hashable, Identifiable, Sendable {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// O resumo como aparece no cartão. Os Itens de quando ele podia ter vários parágrafos mostram só o primeiro, que traz o fato.
+    public var resumoNoCartao: String {
+        guard resumo.count > TriagemDoFeed.maximoDoResumo, let fim = resumo.range(of: "\n\n") else { return resumo }
+        return String(resumo[..<fim.lowerBound])
+    }
+
     public var tituloNormalizado: String { Self.normalizar(titulo) }
 
     /// Só as letras e os números, sem maiúsculas nem acentos: "iPhone 18: chegou!" e "Iphone 18 chegou" são o mesmo título.

@@ -170,7 +170,7 @@ A especificação parte do estado do código depois da spec `navegador-do-assist
 #### Acceptance Criteria
 
 1. THE Curadoria SHALL aceitar no máximo Itens por vez Itens em cada Curadoria.
-2. THE Curadoria SHALL aceitar um Item só com Tipo, título em uma linha com até 120 caracteres, resumo com até 500, Porquê com até 200, de 1 a 3 Temas com até 40 caracteres cada e um Link.
+2. THE Curadoria SHALL aceitar um Item só com Tipo, título em uma linha com até 120 caracteres, resumo com até 300, Porquê com até 200, de 1 a 3 Temas com até 40 caracteres cada e um Link.
 3. THE Curadoria SHALL aceitar preço só numa Promoção, em uma linha com até 40 caracteres.
 4. THE Curadoria SHALL tirar do título, do resumo, do Porquê, dos Temas e do preço os endereços completos, as marcas de bloco e os segredos de formato conhecido.
 5. THE Curadoria SHALL guardar o Link de cada Item em `https`, sem âncora, depois das travas de endereço do App.

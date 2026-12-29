@@ -277,7 +277,7 @@ Para todo histórico gerado e todo instante, um Tema está silenciado se e só s
 **Validates: Requirements 3.7**
 
 ### Property 5: Todo Item aceito é limpo e cabe
-Para toda lista gerada de propostas de Item, com quebras de linha, links completos, segredos de formato conhecido e marcas de bloco, cada Item que a `TriagemDoFeed` aceita cumpre tudo isto: Tipo conhecido; título em uma linha; nenhum endereço completo em nenhum campo; estável sob `Segredos.ocultar`; dentro dos tetos (título 120, resumo 500, Porquê 200, Tema 40, preço 40); de 1 a 3 Temas; preço só em Promoção; e no máximo Itens por vez aceitos por Curadoria.
+Para toda lista gerada de propostas de Item, com quebras de linha, links completos, segredos de formato conhecido e marcas de bloco, cada Item que a `TriagemDoFeed` aceita cumpre tudo isto: Tipo conhecido; título em uma linha; nenhum endereço completo em nenhum campo; estável sob `Segredos.ocultar`; dentro dos tetos (título 120, resumo 300, Porquê 200, Tema 40, preço 40); de 1 a 3 Temas; preço só em Promoção; e no máximo Itens por vez aceitos por Curadoria.
 **Validates: Requirements 6.1, 6.2, 6.3, 6.4, 6.5**
 
 ### Property 6: O Link veio de uma página vista
