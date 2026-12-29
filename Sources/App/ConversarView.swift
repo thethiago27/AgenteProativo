@@ -12,7 +12,8 @@ struct ConversarView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $conversas.escolhida) {
+            List(selection: naTela) {
+                Label("Feed", systemImage: "newspaper").badge(painel.feed.novos).tag(NaTela.feed)
                 ForEach(conversas.retrato.chats) { chat in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(chat.titulo).lineLimit(1)
@@ -21,9 +22,10 @@ struct ConversarView: View {
                     .contextMenu {
                         Button("Apagar…", role: .destructive) { apagando = chat }.disabled(conversas.retrato.respondendo == chat.id)
                     }
+                    .tag(NaTela.conversa(chat.id))
                 }
             }
-            .onDeleteCommand { apagando = conversas.respondendoAqui ? nil : conversas.chat }
+            .onDeleteCommand { apagando = conversas.respondendoAqui || conversas.noFeed ? nil : conversas.chat }
             .safeAreaInset(edge: .bottom) {
                 Button { abrirJanela(id: Janela.ajustes) } label: { Label("Ajustes", systemImage: "gearshape") }
                     .buttonStyle(.borderless)
@@ -35,18 +37,7 @@ struct ConversarView: View {
                 Button("Nova conversa", systemImage: "square.and.pencil", action: comecar).help("Nova conversa").keyboardShortcut("n")
             }
         } detail: {
-            VStack(spacing: 0) {
-                if let chat = conversas.chat, let chamada = painel.chamada(de: chat.id) {
-                    faixaDaChamada(chamada)
-                }
-                if conversas.chat?.leuSuspeito == true {
-                    faixa("Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.", icone: "exclamationmark.shield")
-                }
-                mensagens
-                Divider()
-                campo
-            }
-            .navigationTitle(conversas.chat?.titulo ?? "Nova conversa")
+            if conversas.noFeed { FeedView(painel: painel) } else { conversa }
         }
         .frame(minWidth: 640, minHeight: 440)
         .confirmationDialog("Apagar esta conversa?", isPresented: Binding { apagando != nil } set: { if !$0 { apagando = nil } }, presenting: apagando) { chat in
@@ -59,10 +50,42 @@ struct ConversarView: View {
             digitando = true
         }
         .onDisappear { conversas.janela(aberta: false) }
+        // Depois de a conversa entrar no lugar do Feed: antes disso o campo não existe para receber o cursor.
+        .onChange(of: conversas.pedidosDeCampo) { Task { digitando = true } }
         .onOpenURL { url in
             conversas.abrir(url)
             NSApplication.shared.virParaFrente()
         }
+    }
+
+    private enum NaTela: Hashable { case feed, conversa(Chat.ID) }
+
+    /// O que está escolhido na barra lateral. Nada é uma conversa que ainda não começou.
+    private var naTela: Binding<NaTela?> {
+        Binding {
+            conversas.noFeed ? .feed : conversas.escolhida.map(NaTela.conversa)
+        } set: { escolha in
+            switch escolha {
+            case .feed: conversas.abrirFeed()
+            case .conversa(let id): conversas.escolhida = id
+            case nil: conversas.escolhida = nil
+            }
+        }
+    }
+
+    private var conversa: some View {
+        VStack(spacing: 0) {
+            if let chat = conversas.chat, let chamada = painel.chamada(de: chat.id) {
+                faixaDaChamada(chamada)
+            }
+            if conversas.chat?.leuSuspeito == true {
+                faixa("Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.", icone: "exclamationmark.shield")
+            }
+            mensagens
+            Divider()
+            campo
+        }
+        .navigationTitle(conversas.chat?.titulo ?? "Nova conversa")
     }
 
     private func comecar() {

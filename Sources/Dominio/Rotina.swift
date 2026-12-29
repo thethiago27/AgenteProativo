@@ -217,13 +217,20 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         return cron.proxima(depoisDe: desde, fuso: fuso).map { Self.quando($0, agora: agora, fuso: fuso) } ?? cron.descricao
     }
 
-    /// "hoje às 9h", "terça-feira, 5 de janeiro às 18h30". O ano só aparece quando não é o atual.
-    public static func quando(_ data: Date, agora: Date, fuso: TimeZone = .current) -> String {
+    /// "às 9h", "à 1h30".
+    public static func hora(_ data: Date, fuso: TimeZone = .current) -> String {
         var calendario = Calendar(identifier: .gregorian)
         calendario.timeZone = fuso
         let partes = calendario.dateComponents([.hour, .minute], from: data)
         let minutos = (partes.hour ?? 0) * 60 + (partes.minute ?? 0)
-        let hora = (minutos / 60 == 1 ? " à " : " às ") + ExpressaoCron.hora(minutos)
+        return (minutos / 60 == 1 ? "à " : "às ") + ExpressaoCron.hora(minutos)
+    }
+
+    /// "hoje às 9h", "terça-feira, 5 de janeiro às 18h30". O ano só aparece quando não é o atual.
+    public static func quando(_ data: Date, agora: Date, fuso: TimeZone = .current) -> String {
+        var calendario = Calendar(identifier: .gregorian)
+        calendario.timeZone = fuso
+        let hora = " " + Self.hora(data, fuso: fuso)
         let dias = calendario.dateComponents([.day], from: calendario.startOfDay(for: agora), to: calendario.startOfDay(for: data)).day
         switch dias {
         case -1: return "ontem" + hora

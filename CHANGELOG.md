@@ -4,6 +4,9 @@
 
 ### Novo
 
+- **Feed**: o primeiro item da barra lateral mostra notícias, achados e promoções que o assistente procura na internet com base no que sabe de você, por dia, com filtros e o contador de novos. Nasce desligado, em Ajustes › Feed, e precisa do login do ChatGPT. Uma vez por dia (`assistente.feed.horario`, `0 9 * * *`), até `assistente.feed.itensPorVez` itens (5), com **Atualizar agora**, notificação e o endereço `agenteproativo://feed`.
+- **O feed aprende com você**: **Me interessa**, **Não me interessa**, **Abrir** e **Conversar sobre isto** mudam os temas e os tipos das próximas vezes, com **O que ele aprendeu** e **Esquecer o que aprendeu**. As reações e o aprendizado só vão ao Claude, na sessão que monta o feed, e nunca ao Gemini nem à OpenAI.
+- **Travas do feed**: a sessão só pesquisa, abre páginas e lê a memória, sem e-mail, agenda, pendências, diário, Terminal nem Chrome. O app confere cada item em código: link visto na sessão, promoção com a página aberta, sem repetidos, sem temas silenciados e nada que venha de um texto que parecia dar ordens. `conhecimento/feed.json` tem permissão 0600 e fica protegido na leitura e na escrita.
 - **Agenda editável**: as ferramentas `ver_agenda`, `criar_evento`, `mudar_evento` e `apagar_evento` leem e mudam o Calendário do Mac na hora, com códigos `E1`, `E2`… por conversa. Cada mudança passa pelo revisor, que recebe só o que muda e o horário. Evento com convidados pergunta sempre, e convites de outra pessoa não mudam por aqui.
 - **Chrome do assistente**: janela própria do Google Chrome com perfil isolado em `~/Library/Application Support/AgenteProativo/navegador` (0700, protegido na leitura e escrita), controlada só por pipe CDP (`--remote-debugging-pipe`, sem porta de rede nem socket). Cinco ferramentas nas conversas (`navegar`, `ver_pagina`, `agir_na_pagina`, `usar_login` e `pedir_controle`), fora das rotinas e da iniciativa, desligável por `assistente.navegador: false`.
 - **Aba Logins e `CofreDeLogins`**: cadastro, edição e remoção de logins em Ajustes › Logins, guardados só no Keychain do macOS sem cópia em arquivo. A senha vai direto do Keychain para o campo de senha pelo pipe, só em `https` no Site certo, com `Tarja` por resumo para nunca aparecer nas respostas, logs ou no Revisor.
@@ -44,7 +47,7 @@
 - O `perfil.json` foi substituído pelo `MEMORIA.md` (com migração automática para `perfil.importado.json`/`perfil.importado.md` e suporte a conversas antigas com anotações). Em **Ajustes**, a aba **Perfil** virou **Memória**, nasceu a aba **Personalidade** (`SOUL.md`) e a aba do índice passou a se chamar **Índice**.
 - O tom de voz saiu do texto fixo das instruções e passou a vir do `SOUL.md`, sempre depois das regras de segurança. As tarefas de repositório continuam recebendo só as seções de trabalho do `MEMORIA.md` e nunca o `SOUL.md`.
 - A conversa é a janela principal: abre com o app e pelo Dock. Com uma janela aberta, o app aparece no Dock e tem menus. No login, abre só na barra de menu.
-- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Conexões, Pendências, Memória (Você, Projetos, Diário e Revisar), Personalidade, Índice, Iniciativa, Rotinas e Permissões.
+- As janelas Assistente e Fontes viraram uma só, Ajustes (⌘,), com as abas Geral, Conexões, Pendências, Memória (Você, Projetos, Diário e Revisar), Personalidade, Índice, Iniciativa, Feed, Rotinas e Permissões.
 - A aba Índice mostra o que está indexado, por tipo, sem o texto.
 - A janela Perguntar saiu: quem consulta a memória é o Claude, quando você conversa.
 - Os menus e os textos do sistema aparecem em português.

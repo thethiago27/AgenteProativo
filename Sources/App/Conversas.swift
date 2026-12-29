@@ -11,9 +11,14 @@ final class Conversas {
     /// Nulo é uma conversa que ainda não começou.
     var escolhida: Chat.ID? {
         didSet {
+            noFeed = false
             if escolhida != oldValue { aoEscolher?(escolhida) }
         }
     }
+    /// O Feed está na tela, no lugar da conversa. Ela continua escolhida, e escolher qualquer uma sai do Feed.
+    private(set) var noFeed = false
+    /// Cada mudança pede o cursor no campo de mensagem.
+    private(set) var pedidosDeCampo = 0
     var rascunho = ""
     var aoEscolher: ((Chat.ID?) -> Void)?
     var aoEnviar: ((Chat.ID) -> Void)?
@@ -72,13 +77,26 @@ final class Conversas {
 
     func parar() { resposta?.cancel() }
 
-    /// O "Abrir" de uma notificação. Um endereço que não é de conversa não muda nada.
+    /// O "Abrir" de uma notificação. Um endereço que não é do Feed nem de conversa não muda nada.
     func abrir(_ url: URL) {
-        if let id = LinkDoApp.conversa(em: url) { escolhida = id }
+        if LinkDoApp.feed(em: url) { abrirFeed() } else if let id = LinkDoApp.conversa(em: url) { escolhida = id }
+    }
+
+    func abrirFeed() { noFeed = true }
+
+    /// Mostra a conversa com o campo pronto para escrever.
+    func continuar(_ id: Chat.ID) {
+        escolhida = id
+        pedidosDeCampo += 1
     }
 
     func apagar(_ id: Chat.ID) {
-        if escolhida == id { escolhida = nil }
+        if escolhida == id {
+            // Apagar pela barra lateral não tira a pessoa do Feed.
+            let estavaNoFeed = noFeed
+            escolhida = nil
+            noFeed = estavaNoFeed
+        }
         Task { await atendente?.apagar(id) }
     }
 

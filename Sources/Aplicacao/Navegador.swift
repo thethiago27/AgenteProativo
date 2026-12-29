@@ -47,6 +47,8 @@ public actor Navegador {
         public let texto: String
         /// Parece dar ordens ao Claude: tranque a conversa antes de entregar.
         public let suspeita: Bool
+        /// De onde a página veio de fato, depois dos redirecionamentos. Nulo numa busca.
+        public var endereco: URL?
     }
 
     public static let maximoDaConsulta = 400
@@ -179,7 +181,7 @@ public actor Navegador {
             <web>
             \(texto)
             </web>\(depois)
-            """, suspeita: suspeita)
+            """, suspeita: suspeita, endereco: fonte)
     }
 
     private func noPrazo<T: Sendable>(_ prazo: Duration, _ aviso: String, _ operacao: @escaping @Sendable () async throws -> T) async throws -> T {

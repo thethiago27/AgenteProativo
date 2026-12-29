@@ -110,7 +110,7 @@ actor Preparo: FerramentasDoChat {
         self.porteiro = porteiro
         self.pasta = pasta
         capacidades = Set(
-            [.avisos]
+            [.pessoal, .agente, .avisos]
                 + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? [])
                 + (ajustes.montar == nil ? [] : [.rotinas])
                 + (ajustes.lerPendencias == nil ? [] : [.pendencias])

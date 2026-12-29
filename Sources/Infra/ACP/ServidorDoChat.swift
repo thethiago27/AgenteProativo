@@ -2,17 +2,18 @@ import Aplicacao
 import Dominio
 import Foundation
 
-/// As únicas ferramentas do Claude numa conversa ou numa rotina. Aqui só se traduz: as travas estão em `Atendente` e em
-/// `Preparo`.
+/// As únicas ferramentas do Claude numa conversa, numa rotina ou no Feed. Aqui só se traduz: as travas estão em `Atendente`, em
+/// `Preparo` e em `Curadoria`.
 struct ServidorDoChat: ServidorEmbutido {
     static let nome = "chat"
-    static let declaracoes = [visivel(ServidorMCP.descricao), visivel(ServidorMCP.descricaoPessoal), visivel(verAgente)]
+    static let declaracoes = [visivel(ServidorMCP.descricao)]
     /// Cada capacidade ligada acrescenta as suas.
     static let porCapacidade: [CapacidadeDoChat: [JSON]] = [
+        .pessoal: [visivel(ServidorMCP.descricaoPessoal)], .agente: [visivel(verAgente)],
         .tarefas: [visivel(proporTarefa)], .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
         .navegador: [visivel(navegar), visivel(verPagina), visivel(agirNaPagina), visivel(usarLogin), visivel(pedirControle)],
         .rotinas: [visivel(criarRotina)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
-        .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda,
+        .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda, .feed: [visivel(publicarNoFeed), visivel(nadaNovo)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -150,6 +151,14 @@ struct ServidorDoChat: ServidorEmbutido {
                 return Self.texto(try await ferramentas.avisar(campo("titulo"), campo("mensagem"), assunto: assunto.isEmpty ? nil : assunto))
             case "nada_novo":
                 return Self.texto(try await ferramentas.nadaNovo(campo("motivo")))
+            case "publicar_no_feed":
+                let preco = campo("preco")
+                // O modelo às vezes manda um tema só, fora da lista.
+                let temas = argumentos["temas"].comoTexto.map { [$0] } ?? argumentos["temas"].comoLista.compactMap(\.comoTexto)
+                return Self.texto(try await ferramentas.publicarNoFeed(PropostaDeItem(
+                    tipo: campo("tipo"), titulo: campo("titulo"), resumo: campo("resumo"), porque: campo("porque"), temas: temas, link: campo("link"),
+                    preco: preco.isEmpty ? nil : preco
+                )))
             case _ where Self.nomesDaAgenda.contains(ferramenta):
                 return try await chamarAgenda(ferramenta, argumentos)
             default:
@@ -293,6 +302,45 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
             ],
             "required": ["titulo", "mensagem"],
+        ],
+    ]
+
+    private static let publicarNoFeed: JSON = [
+        "name": "publicar_no_feed",
+        "description": """
+            Põe um item no feed da pessoa. Chame uma vez para cada item, depois de ver a página dele. O app confere e, se recusar, diz por quê.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "tipo": [
+                    "type": "string", "enum": .lista(TipoDeItem.allCases.map { .texto($0.rawValue) }),
+                    "description": "`noticia` é um fato recente. `achado` vale conhecer sem ser notícia. `promocao` tem preço ou condição especial.",
+                ],
+                "titulo": [
+                    "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoTitulo)),
+                    "description": "Uma linha, em português, com o que é.",
+                ],
+                "resumo": [
+                    "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoResumo)),
+                    "description": "O que é e por que importa, em até 3 frases. Texto simples, sem links.",
+                ],
+                "porque": [
+                    "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoPorque)),
+                    "description": "Uma frase que liga o item a um gosto da pessoa.",
+                ],
+                "temas": [
+                    "type": "array", "minItems": 1, "maxItems": .numero(Double(TriagemDoFeed.maximoDeTemas)),
+                    "items": ["type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoTema))],
+                    "description": "De 1 a 3 temas curtos. O primeiro é o principal.",
+                ],
+                "link": ["type": "string", "description": "O endereço de uma página que você viu nesta sessão, copiado sem mudar nada."],
+                "preco": [
+                    "type": "string", "maxLength": .numero(Double(TriagemDoFeed.maximoDoPreco)),
+                    "description": "Só em `promocao`: o preço ou a condição que está na página, como \"R$ 199, de R$ 299\".",
+                ],
+            ],
+            "required": ["tipo", "titulo", "resumo", "porque", "temas", "link"],
         ],
     ]
 

@@ -150,10 +150,12 @@ public struct PedidoDePendencia: Hashable, Sendable {
 
 /// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
 public protocol FerramentasDoChat: Sendable {
-    /// O que esta conversa alcança além de consultar a memória, os e-mails, a agenda e o agente. Cada uma acrescenta ferramentas.
+    /// O que esta conversa alcança além de consultar a memória. Cada uma acrescenta ferramentas.
     var capacidades: Set<CapacidadeDoChat> { get }
     func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String
+    /// Só com `.pessoal`.
     func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String
+    /// Só com `.agente`.
     func verAgente() async throws -> String
     /// Só com `.tarefas`.
     func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String
@@ -180,10 +182,17 @@ public protocol FerramentasDoChat: Sendable {
     /// Só com `.avisos`, como a de baixo.
     func avisar(_ titulo: String, _ mensagem: String) async throws -> String
     func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String
+    /// Com `.avisos` ou `.feed`.
     func nadaNovo(_ motivo: String) async throws -> String
+    /// Só com `.feed`.
+    func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String
 }
 
 public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
+    /// Consultar os e-mails e a agenda no índice.
+    case pessoal
+    /// Ver o que o agente dos repositórios faz.
+    case agente
     /// Propor uma tarefa para o agente, num cartão.
     case tarefas
     /// Arquivos e Terminal do Mac, com a Lixeira.
@@ -204,6 +213,8 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case agenda
     /// Terminar com um aviso ou com nada. Só numa sessão que roda sozinha.
     case avisos
+    /// Pôr Itens no Feed ou terminar sem nada. Só numa Curadoria, que não tem `.pessoal` nem `.agente`.
+    case feed
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -212,7 +223,7 @@ public struct FerramentaIndisponivel: Error, CustomStringConvertible {
 }
 
 extension FerramentasDoChat {
-    public var capacidades: Set<CapacidadeDoChat> { [.tarefas] }
+    public var capacidades: Set<CapacidadeDoChat> { [.pessoal, .agente, .tarefas] }
     public func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String { throw FerramentaIndisponivel() }
     public func moverParaLixeira(_ caminhos: [String]) async throws -> String { throw FerramentaIndisponivel() }
     public func pesquisar(_ consulta: String) async throws -> String { throw FerramentaIndisponivel() }
@@ -229,6 +240,7 @@ extension FerramentasDoChat {
     public func avisar(_ titulo: String, _ mensagem: String) async throws -> String { throw FerramentaIndisponivel() }
     public func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String { try await avisar(titulo, mensagem) }
     public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String { throw FerramentaIndisponivel() }
 }
 
 public struct Parecer: Hashable, Sendable {

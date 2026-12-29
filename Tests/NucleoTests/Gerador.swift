@@ -1006,3 +1006,98 @@ extension Gerador {
         return (linhas.joined(separator: "\n"), corpo)
     }
 }
+
+// MARK: Feed
+
+extension Gerador {
+    /// Poucos, com grafias diferentes do mesmo, para que se repitam.
+    static let temasDoFeed = [
+        "Swift", "swift", " SWIFT ", "Corrida", "corrida", "Café especial", "cafe  especial", "Fotografia", "Música", "musica", "Trilhas", "Robótica",
+    ]
+    private static let sitesDoFeed = ["swift.org", "www.exemplo.com.br", "loja.exemplo.com", "noticias.exemplo.org"]
+
+    /// Um link que as travas de endereço aceitam. A faixa pequena faz repetir.
+    mutating func linkDoFeed(ate maximo: Int = 9_999) -> String {
+        "https://\(escolher(Self.sitesDoFeed))/\(escolher(["blog", "ofertas", "a/b"]))/\(inteiro(em: 1...maximo))"
+    }
+
+    /// Um Item com qualquer Tipo, idade, Reação e uso.
+    mutating func itemDoFeed(
+        agora: Date, dias: ClosedRange<Int> = 0...100, temas: [String]? = nil, tipo: TipoDeItem? = nil, sinal: SinalDoFeed?? = .none, link: String? = nil
+    ) -> ItemDoFeed {
+        let chegou = agora.addingTimeInterval(-TimeInterval(inteiro(em: (dias.lowerBound * 86_400)...(dias.upperBound * 86_400))))
+        let qualTipo = tipo ?? escolher(TipoDeItem.allCases)
+        func depois(_ segundos: Int) -> Date { min(agora, chegou.addingTimeInterval(TimeInterval(segundos))) }
+        var item = ItemDoFeed(
+            id: uuidDaSemente(), tipo: qualTipo, titulo: "\(frase(palavras: 2...5)) i\(inteiro(em: 1...99_999))", resumo: frase(palavras: 4...12),
+            porque: frase(palavras: 3...8), temas: temas ?? (0..<inteiro(em: 1...3)).map { _ in escolher(Self.temasDoFeed) }, link: link ?? linkDoFeed(),
+            preco: qualTipo == .promocao && logico() ? "R$ \(inteiro(em: 10...999)),90" : nil, chegou: chegou, curadoria: uuidDaSemente(),
+            lidoEm: qualTipo == .promocao ? chegou.addingTimeInterval(-60) : nil
+        )
+        let escolhido: SinalDoFeed? = switch sinal {
+        case .some(let pedido): pedido
+        case .none: logico(chance: 0.8) ? escolher(SinalDoFeed.allCases) : nil
+        }
+        // Um Sinal mais fraco pode vir junto: só o mais forte vale.
+        let misturado = sinal == nil && logico(chance: 0.3)
+        item.visto = escolhido == nil ? nil : depois(60)
+        switch escolhido {
+        case .interessa: (item.reacao, item.reagiuEm) = (.interessa, depois(120))
+        case .naoInteressa: (item.reacao, item.reagiuEm) = (.naoInteressa, depois(inteiro(em: 120...200_000)))
+        case .conversou: (item.conversa, item.conversaEm) = (uuidDaSemente(), depois(180))
+        case .abriu: item.abertoEm = depois(90)
+        case .ignorado, nil: break
+        }
+        if misturado, escolhido != nil, escolhido != .ignorado { item.abertoEm = depois(90) }
+        return item
+    }
+
+    mutating func itensDoFeed(agora: Date, quantidade: ClosedRange<Int> = 0...30, dias: ClosedRange<Int> = 0...100) -> [ItemDoFeed] {
+        (0..<inteiro(em: quantidade)).map { _ in itemDoFeed(agora: agora, dias: dias) }
+    }
+
+    mutating func feedGerado(agora: Date) -> Feed {
+        func data(_ g: inout Gerador) -> Date? { g.logico() ? agora.addingTimeInterval(-TimeInterval(g.inteiro(em: 0...9_000_000))) : nil }
+        var feed = Feed(ligado: logico(), avisar: logico(), itens: itensDoFeed(agora: agora, quantidade: 0...12, dias: 0...400), ligadoEm: data(&self))
+        feed.ultimaCuradoria = data(&self)
+        feed.trouxe = logico() ? inteiro(em: 0...10) : nil
+        feed.motivo = logico() ? frase() : nil
+        feed.falha = logico() ? frase() : nil
+        (feed.leuSuspeito, feed.semNotificacao, feed.pedirAgora) = (logico(), logico(), logico())
+        feed.ultimaOcorrencia = data(&self)
+        feed.tentativas = inteiro(em: 0...2)
+        feed.aprendizadoDesde = data(&self)
+        for _ in 0..<inteiro(em: 0...5) { feed.removidos[linkDoFeed()] = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(200 * 86_400)))) }
+        return feed
+    }
+
+    /// Uma proposta como o Claude poderia mandar, com o que ele não devia: links completos, segredos, marcas, linhas e textos longos.
+    mutating func propostaDeItem(links: [String]) -> PropostaDeItem {
+        func texto(_ g: inout Gerador, _ palavras: ClosedRange<Int>) -> String {
+            var partes = [g.frase(palavras: palavras, comSegredo: g.logico(chance: 0.15), comMarca: g.logico(chance: 0.2))]
+            if g.logico(chance: 0.2) { partes.append("veja \(g.urlCompleta())") }
+            if g.logico(chance: 0.08) { partes.append(String(repeating: "longo ", count: g.inteiro(em: 10...110))) }
+            if g.logico(chance: 0.05) { return "" }
+            return partes.joined(separator: g.logico(chance: 0.3) ? "\n" : " ")
+        }
+        let temas = (0..<escolher([0, 1, 1, 2, 2, 3, 3, 4])).map { _ in
+            logico(chance: 0.9) ? escolher(Self.temasDoFeed) : escolher(["", "  ", segredoConhecido(), urlCompleta(), String(repeating: "t", count: 41)])
+        }
+        return PropostaDeItem(
+            tipo: escolher(["noticia", "Notícia", "achado", "promocao", "Promoção", "anúncio"]), titulo: texto(&self, 2...6),
+            resumo: texto(&self, 4...15), porque: texto(&self, 3...8), temas: temas, link: logico(chance: 0.95) ? escolher(links) : "nada disso",
+            preco: logico(chance: 0.3) ? escolher(["R$ 99,90", "", "de \(urlCompleta())", String(repeating: "9", count: 41)]) : nil
+        )
+    }
+
+    /// O mesmo link, escrito de outro jeito.
+    mutating func variante(_ link: String) -> String {
+        switch inteiro(em: 0...4) {
+        case 0: link + "/"
+        case 1: link + "#trecho"
+        case 2: link.replacingOccurrences(of: "https://", with: "http://")
+        case 3: link.replacingOccurrences(of: "https://", with: "")
+        default: link
+        }
+    }
+}

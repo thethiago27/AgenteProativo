@@ -130,7 +130,7 @@ struct ConversaACPTests {
             for pedido in diario {
                 // O marcador é do Claude Code e não faz nada: só reserva o lugar da busca de ferramentas.
                 let oferecidas = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"])
-                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__propor_tarefa"]))
+                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__buscar_pessoal", "mcp__chat__ver_agente", "mcp__chat__propor_tarefa"]))
                 #expect(pedido["sistema"].comoTexto?.contains("Você é o assistente do Agente Proativo") == true)
             }
             #expect(diario[1]["devolvidos"].comoTexto?.contains("use o wrangler") == true)

@@ -383,7 +383,7 @@ private final class AprendizFalso: Aprendiz {
     @Test func oCartaoApareceNaConversaEARecusaVoltaComoTexto() async throws {
         let aprovador = AprovadorQueAnota(.recusado)
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
-            #expect(ferramentas.capacidades == [.tarefas, .mac])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac])
             await anotar { try await ferramentas.moverParaLixeira(["~/Downloads/a.pdf", "~/.ssh/id_rsa"]) }
             falar(.texto("Não deu."))
         }])
@@ -408,7 +408,7 @@ private final class AprendizFalso: Aprendiz {
         #expect(respostas.valor.withLock { $0.first?.hasPrefix("Foram para a Lixeira: /Users/voce/Downloads/a.pdf.") } == true)
         // Sem o bloco do assistente, a ferramenta nem existe.
         let semMac = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.tarefas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas])
             await anotar { try await ferramentas.moverParaLixeira(["~/x"]) }
         }])
         await atendente(semMac).enviar("apague", em: UUID())
@@ -448,7 +448,7 @@ private final class AprendizFalso: Aprendiz {
         let tardias = Caixa<(any FerramentasDoChat)?>(nil)
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
             tardias.valor.withLock { $0 = ferramentas }
-            #expect(ferramentas.capacidades == [.tarefas, .mac, .pesquisa, .paginas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .pesquisa, .paginas])
             falar(.ferramenta("pesquisar"))
             await anotar { try await ferramentas.pesquisar("novidades do Swift 7") }
             await anotar { try await ferramentas.abrirPagina("https://swift.org/blog") }
@@ -498,7 +498,7 @@ private final class AprendizFalso: Aprendiz {
         let revisor = RevisorFalso()
         let rotinas = RotinasFalsas()
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
-            #expect(ferramentas.capacidades == [.tarefas, .mac, .rotinas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .rotinas])
             await anotar { try await ferramentas.criarRotina(Self.boleto) }
             falar(.texto("Criei."))
         }])
@@ -586,7 +586,7 @@ private final class AprendizFalso: Aprendiz {
 
     @Test func semOAssistenteNaoHaRotinas() async throws {
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.tarefas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas])
             await anotar { try await ferramentas.criarRotina(Self.boleto) }
         }])
         await atendente(motor, agendador: agendador(RotinasFalsas())).enviar("oi", em: id)
@@ -734,7 +734,7 @@ private final class AprendizFalso: Aprendiz {
 
     @Test func semOChatGPTEleSoAbrePaginasEDizComoLigarABusca() async throws {
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.tarefas, .mac, .paginas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .paginas])
             await anotar { try await ferramentas.pesquisar("x") }
         }])
         await atendente(motor, mac: mac(), navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: id)
@@ -742,7 +742,7 @@ private final class AprendizFalso: Aprendiz {
         #expect(motor.instrucoes.first?.contains("Ajustes › Conexões") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
 
         // Sem o porteiro do Mac, nem página.
-        let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.tarefas]) }])
+        let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas]) }])
         await atendente(semMac, navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: UUID())
         #expect(semMac.instrucoes.first?.contains("Não há Terminal, arquivos nem internet.") == true)
     }

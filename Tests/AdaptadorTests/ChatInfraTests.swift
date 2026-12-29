@@ -23,7 +23,7 @@ import Testing
             anotar("tarefa \(repositorio) \(titulo) \(instrucoes)")
         }
         let capacidades: Set<CapacidadeDoChat>
-        init(_ capacidades: Set<CapacidadeDoChat> = [.tarefas]) { self.capacidades = capacidades }
+        init(_ capacidades: Set<CapacidadeDoChat> = [.pessoal, .agente, .tarefas]) { self.capacidades = capacidades }
         func pesquisar(_ consulta: String) async throws -> String { anotar("pesquisa \(consulta)") }
         func abrirPagina(_ endereco: String) async throws -> String { anotar("pagina \(endereco)") }
         func criarRotina(_ pedido: PedidoDeRotina) async throws -> String {
@@ -146,7 +146,7 @@ import Testing
     }
 
     @Test func umaRotinaSoTemAsFerramentasDela() async {
-        let ferramentas = Ferramentas([.avisos, .paginas, .pesquisa])
+        let ferramentas = Ferramentas([.pessoal, .agente, .avisos, .paginas, .pesquisa])
         let servidor = ServidorDoChat(ferramentas: ferramentas)
         #expect(Set(servidor.oferecidas.compactMap { $0["name"].comoTexto }) == [
             "buscar_memoria", "buscar_pessoal", "ver_agente", "pesquisar", "abrir_pagina", "avisar", "nada_novo",

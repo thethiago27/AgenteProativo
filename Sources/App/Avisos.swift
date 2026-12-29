@@ -15,6 +15,8 @@ struct Avisos {
     /// A mesma, com "Agora não": você não pediu.
     fileprivate nonisolated static let sugestao = "sugestao"
     fileprivate nonisolated static let agoraNao = "agora-nao"
+    /// Itens novos no Feed, com "Abrir", que leva a ele.
+    fileprivate nonisolated static let feed = "feed"
 
     /// As conversas a que você respondeu "Agora não". Quem lê é o `Painel`, e o que chegar antes dele espera.
     var dispensas: AsyncStream<Chat.ID> { entrega.dispensas }
@@ -33,7 +35,7 @@ struct Avisos {
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler responder: @escaping (UNNotificationPresentationOptions) -> Void
         ) {
-            let agendada = [Avisos.lembrete, Avisos.conversa, Avisos.sugestao].contains(notification.request.content.categoryIdentifier)
+            let agendada = [Avisos.lembrete, Avisos.conversa, Avisos.sugestao, Avisos.feed].contains(notification.request.content.categoryIdentifier)
             responder(agendada ? [.banner, .list, .sound] : [])
         }
 
@@ -41,8 +43,10 @@ struct Avisos {
         func userNotificationCenter(
             _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler responder: @escaping () -> Void
         ) {
-            if let id = (response.notification.request.content.userInfo[Avisos.conversa] as? String).flatMap(UUID.init) {
-                if response.actionIdentifier == Avisos.agoraNao { dispensar.yield(id) } else { Task { @MainActor in Avisos.mostrar(id) } }
+            if response.notification.request.content.categoryIdentifier == Avisos.feed {
+                Task { @MainActor in Avisos.mostrar(LinkDoApp.abrirFeed) }
+            } else if let id = (response.notification.request.content.userInfo[Avisos.conversa] as? String).flatMap(UUID.init) {
+                if response.actionIdentifier == Avisos.agoraNao { dispensar.yield(id) } else { Task { @MainActor in Avisos.mostrar(LinkDoApp.abrir(id)) } }
             }
             responder()
         }
@@ -56,6 +60,7 @@ struct Avisos {
         central?.setNotificationCategories([
             UNNotificationCategory(identifier: Self.conversa, actions: [abrir], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.sugestao, actions: [abrir, agoraNao], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.feed, actions: [abrir], intentIdentifiers: []),
         ])
         // @Sendable porque o sistema responde fora da thread principal.
         central?.requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
@@ -84,9 +89,12 @@ struct Avisos {
         return await notificar(titulo, texto, categoria: sugestao ? Self.sugestao : Self.conversa, dados: [Self.conversa: conversa.uuidString])
     }
 
+    /// Chegaram Itens no Feed. Falso como em `lembrar`.
+    func avisarFeed(titulo: String, texto: String) async -> Bool { await notificar(titulo, texto, categoria: Self.feed) }
+
     /// Só um endereço abre uma janela que ainda não existe. Vai para esta cópia do app, e não para outra que o macOS conheça.
-    private static func mostrar(_ conversa: Chat.ID) {
-        Task { _ = try? await NSWorkspace.shared.open([LinkDoApp.abrir(conversa)], withApplicationAt: Bundle.main.bundleURL, configuration: .init()) }
+    private static func mostrar(_ endereco: URL) {
+        Task { _ = try? await NSWorkspace.shared.open([endereco], withApplicationAt: Bundle.main.bundleURL, configuration: .init()) }
     }
 
     private func notificar(_ titulo: String, _ texto: String, categoria: String, dados: [String: String] = [:]) async -> Bool {

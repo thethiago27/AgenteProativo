@@ -20,12 +20,16 @@ public struct Consultas: Sendable {
     static let nadaNaMemoria = "Nada encontrado na memória."
     static let nadaPessoal = "Nada encontrado nos e-mails nem na agenda. Eles são ligados no app, em Ajustes › Conexões"
 
-    func memoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> [Achado] {
-        var filtro = Filtro(tipos: TipoDeTrecho.deTrabalho)
+    /// `tipos` só pode tirar: o que é pessoal nunca passa por aqui.
+    func memoria(
+        _ pergunta: String, projeto: String?, limite: Int?, tipos: Set<TipoDeTrecho> = TipoDeTrecho.deTrabalho
+    ) async throws -> [Achado] {
+        let tipos = tipos.intersection(TipoDeTrecho.deTrabalho)
+        var filtro = Filtro(tipos: tipos)
         if let projeto { filtro.escopos = [await escopo(projeto), Escopo.global] }
         let achados = try await buscador.buscar(pergunta, filtro: filtro, limite: Self.quantos(limite, padrao: 6))
         // O filtro já garante. Se um dia ele falhar, um e-mail não passa por aqui sem marcar a conversa.
-        return achados.filter { TipoDeTrecho.deTrabalho.contains($0.trecho.tipo) }
+        return achados.filter { tipos.contains($0.trecho.tipo) }
     }
 
     func pessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> [Achado] {

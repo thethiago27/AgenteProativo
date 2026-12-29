@@ -196,4 +196,23 @@ import Testing
         let cronErrado = try configuracao(#","assistente":{"iniciativa":{"manha":"toda manha"}}"#)
         #expect(throws: ConfiguracaoInvalida.self) { try cronErrado.ajustesDosMomentos() }
     }
+
+    /// Feed, Req 8.10–8.13: `assistente.feed` no `config.json`.
+    @Test func oFeedSegueOsAjustesECronErradoLanca() throws {
+        #expect(try configuracao(Self.semAssistente).ajustesDoFeed() == nil)
+        let padrao = try #require(try configuracao().ajustesDoFeed())
+        #expect(padrao == AjustesDoFeed(horario: try ExpressaoCron("0 9 * * *"), itensPorVez: 5))
+
+        let custom = try configuracao(#","assistente":{"feed":{"horario":"30 7 * * 1-5","itensPorVez":3}}"#).ajustesDoFeed()
+        #expect(custom == AjustesDoFeed(horario: try ExpressaoCron("30 7 * * 1-5"), itensPorVez: 3))
+        for (escrito, vale) in [(0, 1), (-4, 1), (10, 10), (500, 10)] {
+            #expect(try configuracao(#","assistente":{"feed":{"itensPorVez":\#(escrito)}}"#).ajustesDoFeed()?.itensPorVez == vale)
+        }
+
+        let errado = try configuracao(#","assistente":{"feed":{"horario":"todo dia"}}"#)
+        let erro = #expect(throws: ConfiguracaoInvalida.self) { try errado.ajustesDoFeed() }
+        #expect(erro?.motivo.hasPrefix("assistente.feed.horario: ") == true)
+        // Um erro no Feed não para o resto do assistente.
+        #expect(try errado.ajustesDosMomentos() == AjustesDosMomentos())
+    }
 }

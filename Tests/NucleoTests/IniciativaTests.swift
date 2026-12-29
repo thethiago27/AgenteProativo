@@ -235,7 +235,7 @@ private struct Mundo: Sendable {
     @Test func aChamadaDaReuniaoLevaAsFontesEFicaLembrada() async throws {
         mudar { $0.compromissos = [reuniao()]; $0.emails = [email("Pauta da Acme", texto: "Falar do contrato")] }
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.avisos, .rotinas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .avisos, .rotinas])
             _ = try await ferramentas.buscarMemoria("acme", projeto: nil, limite: nil)
             _ = try await ferramentas.avisar("Preparei um resumo para a reunião das 15h", "A pauta [1] e as notas [2].")
         }])
@@ -334,7 +334,7 @@ private struct Mundo: Sendable {
     @Test func semAgendadorElaNaoSugereRotinas() async throws {
         mudar { $0.emails = [email("um")] }
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.avisos])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .avisos])
             _ = try await ferramentas.nadaNovo("nada")
         }])
         await passar(try iniciativa(motor, comRotinas: false))

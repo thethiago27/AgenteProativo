@@ -475,6 +475,38 @@ final class PendenciasFalsas: ArquivoDePendencias {
     }
 }
 
+/// O Feed guardado passa pelo JSON, como no disco. Dá para estragar a leitura ou só a gravação.
+final class FeedFalso: ArquivoDoFeed {
+    struct Estado {
+        var feed: Feed
+        var estragado = false
+        var semEspaco = false
+        var gravacoes = 0
+    }
+
+    let estado: Mutex<Estado>
+    init(_ feed: Feed = Feed(), estragado: Bool = false) { estado = Mutex(Estado(feed: feed, estragado: estragado)) }
+
+    var atual: Feed { estado.withLock { $0.feed } }
+    var gravacoes: Int { estado.withLock { $0.gravacoes } }
+    func semEspaco(_ sim: Bool) { estado.withLock { $0.semEspaco = sim } }
+
+    func carregar() throws -> Feed {
+        try estado.withLock {
+            if $0.estragado { throw CocoaError(.fileReadCorruptFile) }
+            return $0.feed
+        }
+    }
+
+    func salvar(_ feed: Feed) throws {
+        try estado.withLock {
+            if $0.semEspaco { throw CocoaError(.fileWriteOutOfSpace) }
+            $0.feed = try JSONDecoder().decode(Feed.self, from: JSONEncoder().encode(feed))
+            $0.gravacoes += 1
+        }
+    }
+}
+
 final class DiarioFalso: ArquivoDoDiario {
     struct Estado {
         var episodios: Episodios

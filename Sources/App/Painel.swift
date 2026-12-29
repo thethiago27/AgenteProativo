@@ -115,6 +115,19 @@ final class Painel {
     private(set) var ajustesDaIniciativa: AjustesDaIniciativa?
     private(set) var ajustesDosMomentos: AjustesDosMomentos?
     private(set) var erroDaIniciativa: String?
+    /// O Feed (`conhecimento/feed.json`). Vale também com o assistente desligado: os Itens e as reações continuam na tela.
+    let mural = Mural(arquivo: ConhecimentoLocal.feed)
+    private(set) var feed = Feed()
+    private(set) var interessesDoFeed = InteressesDoFeed.calcular([], desde: nil, agora: .now)
+    private(set) var montandoFeed = false
+    /// Nulo com o assistente desligado, ou com o horário errado no config.json.
+    private(set) var ajustesDoFeed: AjustesDoFeed?
+    private(set) var temPesquisa = false
+    private(set) var erroDoArquivoDoFeed: String?
+    private(set) var erroDoHorarioDoFeed: String?
+    private var curador: Curador?
+    /// Os Itens que apareceram na tela e ainda não foram gravados como vistos.
+    private var vistosNoFeed: [ItemDoFeed.ID] = []
 
     private var tarefasPorDia = Limites().tarefasPorDia
     private var agente: Agente?
@@ -191,6 +204,7 @@ final class Painel {
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
         Task { [livro] in for await novas in livro.mudancas { self.pendencias = novas } }
         Task { [diario] in for await novos in diario.mudancas { self.receberDiario(novos) } }
+        Task { [mural] in for await novo in mural.mudancas { self.receberFeed(novo) } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
         Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
         conversas.aoEscolher = { [weak self] id in
@@ -205,6 +219,7 @@ final class Painel {
         lerAlma()
         lerPendencias()
         lerDiario()
+        lerFeed()
         lerLogins()
         religar()
     }
@@ -342,7 +357,8 @@ final class Painel {
                         return await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa)
                     }
                     let proximaDaIniciativa = await self.tomarIniciativa(atendente)
-                    return min(quando, proximaDaIniciativa ?? .distantFuture)
+                    let proximaDoFeed = await self.montarFeed()
+                    return min(quando, proximaDaIniciativa ?? .distantFuture, proximaDoFeed ?? .distantFuture)
                 }
             },
         ]
@@ -493,6 +509,112 @@ final class Painel {
             }
         } catch {
             erroDaIniciativa = "\(error)"
+        }
+    }
+
+    // MARK: Feed
+
+    /// Sem o porteiro, que é do assistente, não há quem confira as páginas.
+    var temAssistente: Bool { porteiro != nil }
+    var podeAtualizarFeed: Bool { curador != nil && temPesquisa && feed.ligado && !feed.pedirAgora && !montandoFeed }
+
+    func lerFeed() {
+        Task { [mural] in
+            do {
+                try await mural.ler()
+                erroDoArquivoDoFeed = nil
+            } catch {
+                erroDoArquivoDoFeed = "Não consegui abrir feed.json, então o feed fica parado: \(error)"
+            }
+        }
+    }
+
+    func ligarFeed(_ sim: Bool) { mexerNoFeed(acordando: true) { try await $0.ligar(sim) } }
+
+    func avisarDoFeed(_ sim: Bool) { mexerNoFeed { try await $0.avisarItens(sim) } }
+
+    func atualizarFeed() { mexerNoFeed(acordando: true) { try await $0.pedirAgora() } }
+
+    func esquecerFeed() { mexerNoFeed { try await $0.esquecerAprendizado() } }
+
+    func reagir(_ reacao: Reacao, em item: ItemDoFeed) { mexerNoFeed { try await $0.reagir(reacao, em: item.id) } }
+
+    /// Vários aparecem de uma vez ao abrir o Feed: vão juntos, numa gravação só.
+    func viu(_ item: ItemDoFeed) {
+        vistosNoFeed.append(item.id)
+        guard vistosNoFeed.count == 1 else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            let ids = vistosNoFeed
+            vistosNoFeed = []
+            mexerNoFeed { try await $0.verVistos(ids) }
+        }
+    }
+
+    func abrir(_ item: ItemDoFeed) {
+        // O arquivo pode ter sido mudado por fora: só um endereço da web vai ao navegador.
+        guard let endereco = try? EnderecoDaWeb(item.link) else { return }
+        NSWorkspace.shared.open(endereco.url)
+        mexerNoFeed { try await $0.abriu(item.id) }
+    }
+
+    /// A conversa do Item, se ela ainda existe. Senão, uma nova, que já começa com ele.
+    func conversar(sobre item: ItemDoFeed) {
+        if let conversa = item.conversa, conversas.retrato.chats.contains(where: { $0.id == conversa }) { return conversas.continuar(conversa) }
+        guard let atendente else { return }
+        mexerNoFeed { [conversas] mural in
+            let conversa = try await atendente.conversarSobreItem(item)
+            await conversas.continuar(conversa)
+            try await mural.ligarConversa(item.id, a: conversa)
+        }
+    }
+
+    /// "Próxima vez: amanhã às 9h." Nulo quando nada vai rodar.
+    func proximaDoFeed(em agora: Date) -> String? {
+        guard feed.ligado, temPesquisa, let proxima = ajustesDoFeed?.horario.proxima(depoisDe: agora) else { return nil }
+        // Com o plano no teto, o pedido também espera, e a falha já diz até quando.
+        if feed.pedirAgora, feed.falha == nil, !montandoFeed { return "Vai montar assim que terminar o que está em andamento." }
+        return "Próxima vez: \(Rotina.quando(proxima, agora: agora))."
+    }
+
+    private func receberFeed(_ novo: Feed) {
+        feed = novo
+        interessesDoFeed = .calcular(novo.itens, desde: novo.aprendizadoDesde, agora: .now)
+    }
+
+    private func mexerNoFeed(acordando: Bool = false, _ operacao: @escaping @Sendable (Mural) async throws -> Void) {
+        Task { [mural] in
+            do {
+                try await operacao(mural)
+                erroDoArquivoDoFeed = nil
+                if acordando { acordar() }
+            } catch {
+                erroDoArquivoDoFeed = "Não consegui guardar isto no feed: \(error)"
+            }
+        }
+    }
+
+    /// Depois das rotinas e da iniciativa, no mesmo ciclo: uma sessão do Claude por vez.
+    private func montarFeed() async -> Date? {
+        guard let curador else { return nil }
+        return await curador.passar { [avisos] itens in
+            let aviso = Feed.aviso(de: itens)
+            return await avisos.avisarFeed(titulo: aviso.titulo, texto: aviso.texto)
+        }
+    }
+
+    private func prepararFeed(_ configuracao: Configuracao, _ preparador: Preparador) {
+        do {
+            guard let ajustes = try configuracao.ajustesDoFeed() else { return }
+            let curador = Curador(mural: mural, preparador: preparador, ajustes: ajustes)
+            ajustesDoFeed = ajustes
+            self.curador = curador
+            companhia.append(Task {
+                for await rodando in curador.andamento { montandoFeed = rodando }
+                montandoFeed = false
+            })
+        } catch {
+            erroDoHorarioDoFeed = "\(error)"
         }
     }
 
@@ -1076,7 +1198,7 @@ final class Painel {
     private func desligar() async {
         while let agente, await !agente.desligar(), !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
         while !Task.isCancelled {
-            if rodando == nil, !iniciativa.pensando, consolidando == nil, await conversas.desligar() { break }
+            if rodando == nil, !iniciativa.pensando, !montandoFeed, consolidando == nil, await conversas.desligar() { break }
             try? await Task.sleep(for: .seconds(1))
         }
         // O app está fechando, e quem encerra é o `sair`.
@@ -1094,6 +1216,7 @@ final class Painel {
         (consolidador, lapidador, motorDaPersonalidade) = (nil, nil, nil)
         (cadernoDeProjetos, memoriaOperacional, vigia) = (nil, nil, nil)
         (porteiro, agendador, iniciador, ajustesDaIniciativa, ajustesDosMomentos) = (nil, nil, nil, nil, nil)
+        (curador, ajustesDoFeed, erroDoHorarioDoFeed, temPesquisa) = (nil, nil, nil, false)
         (liberadas, rotinas, pedidos, falhasDoVigia) = ([], [], [], [:])
         (erroDasPermissoes, erroDasRotinas, erroDaIniciativa) = (nil, nil, nil)
     }
@@ -1253,6 +1376,8 @@ final class Painel {
                     porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
                 )
                 prepararIniciativa(configuracao, preparador, agendador, agente, atendente, cadernoDeProjetos)
+                temPesquisa = daBusca != nil
+                prepararFeed(configuracao, preparador)
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
             }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.

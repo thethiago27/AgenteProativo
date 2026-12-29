@@ -52,7 +52,7 @@ func alerta(
 
     @Test func soPreparaRecusaMudancasSemPerguntar() async throws {
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.avisos, .paginas, .pesquisa])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .avisos, .paginas, .pesquisa])
             await anotar { try await ferramentas.proporTarefa(repositorio: "dono/projeto", titulo: "t", instrucoes: "i") }
             await anotar { try await ferramentas.moverParaLixeira(["/Users/voce/a.txt"]) }
             await anotar { try await ferramentas.criarRotina(PedidoDeRotina(titulo: "t", objetivo: "", cron: "0 9 * * *", umaVez: false)) }

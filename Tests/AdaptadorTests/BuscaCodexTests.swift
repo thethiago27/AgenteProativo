@@ -25,6 +25,7 @@ struct BuscaCodexTests {
             let marcadorEpisodio = "MARCADOR_EPISODIO_CODEX_6644"
             let marcadorProjeto = "MARCADOR_PROJETO_CODEX_5555"
             let marcadorPreferencia = "MARCADOR_PREFERENCIA_CODEX_4466"
+            let marcadorFeed = "MARCADOR_FEED_CODEX_3377"
             let appSuporte = bancada.casa.appendingPathComponent("Library/Application Support/AgenteProativo")
             let conhecimento = appSuporte.appendingPathComponent("conhecimento")
             try MemoriaEmMarkdown(pasta: conhecimento).salvar(DocumentoMarkdown("## Fatos\n- \(marcadorMemoria)\n"))
@@ -41,6 +42,11 @@ struct BuscaCodexTests {
             iniMem.chamou(Chamada(conversa: UUID(), titulo: marcadorPreferencia, resumo: marcadorPreferencia, quando: .now, dispensada: true, assunto: .pesquisa))
             try IniciativaEmArquivo(arquivo: appSuporte.appendingPathComponent("iniciativa.json")).salvar(iniMem)
 
+            try FeedEmArquivo(arquivo: conhecimento.appendingPathComponent("feed.json")).salvar(Feed(ligado: true, itens: [ItemDoFeed(
+                tipo: .noticia, titulo: marcadorFeed, resumo: marcadorFeed, porque: marcadorFeed, temas: [marcadorFeed], link: "https://swift.org/x", chegou: .now,
+                curadoria: UUID(), reacao: .interessa, reagiuEm: .now
+            )]))
+
             #expect(try await buscar("novidades do swift 7", bancada) == Self.lista)
             let diarioCodex = try bancada.diario()
             let pedido = try #require(diarioCodex.first?["tudo"].comoTexto)
@@ -50,7 +56,7 @@ struct BuscaCodexTests {
                 let saiu = (linha["tudo"].comoTexto ?? "") + (linha["busca"].comoTexto ?? "")
                 for dado in [
                     bancada.casa.lastPathComponent, NSHomeDirectory(), NSUserName(), TimeZone.current.identifier,
-                    marcadorMemoria, marcadorAlma, marcadorPendencia, marcadorEpisodio, marcadorProjeto, marcadorPreferencia,
+                    marcadorMemoria, marcadorAlma, marcadorPendencia, marcadorEpisodio, marcadorProjeto, marcadorPreferencia, marcadorFeed,
                 ] {
                     #expect(!saiu.contains(dado), "saiu \(dado)")
                 }

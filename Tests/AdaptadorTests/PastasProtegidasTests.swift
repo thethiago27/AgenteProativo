@@ -17,7 +17,7 @@ import Testing
         "config.json", "estado.json", "aprovacoes.json", "rotinas.json", "iniciativa.json", "chats/x.json", "conhecimento/indice.db",
         "conhecimento/MEMORIA.md", "conhecimento/SOUL.md", "conhecimento/historico/SOUL/v1.md", "conhecimento/consolidador.json",
         "conhecimento/pendencias.json", "conhecimento/diario.json", "conhecimento/projetos/dono/repo.md", "conhecimento/MEMORIA.procedencia.json",
-        "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "personalidade.log", "codex.log", "adaptador/package.json",
+        "conhecimento/feed.json", "codex/auth.json", "adaptador.log", "chat.log", "assistente.log", "personalidade.log", "codex.log", "adaptador/package.json",
         "modelos/e5-small/x", "bin/memoria", "novo.json", ".rotinas.json.123", "",
     ])
     func nadaDoAppEhLidoNemMudado(_ nome: String) {
@@ -53,6 +53,14 @@ import Testing
             #expect(PastasProtegidas.lista.contains(caminho), "faltou na lista protegida: \(caminho)")
             #expect(PastasProtegidas.semEscrita.contains(caminho), "faltou na lista semEscrita: \(caminho)")
         }
+    }
+
+    /// Feed, Req 7.8: o que você achou de cada Item não é lido nem mudado pelo assistente e pelas tarefas.
+    @Test func oFeedEstaExplicitamenteNasDuasListasProtegidas() {
+        let caminho = PastasProtegidas.doApp + "/conhecimento/feed.json"
+        #expect(PastasProtegidas.lista.contains(caminho) && PastasProtegidas.semEscrita.contains(caminho))
+        #expect(Configuracao().arquivoDoFeed.arquivo == ConhecimentoLocal.feed.arquivo)
+        #expect(ConhecimentoLocal.feed.arquivo.path.hasSuffix("/conhecimento/feed.json"))
     }
 
     /// Onde o app grava e o que as listas fecham são o mesmo lugar.

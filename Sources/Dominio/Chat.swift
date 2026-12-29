@@ -106,6 +106,9 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var rotinas: [CartaoDeRotina]?
     /// O que o assistente mudou no Livro de pendências nesta resposta. Opcional para abrir conversas antigas.
     public var pendencias: [MudancaNaPendencia]?
+    /// É um Item do Feed: o texto saiu de páginas escritas por terceiros, e uma sessão nova o recebe como dado. Opcional para abrir
+    /// conversas antigas.
+    public var doFeed: Bool?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id

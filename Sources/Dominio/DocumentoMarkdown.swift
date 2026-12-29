@@ -318,7 +318,7 @@ public struct DocumentoMarkdown: Hashable, Sendable {
 
     // MARK: Para o prompt
 
-    private static let marcasDeBloco = #"(?i)<\s*/?\s*(evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias)\b[^>]*>"#
+    private static let marcasDeBloco = #"(?i)<\s*/?\s*(evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed)\b[^>]*>"#
 
     /// Tira as marcas dos blocos, para o conteúdo não conseguir sair de dentro deles.
     public static func removerMarcasDeBloco(_ texto: String) -> String {

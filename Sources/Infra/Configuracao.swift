@@ -64,6 +64,13 @@ public struct Configuracao: Sendable {
             public var expiraEmDias: Int?
         }
 
+        public struct Feed: Codable, Sendable {
+            /// Cron de 5 campos de quando montar o feed. Padrão: "0 9 * * *".
+            public var horario: String?
+            /// Quantos itens entram de cada vez, de 1 a 10. Padrão: 5.
+            public var itensPorVez: Int?
+        }
+
         public var ligado: Bool?
         public var navegador: Bool?
         public var revisor: Revisor?
@@ -71,6 +78,7 @@ public struct Configuracao: Sendable {
         public var dominiosDoTerminal: [String]?
         public var iniciativa: Iniciativa?
         public var rotinas: Rotinas?
+        public var feed: Feed?
     }
 
     /// Sem este bloco no `config.json`, ou com `"ligado": false`, o agente trabalha sozinho.
@@ -426,6 +434,22 @@ public struct Configuracao: Sendable {
             antecedenciaEmMinutos: iniciativa?.antecedenciaEmMinutos ?? 60,
             preparacoesPorDia: iniciativa?.preparacoesPorDia ?? 4
         )
+    }
+
+    /// `feed.json`, ao lado das outras camadas do que o assistente sabe de você.
+    public var arquivoDoFeed: FeedEmArquivo { FeedEmArquivo(arquivo: Self.pasta.appendingPathComponent("conhecimento/feed.json")) }
+
+    /// Nulo quando falta o `acessoAoMac`. Lança quando o cron do Feed no `config.json` é inválido. Os itens por vez fora de 1 a 10
+    /// ficam no limite mais próximo.
+    public func ajustesDoFeed() throws -> AjustesDoFeed? {
+        guard let assistente, sandbox else { return nil }
+        let itens = assistente.feed?.itensPorVez ?? AjustesDoFeed.itensPadrao
+        guard let horario = assistente.feed?.horario else { return AjustesDoFeed(itensPorVez: itens) }
+        do {
+            return AjustesDoFeed(horario: try ExpressaoCron(horario), itensPorVez: itens)
+        } catch {
+            throw ConfiguracaoInvalida(motivo: "assistente.feed.horario: \(error)")
+        }
     }
 
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.

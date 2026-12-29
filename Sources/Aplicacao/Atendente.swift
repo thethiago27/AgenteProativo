@@ -331,6 +331,25 @@ public actor Atendente {
         return try publicar(aviso, em: chat)
     }
 
+    /// Conversar sobre um Item do Feed: uma conversa nova, que já começa com ele. Lança como `avisar`.
+    ///
+    /// A sessão só abre na primeira mensagem da pessoa, e recebe este texto marcado como dado.
+    @discardableResult
+    public func conversarSobreItem(_ item: ItemDoFeed) throws -> Chat.ID {
+        var chat = Chat(criado: agora())
+        chat.nome = item.titulo
+        var mensagem = Mensagem(
+            autor: .claude, texto: "**\(item.titulo)**\n\n\(item.resumo)\n\nPor que: \(item.porque)\n\n\(item.link)", quando: agora()
+        )
+        mensagem.doFeed = true
+        chat.mensagens.append(mensagem)
+        try arquivo.salvar(chat)
+        retrato.chats.append(chat)
+        retrato.chats.sort { $0.atualizado > $1.atualizado }
+        avisar.yield(retrato)
+        return chat.id
+    }
+
     private func publicar(_ aviso: Aviso, em chat: Chat) throws -> Chat.ID {
         var chat = chat
         if aviso.leuPessoal { chat.marcarPessoal() }
@@ -459,7 +478,7 @@ public actor Atendente {
     }
 
     private var capacidades: Set<CapacidadeDoChat> {
-        var capacidades: Set<CapacidadeDoChat> = [.tarefas]
+        var capacidades: Set<CapacidadeDoChat> = [.pessoal, .agente, .tarefas]
         if livro != nil { capacidades.formUnion([.pendencias, .mudarPendencias]) }
         guard mac != nil else { return capacidades }
         capacidades.insert(.mac)

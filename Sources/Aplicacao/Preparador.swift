@@ -2,7 +2,7 @@ import Dominio
 import Foundation
 import Synchronization
 
-/// Abre uma sessão do Claude que só prepara e devolve o que ela achou. Serve às rotinas e à iniciativa, uma por vez.
+/// Abre uma sessão do Claude que só prepara e devolve o que ela achou. Serve às rotinas, à iniciativa e ao Feed, uma por vez.
 public struct Preparador: Sendable {
     private let motor: any MotorDeConversa
     private let consultas: Consultas
@@ -38,10 +38,7 @@ public struct Preparador: Sendable {
         if let memoria = try? await caderno?.atual() { ajustes.vestigios.guardar(memoria) }
         let preparo = Preparo(ajustes, consultas: consultas, navegador: navegador, porteiro: porteiro, pasta: pasta)
         let instrucoes = instrucoes(await caderno?.texto(para: .assistente), await personalidade?.texto(), navegador?.pesquisa)
-        var falha: (any Error)?
-        do { try await conversar(pedido, instrucoes, preparo) } catch { falha = error }
-        // Entre uma sessão e outra podem passar dias: o processo não fica aberto.
-        await motor.encerrar()
+        var falha = await conversar(pedido, instrucoes, preparo)
 
         let desfecho: Desfecho?
         do { desfecho = try await preparo.fechar() } catch { desfecho = nil; falha = falha ?? error }
@@ -49,20 +46,59 @@ public struct Preparador: Sendable {
         if Task.isCancelled || falha is CancellationError { throw CancellationError() }
         // Um aviso pronto vale, mesmo que a sessão tenha caído depois dele.
         if case .aviso = desfecho { return desfecho! }
-        if falha is PrazoEsgotado { throw ErroDoMotor.falhou("Demorou demais, e eu parei.") }
-        if falha is SessaoPerdida { throw ErroDoMotor.falhou("O Claude caiu no meio.") }
-        if let falha { throw falha }
+        if let falha { throw Self.legivel(falha) }
         guard let desfecho else { throw ErroDoMotor.falhou("O Claude terminou sem dizer se há algo novo.") }
         return desfecho
     }
 
-    private func conversar(_ mensagem: String, _ instrucoes: String, _ preparo: Preparo) async throws {
-        // Sem alcance: nem arquivos nem Terminal. O que pedir permissão é recusado.
-        let sessao = try await noPrazo { [motor, pasta] in
-            try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: preparo, alcance: nil)
+    /// Dá para pesquisar na internet? Sem isto, o Feed não roda.
+    var pesquisa: Bool { navegador?.pesquisa == true }
+
+    /// Uma Curadoria do Feed. O que ela aceitou vale mesmo que a sessão tenha caído depois: a falha vai junto, para quem chama
+    /// decidir. Só lança `CancellationError`, quando o app está fechando: aí nada do que ela achou vale.
+    func curar(
+        _ contexto: TriagemDoFeed.Contexto, _ pedido: String, agora: @escaping @Sendable () -> Date,
+        instrucoes: @Sendable (_ perfil: String?, _ alma: String?, _ pesquisa: Bool?) -> String
+    ) async throws -> Curadoria.Colheita {
+        var vestigios = Vestigios()
+        if let memoria = try? await caderno?.atual() { vestigios.guardar(memoria) }
+        let curadoria = Curadoria(
+            contexto, consultas: consultas, navegador: navegador, porteiro: porteiro, pasta: pasta, vestigios: vestigios, agora: agora
+        )
+        let instrucoes = instrucoes(await caderno?.texto(para: .assistente), await personalidade?.texto(), navegador?.pesquisa)
+        let falha = await conversar(pedido, instrucoes, curadoria)
+        var colheita = await curadoria.fechar()
+        if Task.isCancelled || falha is CancellationError { throw CancellationError() }
+        // A cota da pesquisa explica melhor do que a sessão que caiu por causa dela.
+        colheita.falha = colheita.falha ?? falha.map(Self.legivel)
+        if colheita.itens.isEmpty, colheita.motivo == nil, colheita.falha == nil {
+            colheita.falha = ErroDoMotor.falhou("O Claude terminou sem entregar itens nem dizer por quê.")
         }
-        try Task.checkCancellation()
-        try await noPrazo { [motor] in try await motor.dizer(mensagem, em: sessao) { _ in } }
+        return colheita
+    }
+
+    private static func legivel(_ falha: any Error) -> any Error {
+        switch falha {
+        case is PrazoEsgotado: ErroDoMotor.falhou("Demorou demais, e eu parei.")
+        case is SessaoPerdida: ErroDoMotor.falhou("O Claude caiu no meio.")
+        default: falha
+        }
+    }
+
+    /// Devolve por que a sessão não terminou bem.
+    private func conversar(_ mensagem: String, _ instrucoes: String, _ ferramentas: any FerramentasDoChat) async -> (any Error)? {
+        var falha: (any Error)?
+        do {
+            // Sem alcance: nem arquivos nem Terminal. O que pedir permissão é recusado.
+            let sessao = try await noPrazo { [motor, pasta] in
+                try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: ferramentas, alcance: nil)
+            }
+            try Task.checkCancellation()
+            try await noPrazo { [motor] in try await motor.dizer(mensagem, em: sessao) { _ in } }
+        } catch { falha = error }
+        // Entre uma sessão e outra podem passar dias: o processo não fica aberto.
+        await motor.encerrar()
+        return falha
     }
 
     /// Passou do prazo ou o app está fechando: o processo é só desta sessão, então cai na hora, em vez de segurar as outras.

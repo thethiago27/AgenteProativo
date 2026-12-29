@@ -24,6 +24,8 @@ public struct ConhecimentoLocal: Sendable {
     public static var pendencias: PendenciasEmArquivo { PendenciasEmArquivo(arquivo: pasta.appendingPathComponent("pendencias.json")) }
     /// Diário de Episódios (`diario.json`).
     public static var diario: DiarioEmArquivo { DiarioEmArquivo(arquivo: pasta.appendingPathComponent("diario.json")) }
+    /// Os Itens do Feed e as Reações (`feed.json`). Ficam fora do índice e das tarefas.
+    public static var feed: FeedEmArquivo { FeedEmArquivo(arquivo: pasta.appendingPathComponent("feed.json")) }
     /// Memórias de projeto (`projetos/<dono>/<repo>.md`) com Procedência e Histórico próprios.
     public static var projetos: ProjetosEmMarkdown {
         ProjetosEmMarkdown(pasta: pasta.appendingPathComponent("projetos"), historico: pasta.appendingPathComponent("historico"))

@@ -43,8 +43,8 @@ O botão **Deixar o assistente usar o Mac e a internet** vem ligado. O que ele l
 
 ## As telas
 
-- **Agente Proativo** é a janela principal, onde você [conversa](#conversar). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta as [conexões](#conexões), as [pendências](#pendências-e-vigia), a [memória em camadas e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa e os momentos](#iniciativa), as [rotinas](#rotinas) e as [permissões](#permissões).
+- **Agente Proativo** é a janela principal, onde você [conversa](#conversar) e vê o [Feed](#feed). Ela abre junto com o app e quando você clica nele no Dock.
+- **Ajustes** (⌘,) junta as [conexões](#conexões), as [pendências](#pendências-e-vigia), a [memória em camadas e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa e os momentos](#iniciativa), o [feed](#feed), as [rotinas](#rotinas) e as [permissões](#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
@@ -71,9 +71,9 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele.
+Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele. As respostas aparecem formatadas: negrito, listas, links, blocos de código e tabelas.
 
-Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, arquivos nem internet. Só quatro ferramentas:
+Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, arquivos nem internet. Só estas ferramentas:
 
 | Ferramenta       | O que faz                                          | Limite                                    |
 | ---------------- | -------------------------------------------------- | ----------------------------------------- |
@@ -94,7 +94,7 @@ O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `us
 
 ## Assistente
 
-A conversa alcança o Mac e a internet, cria [rotinas](#rotinas) e, se você quiser, [toma a iniciativa](#iniciativa). A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](#memória-e-personalidade). Vem ligado: para desligar, use o botão em **Ajustes** › **Conexões**. Aí o chat fica como acima.
+A conversa alcança o Mac e a internet, cria [rotinas](#rotinas) e, se você quiser, [toma a iniciativa](#iniciativa) e [monta um feed](#feed). A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](#memória-e-personalidade). Vem ligado: para desligar, use o botão em **Ajustes** › **Conexões**. Aí o chat fica como acima.
 
 Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Application Support/AgenteProativo` se ele não existir. Todos são opcionais:
 
@@ -106,7 +106,8 @@ Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Applicatio
     "manha": "30 8 * * 1-5", "fimDoDia": "0 18 * * 1-5", "semana": "0 17 * * 5",
     "antecedenciaEmMinutos": 60, "preparacoesPorDia": 4
   },
-  "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 }
+  "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 },
+  "feed": { "horario": "0 9 * * *", "itensPorVez": 5 }
 },
 "pendencias": { "seguimentoEmDias": 3 }
 ```
@@ -173,6 +174,8 @@ O app controla o Chrome **só por um par de pipes** (`--remote-debugging-pipe`, 
 | `usar_login`     | entra no site aberto com um login de **Ajustes** › **Logins**, enviando a senha do Keychain direto no pipe |
 | `pedir_controle` | traz o Chrome para a frente e espera até 10 minutos você resolver um CAPTCHA, SMS ou pagamento             |
 
+**O que `ver_pagina` mostra.** Cada link, campo e botão aparece uma vez, com o nome que tem na tela. Em sites feitos em React ou Ember, como o LinkedIn, cartões e avisos inteiros reagem ao clique: o texto de dentro deles aparece, e o cartão só vira botão quando não há outro botão, link ou campo dentro dele. O `<label>` de um campo não aparece à parte. Caixas de marcar estilizadas, com a caixa de verdade escondida, são clicadas pelo rótulo.
+
 **Quem libera cada ação.** Qualquer endereço ou texto de campo com Vestígios (12 letras/números pessoais) pergunta num cartão em qualquer conversa. Fora isso, ter lido e-mail, agenda ou um texto suspeito não muda nada: a tabela vale para todas as conversas. Sites e cliques nunca viram molde.
 
 | Ação                                               | Como fica          |
@@ -188,6 +191,8 @@ O app controla o Chrome **só por um par de pipes** (`--remote-debugging-pipe`, 
 | `pedir_controle`                                   | cartão de controle |
 
 **Aba Logins e aviso do Keychain.** Em **Ajustes** › **Logins**, você cadastra nome, site (`https`, sem IP, porta ou endereço local), e-mail/usuário e senha. Tudo fica só no Keychain do macOS, sem cópia em arquivo. Listar os logins não lê as senhas. O Claude vê o nome, o site e o e-mail, mas **nunca a senha** — ela só sai do Keychain quando a página e o quadro do campo estão em `https` no Site exato do login (`www.` opcional), é tarjada como `••••` de qualquer resposta ou texto enviado ao revisor e nunca entra em logs ou Leituras. Em compilações sem certificado Apple Development, o macOS trata cada nova compilação como outro app e pode mostrar o aviso do Keychain no primeiro `usar_login` depois de compilar.
+
+**Login no Google.** O Google não aceita entrar numa conta pelo Chrome do assistente (Gmail, YouTube ou o botão **Continuar com o Google** de outros sites) e responde "Tente usar outro navegador". O canal de controle faz o Chrome se declarar controlado por automação, e o Google recusa o login de propósito. Para e-mails, conecte o Gmail em **Ajustes** › **Conexões**. Nos outros sites, entre com e-mail e senha de **Ajustes** › **Logins**.
 
 Os cookies com validade ("lembrar de mim") continuam no perfil em `~/Library/Application Support/AgenteProativo/navegador` depois que o app fecha. Cookies de sessão acabam quando o Chrome fecha.
 
@@ -277,9 +282,29 @@ Para não gastar a sua cota nem a sua atenção:
 
 - são até `chamadasPorDia` chamadas livres por dia (3, ajustável pelas Preferências). Depois da última, ele não pensa mais até o dia seguinte;
 - com o plano do Claude acima de `usoMaximoDoPlano`, espera ele renovar;
-- a iniciativa (Momentos e Chamada livre) e as rotinas usam o Claude uma de cada vez, dormindo até o próximo horário devido.
+- as rotinas, a iniciativa (Momentos e Chamada livre) e o [feed](#feed) usam o Claude um de cada vez, nesta ordem, dormindo até o próximo horário devido.
 
 O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. Um cron errado nos Momentos aparece como erro na aba Iniciativa e deixa os Momentos parados. Tudo fica em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
+
+### Feed
+
+O primeiro item da barra lateral é o **Feed**: notícias, achados e promoções que o assistente procura na internet com a sua cara. Nasce desligado. Ligue em **Ajustes** › **Feed** › **Montar o feed**. Ele precisa do assistente ligado e do login do ChatGPT, que faz a pesquisa.
+
+Uma vez por dia, às 9h, uma sessão do Claude lê o que sabe de você, pesquisa e põe até 5 itens no feed. Se o Mac estava dormindo ou o app fechado, ela roda ao voltar, até 3 horas depois. **Atualizar agora** monta outra leva sem tirar a do dia seguinte. Cada vez usa o seu plano do Claude e a cota do ChatGPT: com o plano acima de `usoMaximoDoPlano`, ela espera, dentro das mesmas 3 horas.
+
+| Em cada item | O que acontece |
+| --- | --- |
+| **Me interessa** e **Não me interessa** | ensinam o feed. Tocar de novo tira a reação |
+| **Abrir** | abre a página no seu navegador. Conta como um interesse mais fraco |
+| **Conversar sobre isto** | abre uma conversa que já começa com o item |
+
+**O que ele aprende.** Os temas e os tipos sobem ou descem com as suas reações, e o que é mais antigo pesa menos. Três **Não me interessa** num tema em 30 dias, sem nada a favor, tiram o tema do feed por 30 dias. A aba **Feed** mostra cada tema em alta, em baixa ou silenciado, com o motivo, e **Esquecer o que aprendeu** recomeça a conta sem apagar os itens.
+
+**O que essa sessão pode.** Só pesquisar (até 12 vezes), abrir páginas (até 15), consultar a memória, publicar itens e terminar sem nada. Ela não tem e-mail, agenda, pendências, diário, Terminal, arquivos nem o Chrome do assistente, e não compra nem assina nada. As páginas passam pelas mesmas travas e pelo [revisor](#revisor): o que numa conversa viraria um cartão, ali é não.
+
+**O que entra.** O Claude propõe, e o app confere em código. Só entra um item cujo link apareceu nas pesquisas ou nas páginas daquela sessão, e uma promoção só com a página dela aberta. Ficam de fora os links de um texto que parecia dar ordens ao assistente, os repetidos e os temas silenciados. O preço de uma promoção vem com a hora em que a página foi lida: confira antes de comprar.
+
+`horario` é um cron de 5 campos, e `itensPorVez` vai de 1 a 10. Um cron errado aparece como erro na aba Feed e deixa o feed parado, sem afetar o resto. Os itens ficam em `conhecimento/feed.json`, que só você lê e o assistente não alcança. Saem depois de 90 dias, ou de um ano se você marcou **Me interessa**.
 
 ### Permissões
 
@@ -304,7 +329,7 @@ O revisor lê só as suas mensagens, nunca as respostas do Claude nem o que ele 
 | Para o Google (Gemini Decisions) | O quê                                                                                                                                                                     |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | a ação                           | o comando, o arquivo ou o endereço da página, com `~` no lugar da sua pasta pessoal, sem o comentário do fim e sem segredos                                               |
-| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou. Na iniciativa e nas rotinas que ela sugeriu, uma frase fixa do app |
+| a intenção                       | as suas mensagens desta conversa, das mais novas para as mais antigas, até 2.000 caracteres, sem segredos. Numa rotina, o pedido que a criou. Na iniciativa, nas rotinas que ela sugeriu e no feed, uma frase fixa do app |
 | o que chega da internet          | o texto da página ou os resultados da busca, até 30.000 caracteres, com o endereço                                                                                        |
 | uma rotina nova                  | o tipo, o título, o texto, o horário e a data de hoje. Numa conversa que leu e-mail ou agenda, só o tipo, o horário e a data de hoje                                   |
 | uma mudança na agenda            | criar, mudar ou apagar, o horário do evento e o que muda nele (título, local, notas), sem o texto de nenhum deles                                                         |
@@ -335,6 +360,7 @@ Depois de mudar o `config.json`, reabra o app.
 | O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o assistente                                                           |
 | A iniciativa e os momentos   | cada Momento e a Chamada livre têm seu próprio botão em **Ajustes** › **Iniciativa**                                         |
 | O aprendizado das reações    | **Esquecer o que aprendeu**, em **Ajustes** › **Iniciativa**                                                                 |
+| O feed                       | **Montar o feed**, em **Ajustes** › **Feed**. Os itens e as reações ficam guardados. Para ele esquecer os seus gostos, **Esquecer o que aprendeu** |
 | O acompanhamento de pendências | **Acompanhar pendências**, em **Ajustes** › **Pendências**                                                                 |
 | Uma rotina                   | **Pausar** ou **Apagar**, em **Ajustes** › **Rotinas**                                                                       |
 | O que ele faz sem perguntar  | **Esquecer tudo**, em **Ajustes** › **Permissões**. O que o revisor achar seguro ainda passa: sem a chave do Gemini, nem isso |
@@ -350,14 +376,14 @@ Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os
 
 | Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto, pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nos Momentos, na Chamada livre, no Consolidador e no Lapidador |
-| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos e na iniciativa), para o [revisor](#revisor) (incluindo cada Site novo e os rótulos de cada Botão clicado, sem valores de campos), o texto que chega da internet — **inclusive o texto das páginas lidas por `ver_pagina` no Chrome do assistente, mesmo em sites logados** — e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe senhas, `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
-| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências | com o login do ChatGPT                                                               |
+| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto, pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados. No feed, `SOUL.md`, `MEMORIA.md`, os títulos dos itens recentes, as suas reações e o que ele aprendeu com elas | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nos Momentos, na Chamada livre, no feed, no Consolidador e no Lapidador |
+| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos, na iniciativa e no feed), para o [revisor](#revisor) (incluindo cada Site novo e os rótulos de cada Botão clicado, sem valores de campos), o texto que chega da internet — **inclusive o texto das páginas lidas por `ver_pagina` no Chrome do assistente, mesmo em sites logados** — e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe senhas, `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, preferências nem as reações e o aprendizado do feed | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
+| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. No feed, só o texto das pesquisas. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, preferências nem as reações e o aprendizado do feed | com o login do ChatGPT                                                               |
 | O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login no `abrir_pagina`; no Chrome do assistente, o que você ou o assistente abrir e preencher com os cookies do perfil próprio | quando ele abre uma página ou usa o Chrome do assistente                             |
 | GitHub                       | os branches e os PRs das tarefas, e leitura de status de PRs e revisões pedidas pelo Vigia                                                                                             | quando uma tarefa termina com mudanças ou o Vigia confere pendências                 |
 | Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
 
-O índice, o Vigia, a triagem, o aprendizado rápido do perfil, as preferências e os lembretes rodam no próprio Mac.
+O índice, o Vigia, a triagem, o aprendizado rápido do perfil, as preferências, a conta dos interesses do feed e os lembretes rodam no próprio Mac.
 
 ## Subagentes
 
@@ -467,7 +493,9 @@ Para a agenda, basta permitir. Para cada conta do Gmail, crie antes um acesso s�
 4. Aceite a política do Google, continue e clique em **Baixar o JSON** antes de fechar a janela: a chave não aparece de novo.
 5. No app, em **Ajustes** › **Conexões** › **Escolher o JSON…**, escolha o arquivo e aprove no navegador. A permissão pedida é só de leitura. Depois, apague o JSON: a chave fica no Keychain.
 
-A primeira carga vai aos poucos, até 150 conversas por conferência. O que você apaga no Gmail sai do índice em até um dia. Anexos não são lidos. De cada mensagem saem a citação da anterior, a assinatura, os endereços completos dos links e os códigos de verificação.
+Entram os e-mails da semana anterior à conexão e todos os que chegarem depois, sem prazo. Numa conversa mais antiga que recebe resposta, entram só as mensagens desse período. A primeira carga vai aos poucos, até 150 conversas por conferência. O que você apaga no Gmail sai do índice em até um dia. Anexos não são lidos. De cada mensagem saem a citação da anterior, a assinatura, os endereços completos dos links e os códigos de verificação.
+
+Se a leitura de uma conta falhar, por exemplo pelo limite diário do Google ou porque o Keychain não liberou o acesso, o motivo aparece embaixo dela em **Ajustes** › **Conexões**, com **Conectar de novo**. O que já estava no índice fica.
 
 **Desconectar** apaga os e-mails do índice e revoga o acesso no Google.
 
@@ -535,7 +563,7 @@ Os assistentes apagam conversas antigas, e o índice as mantém. Por isso, apaga
 
 ## Limites do plano
 
-O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Os alertas e as pesquisas agendados também esperam. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente e, com o assistente, uma por mudança nova, por página, por texto da internet e por rotina criada.
+O agente e você dividem a mesma cota. Ele não começa tarefa se alguma janela passou de `usoMaximoDoPlano` (60%) e espera ela renovar. Também recusa rodar se o Claude Code estiver usando chave de API, para não gerar cobrança por token. Os subagentes seguem as mesmas regras, cada um no seu plano. Os alertas, as pesquisas agendadas e o feed também esperam. O chat também exige a assinatura, mas só para quando o plano acaba. Só o Gemini é cobrado por uso: uma pergunta curta por subagente e, com o assistente, uma por mudança nova, por página, por texto da internet e por rotina criada.
 
 ## Estrutura
 
