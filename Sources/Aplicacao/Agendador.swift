@@ -8,6 +8,55 @@ public protocol ArquivoDeRotinas: Sendable {
     func salvar(_ rotinas: [Rotina]) throws
 }
 
+/// Um débito ou reserva no registro global das últimas 24 horas (Req 9.11, 9.14).
+public struct RegistroDeConsumoGlobal: Codable, Hashable, Sendable {
+    public enum Situacao: String, Codable, Sendable { case reservada, debitada }
+
+    public let id: UUID
+    public var situacao: Situacao
+    public var quando: Date
+
+    public init(id: UUID, situacao: Situacao, quando: Date) {
+        self.id = id
+        self.situacao = situacao
+        self.quando = quando
+    }
+}
+
+public struct ConsumoGlobal24h: Codable, Hashable, Sendable {
+    public var migrado: Bool
+    public var registros: [RegistroDeConsumoGlobal]
+
+    public init(migrado: Bool = false, registros: [RegistroDeConsumoGlobal] = []) {
+        self.migrado = migrado
+        self.registros = registros
+    }
+
+    public mutating func podar(em agora: Date) {
+        registros.removeAll { item in
+            // Reservas em curso são mantidas até reconciliação explícita; débitos vencem após 24h.
+            item.situacao == .debitada && !(0..<86_400).contains(agora.timeIntervalSince(item.quando))
+        }
+    }
+
+    public func ativos(em agora: Date) -> [RegistroDeConsumoGlobal] {
+        registros.filter { item in
+            item.situacao == .reservada || (0..<86_400).contains(agora.timeIntervalSince(item.quando))
+        }
+    }
+}
+
+public protocol ArquivoDeConsumoGlobal: Sendable {
+    func carregar() throws -> ConsumoGlobal24h?
+    func salvar(_ consumo: ConsumoGlobal24h) throws
+}
+
+public enum ResultadoDaReservaGlobal: Hashable, Sendable {
+    case reservada
+    case semVaga(proxima: Date)
+    case indisponivel(String)
+}
+
 /// O que o Claude pediu para agendar, ainda sem conferir.
 public struct PedidoDeRotina: Hashable, Sendable {
     public var tipo: Rotina.Tipo
@@ -16,38 +65,49 @@ public struct PedidoDeRotina: Hashable, Sendable {
     public var cron: String
     public var umaVez: Bool
     public var fim: Date?
+    /// Quando começa a reunião acompanhada.
+    public var acabaEm: Date?
 
-    public init(tipo: Rotina.Tipo = .lembrete, titulo: String, objetivo: String, cron: String, umaVez: Bool, fim: Date? = nil) {
+    public init(
+        tipo: Rotina.Tipo = .lembrete, titulo: String, objetivo: String, cron: String, umaVez: Bool, fim: Date? = nil, acabaEm: Date? = nil
+    ) {
         self.tipo = tipo
         self.titulo = titulo
         self.objetivo = objetivo
         self.cron = cron
         self.umaVez = umaVez
         self.fim = fim
+        self.acabaEm = acabaEm
     }
 }
 
-/// Guarda as rotinas e roda as que venceram. Quem o acorda é o app, em dois ciclos: `rodar` cuida dos lembretes e
-/// `trabalhar`, do que usa o Claude. Uma pesquisa pode levar minutos, e um lembrete não espera por ela.
+/// Guarda as rotinas e roda as que venceram. Quem o acorda é o app, em três ciclos: `rodar` cuida dos lembretes,
+/// `trabalhar`, do que usa o Claude, e `verificar`, dos Acompanhamentos em código.
 public actor Agendador {
     /// De quanto em quanto tempo ele confere, mesmo sem nada marcado: o relógio e o fuso do Mac podem mudar.
     public static let espera: TimeInterval = 60
     /// Uma notificação mais atrasada que isto diz para quando era.
     static let atraso: TimeInterval = 300
+    /// Por quanto tempo tentar reler a agenda depois da hora marcada da reunião.
+    static let esperaPelaReuniao: TimeInterval = 3_600
     /// Quanto esperar pelo plano quando ninguém diz quando ele renova.
     static let esperaPeloPlano: TimeInterval = 3_600
 
     private let arquivo: any ArquivoDeRotinas
-    private let limites: LimitesDasRotinas
+    private let arquivoDeConsumo: (any ArquivoDeConsumoGlobal)?
+    public let limites: LimitesDasRotinas
     private let notificar: @Sendable (_ titulo: String, _ texto: String) async -> Bool
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
     /// Nulas até a primeira leitura que der certo.
     private var rotinas: [Rotina]?
-    /// Quando o Claude foi usado, inclusive por rotinas que já não existem.
-    private var execucoes: [Date] = []
+    /// Registro global de consumo em 24h (migrado uma vez das rotinas legadas).
+    private var consumo: ConsumoGlobal24h?
+    private var erroNoConsumo: String?
     /// As que encontraram o plano no teto. Só na memória: ao reabrir o app, não custa conferir de novo.
     private var adiadas: [Rotina.ID: Date] = [:]
+    /// Data mínima até quando o plano está adiado globalmente (para análises e sessões).
+    private var planoAdiadoAte: Date?
 
     /// As rotinas a cada mudança, para a aba Rotinas.
     public nonisolated let mudancas: AsyncStream<[Rotina]>
@@ -55,11 +115,14 @@ public actor Agendador {
 
     /// `notificar` devolve falso quando o Mac não deixa: as notificações do app estão desligadas.
     public init(
-        arquivo: any ArquivoDeRotinas, limites: LimitesDasRotinas = LimitesDasRotinas(),
+        arquivo: any ArquivoDeRotinas,
+        arquivoDeConsumo: (any ArquivoDeConsumoGlobal)? = nil,
+        limites: LimitesDasRotinas = LimitesDasRotinas(),
         notificar: @escaping @Sendable (_ titulo: String, _ texto: String) async -> Bool,
         agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
     ) {
         self.arquivo = arquivo
+        self.arquivoDeConsumo = arquivoDeConsumo
         self.limites = limites
         self.notificar = notificar
         self.agora = agora
@@ -73,9 +136,52 @@ public actor Agendador {
         if let rotinas { return rotinas }
         let lidas = try arquivo.carregar()
         rotinas = lidas
-        execucoes = lidas.flatMap { $0.execucoes ?? [] }
+        carregarEMigrarConsumo(com: lidas)
         avisar.yield(lidas)
         return lidas
+    }
+
+    private func carregarEMigrarConsumo(com lidas: [Rotina]) {
+        guard consumo == nil else { return }
+        if let arquivoDeConsumo {
+            do {
+                if var existente = try arquivoDeConsumo.carregar() {
+                    if !existente.migrado {
+                        migrarLegadas(lidas, em: &existente)
+                        try arquivoDeConsumo.salvar(existente)
+                    }
+                    consumo = existente
+                    erroNoConsumo = nil
+                } else {
+                    var novo = ConsumoGlobal24h(migrado: false, registros: [])
+                    migrarLegadas(lidas, em: &novo)
+                    try arquivoDeConsumo.salvar(novo)
+                    consumo = novo
+                    erroNoConsumo = nil
+                }
+            } catch {
+                // Um arquivo ilegível NÃO equivale a saldo livre (Req 9.14).
+                consumo = nil
+                erroNoConsumo = "Não consegui ler o consumo global de 24h: \(error)"
+            }
+        } else {
+            var emMemoria = ConsumoGlobal24h(migrado: false, registros: [])
+            migrarLegadas(lidas, em: &emMemoria)
+            consumo = emMemoria
+            erroNoConsumo = nil
+        }
+    }
+
+    private func migrarLegadas(_ lidas: [Rotina], em registro: inout ConsumoGlobal24h) {
+        let agoraAtual = agora()
+        // Preserva multiplicidade de execuções legadas (uma entrada por timestamp).
+        for rotina in lidas {
+            for data in (rotina.execucoes ?? []) where (0..<86_400).contains(agoraAtual.timeIntervalSince(data)) {
+                registro.registros.append(RegistroDeConsumoGlobal(id: UUID(), situacao: .debitada, quando: data))
+            }
+        }
+        registro.migrado = true
+        registro.podar(em: agoraAtual)
     }
 
     private func gravar(_ novas: [Rotina]) throws {
@@ -84,13 +190,182 @@ public actor Agendador {
         avisar.yield(novas)
     }
 
+    // MARK: Consumo global 24h (Req 9.11, 9.14)
+
+    public func reservasAtivas() -> [RegistroDeConsumoGlobal] {
+        consumo?.registros.filter { $0.situacao == .reservada } ?? []
+    }
+
+    public func consumoAtual(em data: Date? = nil) -> Int? {
+        if rotinas == nil { _ = try? ler() }
+        guard let c = consumo else { return nil }
+        return c.ativos(em: data ?? agora()).count
+    }
+
+    public func motivoDoPlanoAdiado(em data: Date? = nil) -> Date? {
+        let ref = data ?? agora()
+        guard let ate = planoAdiadoAte, ate > ref else {
+            planoAdiadoAte = nil
+            return nil
+        }
+        return ate
+    }
+
+    public func registrarPlanoNoTeto(ate: Date?) {
+        let ref = agora()
+        planoAdiadoAte = ate.flatMap { $0 > ref ? $0 : nil } ?? ref.addingTimeInterval(Self.esperaPeloPlano)
+    }
+
+    /// Serializa a última vaga para todas as sessões sujeitas ao teto global de 24h por ID estável.
+    public func reservarVaga(id: UUID, em data: Date? = nil) -> ResultadoDaReservaGlobal {
+        let ref = data ?? agora()
+        if rotinas == nil {
+            do { _ = try ler() } catch { return .indisponivel("Cadastro de rotinas indisponível: \(error)") }
+        }
+        guard var atual = consumo else {
+            return .indisponivel(erroNoConsumo ?? "Registro de consumo indisponível.")
+        }
+        atual.podar(em: ref)
+        // Idempotente por ID estável: nunca cobra duas vezes o mesmo ID.
+        if atual.registros.contains(where: { $0.id == id }) {
+            return .reservada
+        }
+        let ativos = atual.ativos(em: ref)
+        if ativos.count >= limites.execucoesPorDia {
+            let primeira = ativos.map(\.quando).min() ?? ref
+            return .semVaga(proxima: primeira.addingTimeInterval(86_400))
+        }
+        atual.registros.append(RegistroDeConsumoGlobal(id: id, situacao: .reservada, quando: ref))
+        do {
+            if let arquivoDeConsumo { try arquivoDeConsumo.salvar(atual) }
+            consumo = atual
+            return .reservada
+        } catch {
+            return .indisponivel("Não consegui persistir a reserva global: \(error)")
+        }
+    }
+
+    /// Converte uma reserva em débito com hora de início (nunca duplica o mesmo ID).
+    public func confirmarInicio(id: UUID, em data: Date? = nil) throws {
+        let ref = data ?? agora()
+        guard var atual = consumo else {
+            throw Rotina.Invalida(erroNoConsumo ?? "Registro de consumo indisponível.")
+        }
+        atual.podar(em: ref)
+        if let idx = atual.registros.firstIndex(where: { $0.id == id }) {
+            if atual.registros[idx].situacao == .debitada { return }
+            atual.registros[idx].situacao = .debitada
+            atual.registros[idx].quando = ref
+        } else {
+            atual.registros.append(RegistroDeConsumoGlobal(id: id, situacao: .debitada, quando: ref))
+        }
+        if let arquivoDeConsumo { try arquivoDeConsumo.salvar(atual) }
+        consumo = atual
+    }
+
+    /// Libera uma reserva somente quando está confirmado que a sessão não iniciou.
+    public func liberarReserva(id: UUID) {
+        guard var atual = consumo else { return }
+        guard let idx = atual.registros.firstIndex(where: { $0.id == id && $0.situacao == .reservada }) else { return }
+        atual.registros.remove(at: idx)
+        if let arquivoDeConsumo {
+            guard (try? arquivoDeConsumo.salvar(atual)) != nil else { return }
+        }
+        consumo = atual
+    }
+
+    /// Reconcilia reservas pendentes no reinício: sem confirmação de não-início, converte conservadoramente em débito.
+    public func reconciliarReservas(confirmadasSemInicio: Set<UUID>) {
+        let ref = agora()
+        guard var atual = consumo else { return }
+        var mudou = false
+        var novos: [RegistroDeConsumoGlobal] = []
+        for var reg in atual.registros {
+            if reg.situacao == .reservada {
+                if confirmadasSemInicio.contains(reg.id) {
+                    mudou = true
+                    continue
+                } else {
+                    reg.situacao = .debitada
+                    mudou = true
+                }
+            }
+            novos.append(reg)
+        }
+        atual.registros = novos
+        atual.podar(em: ref)
+        if mudou {
+            if let arquivoDeConsumo { _ = try? arquivoDeConsumo.salvar(atual) }
+            consumo = atual
+        }
+    }
+
+    // MARK: Reconciliação de acompanhamentos (Req 11.5–11.7)
+
+    /// Reconcilia `rotinas.json` e os arquivos de monitor no `Acompanhador` antes dos ciclos.
+    public func reconciliarAcompanhamentos(com acompanhador: Acompanhador) async {
+        do {
+            let lidas = try ler()
+            let ids = Set(lidas.filter { $0.tipo == .acompanhamento }.map(\.id))
+            await acompanhador.reconciliar(idsValidos: ids, cadastroLegivel: true)
+            await acompanhador.reconciliarNotificacoesIncertas()
+        } catch {
+            // Cadastro indisponível suspende ciclos sem apagar nenhum arquivo.
+            await acompanhador.reconciliar(idsValidos: [], cadastroLegivel: false)
+        }
+    }
+
+    /// Cria monitor no arquivo primeiro, depois cadastra a rotina; se o cadastro falhar, limpa o arquivo órfão (Req 11.7).
+    public func criarAcompanhamento(
+        _ rotina: Rotina, alvo: AlvoDeAcompanhamento, criterio: Criterio,
+        pedeAnalise: Bool = false, no acompanhador: Acompanhador
+    ) async throws -> PreviaDeCriacao {
+        guard rotina.tipo == .acompanhamento else {
+            throw Rotina.Invalida("Tipo de rotina precisa ser acompanhamento.")
+        }
+        let atuais = try ler()
+        var nova = rotina
+        nova.valer(em: agora())
+        try nova.conferir(limites, em: agora(), fuso: fuso())
+        try caber(em: atuais)
+
+        let previa = try await acompanhador.criar(nova.id, alvo: alvo, criterio: criterio, pedeAnalise: pedeAnalise)
+        do {
+            // O cartão pode ter esperado, e a reunião, mudado de horário.
+            if let inicio = previa.leitura.inicioDaReuniao { nova.acabar(em: inicio) }
+            try criar(nova)
+            return previa
+        } catch {
+            await acompanhador.apagar(nova.id)
+            throw error
+        }
+    }
+
+    /// Remove do cadastro de forma durável ANTES de limpar o arquivo do monitor (Req 11.6).
+    @discardableResult
+    public func apagarAcompanhamento(_ id: Rotina.ID, no acompanhador: Acompanhador) async throws -> Bool {
+        let removeu = try apagar(id)
+        await acompanhador.apagar(id)
+        return removeu
+    }
+
+    public func pausarAcompanhamento(_ id: Rotina.ID, no acompanhador: Acompanhador) async throws {
+        try pausar(id)
+        await acompanhador.pausar(id)
+    }
+
+    public func retomarAcompanhamento(_ id: Rotina.ID, no acompanhador: Acompanhador) async throws {
+        try retomar(id)
+        await acompanhador.retomar(id)
+    }
+
     // MARK: Criar
 
     /// Lança com o motivo quando o horário ou os limites não deixam.
     public func montar(_ pedido: PedidoDeRotina, suas: String, origem: Rotina.Origem, leuPessoal: Bool = false) throws -> Rotina {
         let rotina = try Rotina(
             tipo: pedido.tipo, titulo: pedido.titulo, objetivo: pedido.objetivo, cron: ExpressaoCron(pedido.cron), umaVez: pedido.umaVez,
-            pedido: suas, origem: origem, fim: pedido.fim, leuPessoal: leuPessoal, criada: agora()
+            pedido: suas, origem: origem, fim: pedido.fim, acabaEm: pedido.acabaEm, leuPessoal: leuPessoal, criada: agora()
         )
         try rotina.conferir(limites, em: agora(), fuso: fuso())
         try caber(em: ler())
@@ -151,16 +426,17 @@ public actor Agendador {
     @discardableResult
     public func rodar() async -> Date {
         let agora = agora()
-        for rotina in vencendo(comClaude: false) {
-            // Relida a cada volta: você pode ter mexido nela enquanto a anterior notificava.
+        for rotina in vencendoLembretes() {
             guard let rotina = achar(rotina.id) else { continue }
             if let marcada = marcada(rotina, em: agora) { await lembrar(rotina, marcada: marcada, em: agora) }
             await expirar(rotina.id, em: agora)
         }
-        return voltar(comClaude: false, em: agora)
+        return voltar(vencendoLembretes(), em: agora)
     }
 
-    private func vencendo(comClaude: Bool) -> [Rotina] { ((try? ler()) ?? []).filter { $0.tipo.usaOClaude == comClaude } }
+    private func vencendoLembretes() -> [Rotina] { ((try? ler()) ?? []).filter { $0.tipo == .lembrete } }
+    private func vencendoComClaude() -> [Rotina] { ((try? ler()) ?? []).filter { $0.tipo.usaOClaude } }
+    private func vencendoAcompanhamentos() -> [Rotina] { ((try? ler()) ?? []).filter { $0.tipo == .acompanhamento } }
     private func achar(_ id: Rotina.ID) -> Rotina? { rotinas?.first { $0.id == id } }
 
     /// Para quando era, se já passou da hora.
@@ -169,13 +445,12 @@ public actor Agendador {
         return marcada
     }
 
-    private func voltar(comClaude: Bool, em agora: Date) -> Date {
-        let proximas = vencendo(comClaude: comClaude).filter(\.ativa).compactMap { $0.proxima(limites, fuso: fuso()) }.filter { $0 > agora }
+    private func voltar(_ grupo: [Rotina], em agora: Date) -> Date {
+        let proximas = grupo.filter(\.ativa).compactMap { $0.proxima(limites, fuso: fuso()) }.filter { $0 > agora }
         return min(proximas.min() ?? .distantFuture, agora.addingTimeInterval(Self.espera))
     }
 
     private func lembrar(_ rotina: Rotina, marcada: Date, em agora: Date) async {
-        // Marcada antes de notificar, e na memória mesmo sem conseguir gravar: senão ela repetiria a cada volta.
         guard mudar(rotina.id, { $0.comecar(em: agora) }) else { return }
         var partes = rotina.objetivo.isEmpty ? [] : [rotina.objetivo]
         if agora.timeIntervalSince(marcada) > Self.atraso { partes.append("Era para \(Rotina.quando(marcada, agora: agora, fuso: fuso())).") }
@@ -187,19 +462,82 @@ public actor Agendador {
         }
     }
 
+    // MARK: Acompanhamentos (ciclo próprio, sem Claude — Req 7.1, 8.1, 8.2, 8.10, 8.13)
+
+    /// Roda uma Verificação por Acompanhamento vencido, uma de cada vez, fora do Teto de execuções.
+    @discardableResult
+    public func verificar(
+        acompanhar: @Sendable (Rotina, Date) async -> ResultadoDaVerificacao,
+        entregar: @Sendable (Entrega, Rotina) async -> Void
+    ) async -> Date {
+        for rotina in vencendoAcompanhamentos() {
+            guard !Task.isCancelled else { break }
+            let agoraAtual = agora()
+            guard let rotina = achar(rotina.id) else { continue }
+            // Req 8.13: se a validade acabou durante uma espera, encerra sem começar outra verificação. A hora da reunião pede uma
+            // última, porque ela pode ter sido adiada.
+            let chegouAReuniao = rotina.chegouAReuniao(em: agoraAtual)
+            if !chegouAReuniao, let expira = rotina.expira(limites), expira <= agoraAtual {
+                await expirar(rotina.id, em: agoraAtual)
+                continue
+            }
+            guard let marcada = marcada(rotina, em: agoraAtual) ?? (chegouAReuniao ? rotina.acabaEm : nil) else { continue }
+
+            // Marca início da verificação sem contar no teto do Claude (usaOClaude == false).
+            let antes = rotina
+            let resultado = await acompanhar(rotina, marcada)
+            if chegouAReuniao, !resultado.encerrado, resultado.inicioDaReuniao == nil {
+                // Não deu para saber se ela mudou. Tenta por mais um tempo antes de encerrar.
+                if let acabaEm = rotina.acabaEm, agora().timeIntervalSince(acabaEm) >= Self.esperaPelaReuniao {
+                    await expirar(rotina.id, em: agora())
+                }
+                continue
+            }
+            if resultado.recusada != nil {
+                // Em Espera da Fonte ou backoff, não desloca a cadência nem marca erro extra.
+                continue
+            }
+            if resultado.descartada || resultado.erroDeGravacao != nil {
+                continue
+            }
+            if mudar(rotina.id, { r in
+                r.comecar(em: agoraAtual)
+                if let inicio = resultado.inicioDaReuniao { r.acabar(em: inicio) }
+                if resultado.encerrado { r.encerrar() }
+                r.terminar(aviso: resultado.entregas.last?.textoParaDespacho, falha: nil)
+            }) {
+                // Se a entrega já está pronta (sem Análise), despacha imediatamente.
+                if let atualizada = achar(rotina.id) {
+                    for entrega in resultado.entregas where entrega.estado == .pronta {
+                        await entregar(entrega, atualizada)
+                    }
+                }
+            } else {
+                _ = antes
+            }
+            await expirar(rotina.id, em: agora())
+        }
+        return voltar(vencendoAcompanhamentos(), em: agora())
+    }
+
+    /// Depois de um "Executar agora": o alvo pode ter acabado, e a reunião, mudado de horário.
+    public func anotar(_ resultado: ResultadoDaVerificacao, em id: Rotina.ID) {
+        guard resultado.encerrado || resultado.inicioDaReuniao != nil else { return }
+        mudar(id) { rotina in
+            if let inicio = resultado.inicioDaReuniao { rotina.acabar(em: inicio) }
+            if resultado.encerrado { rotina.encerrar() }
+        }
+    }
+
     // MARK: Alertas e pesquisas
 
     /// Roda, uma de cada vez, as que usam o Claude, e diz quando voltar, como `rodar`.
-    ///
-    /// `preparar` é o `ExecutorDeRotina`. `entregar` põe o aviso na conversa e notifica: devolve falso quando a notificação
-    /// não saiu, e lança quando nem a conversa deu para gravar.
     @discardableResult
     public func trabalhar(
         preparar: @Sendable (Rotina) async throws -> Desfecho, entregar: @Sendable (Aviso, Rotina) async throws -> Bool
     ) async -> Date {
-        for rotina in vencendo(comClaude: true) {
+        for rotina in vencendoComClaude() {
             guard !Task.isCancelled else { break }
-            // Cada uma pode levar minutos: a hora e a rotina são as de agora.
             let agora = agora()
             guard let rotina = achar(rotina.id) else { continue }
             if marcada(rotina, em: agora) != nil {
@@ -211,7 +549,7 @@ public actor Agendador {
             }
             await expirar(rotina.id, em: self.agora())
         }
-        return voltar(comClaude: true, em: agora())
+        return voltar(vencendoComClaude(), em: agora())
     }
 
     /// Por que uma rotina que está na hora ainda não pode rodar.
@@ -220,23 +558,48 @@ public actor Agendador {
             guard ate <= agora else { return "O plano está no teto. Ela roda \(Rotina.quando(ate, agora: agora, fuso: fuso()))." }
             adiadas[rotina.id] = nil
         }
-        execucoes.removeAll { !(0..<86_400).contains(agora.timeIntervalSince($0)) }
-        guard execucoes.count >= limites.execucoesPorDia, let primeira = execucoes.min() else { return nil }
+        if let erroNoConsumo { return erroNoConsumo }
+        guard var atual = consumo else { return "Registro de consumo indisponível." }
+        atual.podar(em: agora)
+        consumo = atual
+        let ativos = atual.ativos(em: agora)
+        guard ativos.count >= limites.execucoesPorDia, let primeira = ativos.map(\.quando).min() else { return nil }
         let vaga = Rotina.quando(primeira.addingTimeInterval(86_400), agora: agora, fuso: fuso())
-        return "As rotinas já rodaram \(execucoes.count) vezes em 24 horas, que é o máximo. Ela roda \(vaga)."
+        return "As rotinas já rodaram \(ativos.count) vezes em 24 horas, que é o máximo. Ela roda \(vaga)."
     }
 
     private func executar(
         _ rotina: Rotina, em agora: Date, _ preparar: @Sendable (Rotina) async throws -> Desfecho,
         _ entregar: @Sendable (Aviso, Rotina) async throws -> Bool
     ) async {
-        guard mudar(rotina.id, { $0.comecar(em: agora) }) else { return }
-        execucoes.append(agora)
+        let reservaID = UUID()
+        switch reservarVaga(id: reservaID, em: agora) {
+        case .reservada: break
+        case .semVaga(let proxima):
+            let vaga = Rotina.quando(proxima, agora: agora, fuso: fuso())
+            mudar(rotina.id) { $0.esperar("As rotinas já rodaram \(limites.execucoesPorDia) vezes em 24 horas, que é o máximo. Ela roda \(vaga).") }
+            return
+        case .indisponivel(let motivo):
+            mudar(rotina.id) { $0.esperar(motivo) }
+            return
+        }
+
+        guard mudar(rotina.id, { $0.comecar(em: agora) }) else {
+            liberarReserva(id: reservaID)
+            return
+        }
+        do {
+            try confirmarInicio(id: reservaID, em: agora)
+        } catch {
+            liberarReserva(id: reservaID)
+            mudar(rotina.id) { $0.voltar(a: rotina, falha: "\(error)", conta: false) }
+            return
+        }
+
         do {
             switch try await preparar(rotina) {
             case .nada(let motivo): concluir(rotina.id) { $0.terminar(aviso: nil, motivo: motivo, falha: nil) }
             case .aviso(let aviso):
-                // Apagada no meio, ela não avisa mais.
                 guard let atual = achar(rotina.id) else { return }
                 let notificou = try await entregar(aviso, atual)
                 concluir(rotina.id) {
@@ -247,15 +610,14 @@ public actor Agendador {
                 }
             }
         } catch is CancellationError {
-            adiar(rotina, motivo: rotina.falha)
+            adiar(rotina, reservaID: reservaID, motivo: rotina.falha)
         } catch ErroDoMotor.limiteDoPlano(let ate) {
-            adiar(rotina, ate: ate)
+            registrarPlanoNoTeto(ate: ate)
+            adiar(rotina, reservaID: reservaID, ate: ate)
         } catch let erro as PesquisaSemCota {
-            adiar(rotina, ate: erro.ate, conta: true)
+            adiar(rotina, reservaID: reservaID, ate: erro.ate, conta: true)
         } catch {
             let motivo = "\(error)"
-            // Uma falha passageira só fica na lista. Você precisa saber da que não vai ter outra vez e, uma vez só, da que
-            // depende de você e para todas.
             var soVoceResolve = false
             if case ErroDoMotor.precisaDeVoce = error { soVoceResolve = !([rotina] + (rotinas ?? [])).contains { $0.falha == motivo } }
             mudar(rotina.id) { $0.terminar(aviso: nil, falha: motivo) }
@@ -263,15 +625,19 @@ public actor Agendador {
         }
     }
 
-    private func adiar(_ rotina: Rotina, ate: Date?, conta: Bool = false) {
+    private func adiar(_ rotina: Rotina, reservaID: UUID, ate: Date?, conta: Bool = false) {
         let agora = agora()
         adiadas[rotina.id] = ate.flatMap { $0 > agora ? $0 : nil } ?? agora.addingTimeInterval(Self.esperaPeloPlano)
-        adiar(rotina, motivo: espera(rotina, em: agora), conta: conta)
+        adiar(rotina, reservaID: reservaID, motivo: espera(rotina, em: agora), conta: conta)
     }
 
     /// Ela volta a estar na hora. `conta` quando o Claude já foi usado, e aí vale para o teto do dia.
-    private func adiar(_ rotina: Rotina, motivo: String?, conta: Bool = false) {
-        if !conta, !execucoes.isEmpty { execucoes.removeLast() }
+    private func adiar(_ rotina: Rotina, reservaID: UUID, motivo: String?, conta: Bool = false) {
+        if !conta, var atual = consumo {
+            atual.registros.removeAll { $0.id == reservaID }
+            if let arquivoDeConsumo { _ = try? arquivoDeConsumo.salvar(atual) }
+            consumo = atual
+        }
         mudar(rotina.id) { $0.voltar(a: rotina, falha: motivo, conta: conta) }
     }
 
@@ -286,8 +652,7 @@ public actor Agendador {
     private func expirar(_ id: Rotina.ID, em agora: Date) async {
         guard let rotina = achar(id), !rotina.encerrada, let expira = rotina.expira(limites), expira <= agora else { return }
         mudar(id) { $0.encerrar() }
-        // A data de fim foi você que escolheu, e o que está pausado não avisa. Só o que pararia sem você saber.
-        if rotina.fim == nil, !rotina.pausada {
+        if rotina.fim == nil, rotina.acabaEm == nil, !rotina.pausada {
             _ = await notificar("A rotina \"\(rotina.titulo)\" expirou", "Ela já não roda. Para continuar, renove em Ajustes › Rotinas.")
         }
     }

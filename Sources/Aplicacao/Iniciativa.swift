@@ -172,6 +172,13 @@ public actor Iniciativa {
         try gravar { $0.aprendizadoDesde = instante }
     }
 
+    /// Registra a recusa de um Padrão quando a pessoa descarta a Sugestão de rotina dele (Req 22.5).
+    public func recusarPadrao(_ chave: String) throws {
+        let limpa = chave.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !limpa.isEmpty else { return }
+        try gravar { $0.padroesSugeridos.insert(limpa) }
+    }
+
     public func preferencias() -> Preferencias {
         let atual = memoria ?? MemoriaDaIniciativa()
         return Preferencias.calcular(atual.chamadas, desde: atual.aprendizadoDesde, agora: agora(), fuso: fuso())
@@ -539,6 +546,7 @@ public actor Iniciativa {
         ajustes.temQueAvisar = (momento == .manha || momento == .fimDoDia) && !material.vazio
         ajustes.leuPessoal = material.pessoal
         ajustes.lerPendencias = fontes.pendencias
+        ajustes.padroes = material.padroes
         ajustes.agora = self.agora
         ajustes.fuso = self.fuso
         material.guardar(em: &ajustes.vestigios)

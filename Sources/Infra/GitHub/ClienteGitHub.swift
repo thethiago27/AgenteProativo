@@ -7,7 +7,31 @@ import FoundationNetworking
 public struct ErroGitHub: Error, CustomStringConvertible {
     public let status: Int
     public let mensagem: String
+    public let esperaAte: Date?
+    public let limiteAtingido: Bool
+
+    public init(status: Int, mensagem: String, esperaAte: Date? = nil, limiteAtingido: Bool = false) {
+        self.status = status
+        self.mensagem = mensagem
+        self.esperaAte = esperaAte
+        self.limiteAtingido = limiteAtingido
+    }
+
     public var description: String { "GitHub \(status): \(mensagem)" }
+}
+
+public struct RespostaCondicionalGitHub: Sendable {
+    public let status: Int
+    public let etag: String?
+    public let dados: Data
+    public let linkProxima: String?
+
+    public init(status: Int, etag: String?, dados: Data, linkProxima: String? = nil) {
+        self.status = status
+        self.etag = etag
+        self.dados = dados
+        self.linkProxima = linkProxima
+    }
 }
 
 /// Um repositório para você marcar na aba Conexões.
@@ -49,6 +73,84 @@ public struct ClienteGitHub: Sendable {
     func texto(_ caminho: String) async throws -> String { String(decoding: try await chamar("GET", caminho), as: UTF8.self) }
 
     func dados(_ caminho: String, _ consulta: [String: String] = [:]) async throws -> Data { try await chamar("GET", caminho, consulta) }
+
+    /// Lê até `maximoDeBytes` de um recurso (usado para logs de testes sob demanda sem persistência em disco).
+    public func dadosLimitados(_ caminho: String, maximoDeBytes: Int) async throws -> (dados: Data, truncado: Bool) {
+        let bruto = try await chamar("GET", caminho)
+        if bruto.count > maximoDeBytes {
+            return (Data(bruto.prefix(maximoDeBytes)), true)
+        }
+        return (bruto, false)
+    }
+
+    /// Pedido GET condicional com If-None-Match (Req 4.8–4.11). Trata 304 sem lançar erro.
+    public func obterCondicional(
+        _ caminho: String, _ consulta: [String: String] = [:], etag: String? = nil
+    ) async throws -> RespostaCondicionalGitHub {
+        var url = raiz.appendingPathComponent(caminho)
+        if !consulta.isEmpty {
+            url.append(queryItems: consulta.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) })
+        }
+        var pedido = URLRequest(url: url, timeoutInterval: 30)
+        pedido.httpMethod = "GET"
+        pedido.setValue("Bearer \(try token())", forHTTPHeaderField: "Authorization")
+        pedido.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        pedido.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        if let etag, !etag.isEmpty {
+            pedido.setValue(etag, forHTTPHeaderField: "If-None-Match")
+        }
+
+        let (dados, resposta) = try await transporte(pedido)
+        let http = resposta as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if status == 304 {
+            return RespostaCondicionalGitHub(
+                status: 304,
+                etag: http?.value(forHTTPHeaderField: "ETag") ?? etag,
+                dados: Data(),
+                linkProxima: Self.extrairProxima(http?.value(forHTTPHeaderField: "Link"))
+            )
+        }
+        guard (200..<300).contains(status) else {
+            throw Self.erro(status: status, dados: dados, http: http)
+        }
+        return RespostaCondicionalGitHub(
+            status: status,
+            etag: http?.value(forHTTPHeaderField: "ETag"),
+            dados: dados,
+            linkProxima: Self.extrairProxima(http?.value(forHTTPHeaderField: "Link"))
+        )
+    }
+
+    private static func erro(status: Int, dados: Data, http: HTTPURLResponse?) -> ErroGitHub {
+        struct Falha: Decodable { let message: String }
+        let mensagem = (try? JSONDecoder().decode(Falha.self, from: dados))?.message ?? "sem detalhe"
+        let retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
+        let remaining = http?.value(forHTTPHeaderField: "X-RateLimit-Remaining").flatMap(Int.init)
+        let reset = http?.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
+        let limite = status == 429 || (status == 403 && (remaining == 0 || retryAfter != nil || mensagem.localizedCaseInsensitiveContains("rate limit")))
+        let espera: Date? = if let retryAfter {
+            Date().addingTimeInterval(max(1, retryAfter))
+        } else if limite {
+            reset
+        } else {
+            nil
+        }
+        return ErroGitHub(status: status, mensagem: mensagem, esperaAte: espera, limiteAtingido: limite)
+    }
+
+    private static func extrairProxima(_ link: String?) -> String? {
+        guard let link else { return nil }
+        for parte in link.split(separator: ",") {
+            let pedacos = parte.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard pedacos.count >= 2, pedacos.contains("rel=\"next\"") else { continue }
+            let url = pedacos[0]
+            if url.hasPrefix("<"), url.hasSuffix(">") {
+                return String(url.dropFirst().dropLast())
+            }
+        }
+        return nil
+    }
 
     /// De quem é o token.
     public func usuario() async throws -> String {

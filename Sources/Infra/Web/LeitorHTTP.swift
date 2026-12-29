@@ -4,6 +4,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Network)
+import Network
+#endif
 #if canImport(PDFKit)
 import PDFKit
 #endif
@@ -13,24 +16,33 @@ public struct LeitorHTTP: LeitorDeCapas {
     static let maximoDeRedirecionamentos = 5
 
     private let maximoDeBytes: Int
+    /// Quantas letras da página valem. O que passar disso é cortado.
+    private let maximoDeTexto: Int
     private let prazo: TimeInterval
     /// Os IPs de um nome.
     private let resolver: @Sendable (String) async -> [String]
+    /// O Mac tem alguma rede. Sem ela, nenhum nome tem IP, e isso não diz nada sobre o site.
+    private let conectado: @Sendable () async -> Bool
 
-    public init(maximoDeBytes: Int = 5_000_000, prazo: TimeInterval = 20) {
-        self.init(maximoDeBytes: maximoDeBytes, prazo: prazo, resolver: Self.ips)
+    public init(maximoDeBytes: Int = 5_000_000, maximoDeTexto: Int = Pagina.maximo, prazo: TimeInterval = 20) {
+        self.init(maximoDeBytes: maximoDeBytes, maximoDeTexto: maximoDeTexto, prazo: prazo, resolver: Self.ips)
     }
 
-    init(maximoDeBytes: Int = 5_000_000, prazo: TimeInterval = 20, resolver: @escaping @Sendable (String) async -> [String]) {
+    init(
+        maximoDeBytes: Int = 5_000_000, maximoDeTexto: Int = Pagina.maximo, prazo: TimeInterval = 20,
+        resolver: @escaping @Sendable (String) async -> [String], conectado: @escaping @Sendable () async -> Bool = Self.temRede
+    ) {
         self.maximoDeBytes = maximoDeBytes
+        self.maximoDeTexto = maximoDeTexto
         self.prazo = prazo
         self.resolver = resolver
+        self.conectado = conectado
     }
 
     public func ler(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> (pagina: Pagina, endereco: URL) {
         let aceita = "text/html, application/xhtml+xml, application/pdf;q=0.9, text/*;q=0.9, application/json;q=0.9, */*;q=0.1"
         let (dados, tipo, final) = try await buscar(endereco, aceita: aceita, conferir: conferir)
-        return (try Self.converter(dados, tipo: tipo, endereco: final), final)
+        return (try Self.converter(dados, tipo: tipo, endereco: final, maximo: maximoDeTexto), final)
     }
 
     public func baixarImagem(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> Data {
@@ -71,7 +83,9 @@ public struct LeitorHTTP: LeitorDeCapas {
     private func conferirRede(_ url: URL) async throws {
         guard let host = url.host() else { throw FalhaNaWeb("Não entendi o endereço.") }
         let ips = await resolver(host)
-        guard !ips.isEmpty else { throw FalhaNaWeb("Não achei o site \(host).") }
+        guard !ips.isEmpty else {
+            throw await conectado() ? FalhaNaWeb("Não achei o site \(host).") : FalhaNaWeb("Sem conexão com a internet.", semInternet: true)
+        }
         guard !ips.contains(where: EnderecoDaWeb.redeLocal) else {
             throw FalhaNaWeb("\(host) aponta para a rede local ou para este Mac. Só abro páginas da internet.")
         }
@@ -99,16 +113,19 @@ public struct LeitorHTTP: LeitorDeCapas {
         } catch let erro as URLError {
             // Quem pediu desistiu: não é uma falha da página.
             if erro.code == .cancelled { throw CancellationError() }
-            throw FalhaNaWeb(erro.code == .timedOut ? "A página demorou demais para responder." : "Não consegui abrir: \(erro.localizedDescription)")
+            throw FalhaNaWeb(
+                erro.code == .timedOut ? "A página demorou demais para responder." : "Não consegui abrir: \(erro.localizedDescription)",
+                semInternet: [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(erro.code)
+            )
         }
     }
 
     // MARK: Conteúdo
 
-    static func converter(_ dados: Data, tipo: String, endereco: URL) throws -> Pagina {
+    static func converter(_ dados: Data, tipo: String, endereco: URL, maximo: Int = Pagina.maximo) throws -> Pagina {
         let partes = tipo.lowercased().split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
         let formato = partes.first ?? ""
-        if formato == "application/pdf" || dados.starts(with: Data("%PDF-".utf8)) { return try pdf(dados) }
+        if formato == "application/pdf" || dados.starts(with: Data("%PDF-".utf8)) { return try pdf(dados, maximo: maximo) }
         let declarado = partes.dropFirst().first { $0.hasPrefix("charset=") }.map { $0.dropFirst(8).trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) }
         let html = ["text/html", "application/xhtml+xml"].contains(formato)
         let texto = html || formato.isEmpty || formato.hasPrefix("text/")
@@ -118,7 +135,7 @@ public struct LeitorHTTP: LeitorDeCapas {
         guard texto, !formato.isEmpty || !dados.contains(0) else { throw FalhaNaWeb("Não leio este tipo de arquivo: \(formato.isEmpty ? "desconhecido" : formato).") }
         let conteudo = decodificar(dados, declarado: declarado ?? (html ? charsetDoHTML(dados) : nil))
         let parece = formato.isEmpty && conteudo.prefix(500).lowercased().contains("<html")
-        return html || parece ? Pagina(html: conteudo, endereco: endereco) : Pagina(texto: conteudo)
+        return html || parece ? Pagina(html: conteudo, endereco: endereco, maximo: maximo) : Pagina(texto: conteudo, maximo: maximo)
     }
 
     /// Procura `<meta charset>` no começo, como o navegador.
@@ -138,20 +155,27 @@ public struct LeitorHTTP: LeitorDeCapas {
         return String(data: dados, encoding: .utf8) ?? String(data: dados, encoding: .windowsCP1252) ?? String(decoding: dados, as: UTF8.self)
     }
 
-    private static func pdf(_ dados: Data) throws -> Pagina {
+    private static func pdf(_ dados: Data, maximo: Int) throws -> Pagina {
         #if canImport(PDFKit)
         guard let documento = PDFDocument(data: dados) else { throw FalhaNaWeb("O PDF está danificado.") }
         guard !documento.isLocked else { throw FalhaNaWeb("O PDF pede senha.") }
         var texto = ""
-        for numero in 0..<documento.pageCount where texto.count <= Pagina.maximo { texto += (documento.page(at: numero)?.string ?? "") + "\n\n" }
+        for numero in 0..<documento.pageCount where texto.count <= maximo { texto += (documento.page(at: numero)?.string ?? "") + "\n\n" }
         let titulo = documento.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
-        return Pagina(titulo: titulo, texto: texto)
+        return Pagina(titulo: titulo, texto: texto, maximo: maximo)
         #else
         throw FalhaNaWeb("Não leio PDF neste sistema.")
         #endif
     }
 
     // MARK: Rede
+
+    @Sendable private static func temRede() async -> Bool {
+        #if canImport(Network)
+        for await caminho in NWPathMonitor() { return caminho.status == .satisfied }
+        #endif
+        return true
+    }
 
     private static func ips(_ host: String) async -> [String] {
         await withCheckedContinuation { continuacao in

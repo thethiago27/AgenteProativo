@@ -21,7 +21,7 @@ public struct SugestaoGuardada: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-/// A Procedência de um Tópico, achado pela seção e pelo texto.
+/// A Procedência de um Tópico, achado pela seção e pelo texto, com identidade opcional de Lição (Req 12).
 public struct FichaDeTopico: Codable, Hashable, Sendable {
     public static let maximoDeSugestoes = 5
 
@@ -30,12 +30,24 @@ public struct FichaDeTopico: Codable, Hashable, Sendable {
     public var procedencia: Procedencia
     /// Até `maximoDeSugestoes`, as mais antigas primeiro.
     public var sugestoes: [SugestaoGuardada]
+    /// Campos de Lição (Req 12, 15). Opcionais no JSON para compatibilidade com arquivos antigos.
+    public var idDaLicao: UUID?
+    public var revisao: Int?
+    public var aplicacao: Aplicacao?
+    public var gatilho: GatilhoDaLicao?
 
-    public init(secao: String, texto: String, procedencia: Procedencia, sugestoes: [SugestaoGuardada] = []) {
+    public init(
+        secao: String, texto: String, procedencia: Procedencia, sugestoes: [SugestaoGuardada] = [],
+        idDaLicao: UUID? = nil, revisao: Int? = nil, aplicacao: Aplicacao? = nil, gatilho: GatilhoDaLicao? = nil
+    ) {
         self.secao = secao
         self.texto = texto
         self.procedencia = procedencia
         self.sugestoes = sugestoes
+        self.idDaLicao = idDaLicao
+        self.revisao = revisao
+        self.aplicacao = aplicacao
+        self.gatilho = gatilho
     }
 }
 
@@ -118,37 +130,134 @@ public struct Fichario: Codable, Hashable, Sendable {
         return Fichario(criadoEm: agora, fichas: fichas)
     }
 
+    /// Preenche `idDaLicao`, `revisao = 1` e `aplicacao = .naoClassificada` onde faltam, sem tocar no Markdown (Req 12.1, 12.6).
+    public func comIdentidadesDeLicao() -> (fichario: Fichario, mudou: Bool) {
+        var novas = fichas
+        var mudou = false
+        for indice in novas.indices {
+            if novas[indice].idDaLicao == nil {
+                novas[indice].idDaLicao = UUID()
+                mudou = true
+            }
+            if novas[indice].revisao == nil {
+                novas[indice].revisao = 1
+                mudou = true
+            }
+            if novas[indice].aplicacao == nil {
+                novas[indice].aplicacao = .naoClassificada
+                mudou = true
+            }
+        }
+        return (Fichario(criadoEm: criadoEm, fichas: novas), mudou)
+    }
+
     // MARK: Edição de fora
 
-    /// Dá uma ficha a cada Tópico do documento, na ordem dele, sem mexer no texto. Casa cada Tópico com a ficha de mesma seção e
-    /// mesmo texto e, se não achar, com uma de mesmo texto em outra seção, porque o Tópico mudou de lugar. O Tópico que sobra tem
-    /// texto novo e foi a pessoa que escreveu: origem "você", Confiança alta, registrado em `agora`. As fichas sem Tópico saem.
+    private static func normalizado(_ texto: String) -> String {
+        DocumentoMarkdown.emUmaLinha(texto)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+            .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+    }
+
+    /// Dá uma ficha a cada Tópico do documento, na ordem dele, sem mexer no texto.
+    /// Para identidade de Lição (Req 12.8, 12.9): associa primeiro correspondências ÚNICAS por seção e texto normalizado,
+    /// depois correspondências ÚNICAS por texto normalizado entre seções. Em ambiguidade ou ausência de continuidade, emite ID novo
+    /// com revisão 1, aplicação não classificada e gatilho desligado.
     public func reconciliado(com documento: DocumentoMarkdown, agora: Date) -> Fichario {
+        let topicosBrutos = documento.todosOsTopicos.filter { !$0.texto.isEmpty }
+        let contagemExataPorChave = Dictionary(grouping: topicosBrutos, by: ChaveDeTopico.init).mapValues(\.count)
         let topicos = Self.topicos(de: documento)
+
+        let contagemNormChaveTopicos = Dictionary(grouping: topicosBrutos) { "\(Self.normalizado($0.secao))|\(Self.normalizado($0.texto))" }.mapValues(\.count)
+        let contagemNormChaveFichas = Dictionary(grouping: fichas) { "\(Self.normalizado($0.secao))|\(Self.normalizado($0.texto))" }.mapValues(\.count)
+        let contagemNormTextoTopicos = Dictionary(grouping: topicosBrutos) { Self.normalizado($0.texto) }.mapValues(\.count)
+        let contagemNormTextoFichas = Dictionary(grouping: fichas) { Self.normalizado($0.texto) }.mapValues(\.count)
+
         var porChave: [ChaveDeTopico: [Int]] = [:]
+        var porNormChave: [String: [Int]] = [:]
         var porTexto: [String: [Int]] = [:]
+        var porNormTexto: [String: [Int]] = [:]
         for (posicao, ficha) in fichas.enumerated() {
             porChave[ChaveDeTopico(ficha), default: []].append(posicao)
+            porNormChave["\(Self.normalizado(ficha.secao))|\(Self.normalizado(ficha.texto))", default: []].append(posicao)
             porTexto[ficha.texto, default: []].append(posicao)
+            porNormTexto[Self.normalizado(ficha.texto), default: []].append(posicao)
         }
         var usadas: Set<Int> = []
         var achadas = [FichaDeTopico?](repeating: nil, count: topicos.count)
 
+        // 1. Mesma seção e texto exato ou normalizado.
         for (posicao, topico) in topicos.enumerated() {
-            guard let achada = porChave[ChaveDeTopico(topico)]?.first(where: { !usadas.contains($0) }) else { continue }
+            let chaveExata = ChaveDeTopico(topico)
+            let chaveNorm = "\(Self.normalizado(topico.secao))|\(Self.normalizado(topico.texto))"
+            let indice = porChave[chaveExata]?.first(where: { !usadas.contains($0) })
+                ?? porNormChave[chaveNorm]?.first(where: { !usadas.contains($0) })
+            guard let achada = indice else { continue }
             usadas.insert(achada)
-            achadas[posicao] = fichas[achada]
+            let antiga = fichas[achada]
+            let ambiguo = (contagemExataPorChave[chaveExata] ?? 0) > 1
+                || (contagemNormChaveTopicos[chaveNorm] ?? 0) > 1
+                || (contagemNormChaveFichas[chaveNorm] ?? 0) > 1
+            if ambiguo {
+                // Duplicata ambígua: novo ID, revisão 1, aplicação não classificada, sem gatilho.
+                achadas[posicao] = FichaDeTopico(
+                    secao: topico.secao, texto: topico.texto, procedencia: antiga.procedencia, sugestoes: antiga.sugestoes,
+                    idDaLicao: antiga.idDaLicao == nil ? nil : UUID(),
+                    revisao: antiga.revisao == nil ? nil : 1,
+                    aplicacao: antiga.aplicacao == nil ? nil : .naoClassificada,
+                    gatilho: nil
+                )
+            } else {
+                let textoMudou = antiga.texto != topico.texto
+                var gatilho = antiga.gatilho
+                if textoMudou { gatilho?.modo = .desligado }
+                achadas[posicao] = FichaDeTopico(
+                    secao: topico.secao, texto: topico.texto, procedencia: antiga.procedencia, sugestoes: antiga.sugestoes,
+                    idDaLicao: antiga.idDaLicao,
+                    revisao: antiga.revisao.map { textoMudou ? $0 + 1 : $0 },
+                    aplicacao: antiga.aplicacao,
+                    gatilho: gatilho
+                )
+            }
         }
+        // 2. Transferência para outra seção: só herda identidade de Lição quando única e inequívoca.
         for (posicao, topico) in topicos.enumerated() where achadas[posicao] == nil {
-            guard let achada = porTexto[topico.texto]?.first(where: { !usadas.contains($0) }) else { continue }
+            let normTexto = Self.normalizado(topico.texto)
+            let indice = porTexto[topico.texto]?.first(where: { !usadas.contains($0) })
+                ?? porNormTexto[normTexto]?.first(where: { !usadas.contains($0) })
+            guard let achada = indice else { continue }
             usadas.insert(achada)
-            achadas[posicao] = FichaDeTopico(
-                secao: topico.secao, texto: topico.texto, procedencia: fichas[achada].procedencia, sugestoes: fichas[achada].sugestoes
-            )
+            let antiga = fichas[achada]
+            let inequivoca = (contagemNormTextoTopicos[normTexto] ?? 0) == 1 && (contagemNormTextoFichas[normTexto] ?? 0) == 1
+            if inequivoca {
+                let textoMudou = antiga.texto != topico.texto
+                var gatilho = antiga.gatilho
+                if textoMudou { gatilho?.modo = .desligado }
+                achadas[posicao] = FichaDeTopico(
+                    secao: topico.secao, texto: topico.texto, procedencia: antiga.procedencia, sugestoes: antiga.sugestoes,
+                    idDaLicao: antiga.idDaLicao,
+                    revisao: antiga.revisao.map { textoMudou ? $0 + 1 : $0 },
+                    aplicacao: antiga.aplicacao,
+                    gatilho: gatilho
+                )
+            } else {
+                achadas[posicao] = FichaDeTopico(
+                    secao: topico.secao, texto: topico.texto, procedencia: antiga.procedencia, sugestoes: antiga.sugestoes,
+                    idDaLicao: antiga.idDaLicao == nil ? nil : UUID(),
+                    revisao: antiga.revisao == nil ? nil : 1,
+                    aplicacao: antiga.aplicacao == nil ? nil : .naoClassificada,
+                    gatilho: nil
+                )
+            }
         }
+        let tinhaIdentidades = fichas.contains { $0.idDaLicao != nil }
         let fichasDoDocumento = topicos.enumerated().map { posicao, topico in
             achadas[posicao] ?? FichaDeTopico(
-                secao: topico.secao, texto: topico.texto, procedencia: Self.nova(origem: .voce, secao: topico.secao, em: agora)
+                secao: topico.secao, texto: topico.texto, procedencia: Self.nova(origem: .voce, secao: topico.secao, em: agora),
+                idDaLicao: tinhaIdentidades ? UUID() : nil,
+                revisao: tinhaIdentidades ? 1 : nil,
+                aplicacao: tinhaIdentidades ? .naoClassificada : nil,
+                gatilho: nil
             )
         }
         return Fichario(criadoEm: criadoEm, fichas: fichasDoDocumento)
@@ -232,7 +341,10 @@ public struct Fichario: Codable, Hashable, Sendable {
                 guardadas.append(SugestaoGuardada(acao: acao, texto: texto, deOnde: deOnde, quando: mudanca.procedencia.registrado))
             }
             if tocadas[chave] == nil { ordem.append(chave) }
-            tocadas[chave] = FichaDeTopico(secao: ficha.secao, texto: ficha.texto, procedencia: ficha.procedencia, sugestoes: guardadas)
+            tocadas[chave] = FichaDeTopico(
+                secao: ficha.secao, texto: ficha.texto, procedencia: ficha.procedencia, sugestoes: guardadas,
+                idDaLicao: ficha.idDaLicao, revisao: ficha.revisao, aplicacao: ficha.aplicacao, gatilho: ficha.gatilho
+            )
         }
         return (aplicar, Fichario(criadoEm: criadoEm, fichas: ordem.compactMap { tocadas[$0] }))
     }
@@ -292,7 +404,27 @@ public struct Fichario: Codable, Hashable, Sendable {
             origem: modelo.origem, registrado: registrado, mudado: mudado, confirmado: modelo.confirmado, confianca: modelo.confianca,
             reverEm: PoliticaDeRevisao.data(confianca: modelo.confianca, secao: secao, desde: desde)
         )
-        return FichaDeTopico(secao: secao, texto: texto, procedencia: procedencia)
+        // Quando um Tópico muda de texto no App, mantém ID, soma 1 à revisão, preserva Aplicação e desliga o Gatilho (Req 12.2, 12.7, 12.8).
+        let idDaLicao: UUID?
+        let revisao: Int?
+        let aplicacao: Aplicacao?
+        var gatilho: GatilhoDaLicao?
+        if let anterior {
+            idDaLicao = anterior.idDaLicao
+            revisao = anterior.revisao.map { anterior.texto == texto ? $0 : $0 + 1 }
+            aplicacao = anterior.aplicacao
+            gatilho = anterior.gatilho
+            if anterior.texto != texto { gatilho?.modo = .desligado }
+        } else {
+            idDaLicao = nil
+            revisao = nil
+            aplicacao = nil
+            gatilho = nil
+        }
+        return FichaDeTopico(
+            secao: secao, texto: texto, procedencia: procedencia,
+            idDaLicao: idDaLicao, revisao: revisao, aplicacao: aplicacao, gatilho: gatilho
+        )
     }
 
     /// "Isso veio de X, registrado em 27/12/2026." no fim do texto. `dia` é o início do dia no fuso, ou nulo se a data não existe.

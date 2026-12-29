@@ -62,10 +62,20 @@ public struct Evento: Codable, Hashable, Identifiable, Sendable {
     public let branchDoAgente: String?
     /// Falso quando o texto veio de alguém sem acesso ao repositório.
     public let autorConfiavel: Bool
+    /// Quando verdadeiro (Etapas de Plano), o PR só pode ser aberto em rascunho — sem fallback publicado (Req 20.14, 20.15).
+    public let exigirRascunho: Bool?
+    /// Marca da Etapa gravada no corpo do PR fora do resumo gerado (Req 20.5, 20.6, 20.16).
+    public let marcaDaEtapa: String?
+    /// Commit base/origem registrado para a Etapa (Req 19.9).
+    public let commitDeOrigem: String?
+    /// Branches das etapas de que esta depende, ainda fora do branch principal. A tarefa começa com o trabalho delas.
+    public let branchesDeOrigem: [String]?
 
     public init(
         id: String, assunto: String, repositorio: Repositorio, tipo: TipoDeEvento, titulo: String,
-        detalhe: String, url: String, branchDoAgente: String? = nil, autorConfiavel: Bool
+        detalhe: String, url: String, branchDoAgente: String? = nil, autorConfiavel: Bool,
+        exigirRascunho: Bool? = nil, marcaDaEtapa: String? = nil, commitDeOrigem: String? = nil,
+        branchesDeOrigem: [String]? = nil
     ) {
         self.id = id
         self.assunto = assunto
@@ -76,6 +86,10 @@ public struct Evento: Codable, Hashable, Identifiable, Sendable {
         self.url = url
         self.branchDoAgente = branchDoAgente
         self.autorConfiavel = autorConfiavel
+        self.exigirRascunho = exigirRascunho
+        self.marcaDaEtapa = marcaDaEtapa
+        self.commitDeOrigem = commitDeOrigem
+        self.branchesDeOrigem = branchesDeOrigem
     }
 }
 

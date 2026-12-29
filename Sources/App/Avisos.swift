@@ -89,6 +89,17 @@ struct Avisos {
         return await notificar(titulo, texto, categoria: sugestao ? Self.sugestao : Self.conversa, dados: [Self.conversa: conversa.uuidString])
     }
 
+    /// Notificação de Entrega de Acompanhamento: usa o ID da Entrega como identificador e abre `agenteproativo://conversa/<ID>` (Req 6.6).
+    func avisarEntrega(id: Dominio.Entrega.ID, titulo: String, mensagem: String, conversa: Chat.ID) async -> Bool {
+        let texto = (try? AttributedString(markdown: Citacoes.tirar(de: mensagem), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            .map { String($0.characters) } ?? mensagem
+        return await notificar(
+            titulo, texto, categoria: Self.conversa,
+            dados: [Self.conversa: conversa.uuidString, "entrega": id.uuidString, "url": LinkDoApp.abrir(conversa).absoluteString],
+            identificador: id.uuidString
+        )
+    }
+
     /// Chegaram Itens no Feed. Falso como em `lembrar`.
     func avisarFeed(titulo: String, texto: String) async -> Bool { await notificar(titulo, texto, categoria: Self.feed) }
 
@@ -97,7 +108,7 @@ struct Avisos {
         Task { _ = try? await NSWorkspace.shared.open([endereco], withApplicationAt: Bundle.main.bundleURL, configuration: .init()) }
     }
 
-    private func notificar(_ titulo: String, _ texto: String, categoria: String, dados: [String: String] = [:]) async -> Bool {
+    private func notificar(_ titulo: String, _ texto: String, categoria: String, dados: [String: String] = [:], identificador: String = UUID().uuidString) async -> Bool {
         guard let central else { return false }
         let pode = await withCheckedContinuation { continuacao in
             central.getNotificationSettings { @Sendable ajustes in
@@ -111,7 +122,7 @@ struct Avisos {
         conteudo.sound = .default
         conteudo.categoryIdentifier = categoria
         conteudo.userInfo = dados
-        let pedido = UNNotificationRequest(identifier: UUID().uuidString, content: conteudo, trigger: nil)
+        let pedido = UNNotificationRequest(identifier: identificador, content: conteudo, trigger: nil)
         return await withCheckedContinuation { continuacao in
             central.add(pedido) { @Sendable erro in continuacao.resume(returning: erro == nil) }
         }

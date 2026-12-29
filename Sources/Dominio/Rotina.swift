@@ -26,8 +26,10 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         case alerta
         /// Traz o que há de novo sobre um assunto.
         case pesquisa
+        /// Confere uma fonte em código neste Mac, sem usar o Claude nas verificações.
+        case acompanhamento
 
-        public var usaOClaude: Bool { self != .lembrete }
+        public var usaOClaude: Bool { self == .alerta || self == .pesquisa }
 
         public var comArtigo: String { (self == .pesquisa ? "a " : "o ") + rawValue }
         /// "Lembrete criado", "Pesquisa criada".
@@ -62,6 +64,9 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
     public let origem: Origem
     /// Você disse até quando. Nulo expira sozinha, menos o que roda uma vez só.
     public private(set) var fim: Date?
+    /// Quando começa a reunião que ela acompanha: dali em diante não há o que conferir. Muda junto com a reunião. Não existia nas
+    /// primeiras versões.
+    public private(set) var acabaEm: Date?
     public private(set) var pausada = false
     /// Expirou, ou rodou uma vez só e a notificação não saiu. Fica na lista até você renovar, editar ou apagar.
     public private(set) var encerrada = false
@@ -83,7 +88,7 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
 
     public init(
         id: UUID = UUID(), tipo: Tipo, titulo: String, objetivo: String, cron: ExpressaoCron, umaVez: Bool, pedido: String = "",
-        origem: Origem, fim: Date? = nil, leuPessoal: Bool = false, criada: Date
+        origem: Origem, fim: Date? = nil, acabaEm: Date? = nil, leuPessoal: Bool = false, criada: Date
     ) throws(Invalida) {
         self.id = id
         self.tipo = tipo
@@ -93,6 +98,7 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         self.pedido = String(pedido.prefix(Self.maximoDoPedido))
         self.origem = origem
         self.fim = umaVez ? nil : fim
+        self.acabaEm = acabaEm
         self.leuPessoal = leuPessoal ? true : nil
         desde = criada
         renovada = criada
@@ -112,7 +118,14 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
 
     /// Quando ela para sozinha. Nulo no que roda uma vez só.
     public func expira(_ limites: LimitesDasRotinas) -> Date? {
-        umaVez ? nil : fim ?? renovada.addingTimeInterval(Double(limites.expiraEmDias) * 86_400)
+        if umaVez { return nil }
+        return [fim, acabaEm].compactMap(\.self).min() ?? renovada.addingTimeInterval(Double(limites.expiraEmDias) * 86_400)
+    }
+
+    /// Chegou a hora marcada da reunião. Ela pode ter sido adiada desde a última verificação.
+    public func chegouAReuniao(em agora: Date) -> Bool {
+        guard ativa, let acabaEm, acabaEm <= agora else { return false }
+        return fim.map { $0 > agora } ?? true
     }
 
     /// Pode estar no passado: foi perdida com o app fechado, e ainda vai rodar. Nula quando ela não roda mais.
@@ -130,7 +143,7 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         // O cartão pode ter ficado esperando.
         guard !umaVez || proxima > agora else { throw Invalida("Esse horário já passou.") }
         if let expira = expira(limites), proxima > expira {
-            throw Invalida(fim == nil ? "A primeira vez seria depois de \(limites.expiraEmDias) dias, quando ela já teria expirado. Diga até quando ela vale."
+            throw Invalida(fim == nil && acabaEm == nil ? "A primeira vez seria depois de \(limites.expiraEmDias) dias, quando ela já teria expirado. Diga até quando ela vale."
                 : "Ela acabaria antes de rodar a primeira vez.")
         }
     }
@@ -203,6 +216,9 @@ public struct Rotina: Codable, Hashable, Identifiable, Sendable {
         guard desde == ultimaExecucao else { return }
         (desde, ultimaExecucao, encerrada) = (antes.desde, antes.ultimaExecucao, antes.encerrada)
     }
+
+    /// A reunião mudou de horário.
+    public mutating func acabar(em data: Date) { acabaEm = data }
 
     public mutating func encerrar() {
         encerrada = true

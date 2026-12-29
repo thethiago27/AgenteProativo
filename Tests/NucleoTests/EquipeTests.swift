@@ -68,7 +68,9 @@ func subtarefa(_ nome: String, _ papel: Papel = .investigar, refazerDe: String? 
             reserva: "sonnet", decisor: DecisorFixo(parecer: Parecer(modelo: modelo, confianca: 0.9, dificuldade: 1)),
             motores: [.claude: motor, .gpt: motor]
         )
-        return Equipe(Subagentes(roteador: roteador, limites: limites), pasta: URL(fileURLWithPath: "/tmp"), autorizar: autorizar)
+        return Equipe(
+            Subagentes(roteador: roteador, limites: limites), pasta: URL(fileURLWithPath: "/tmp"), repositorio: Repositorio("dono/app"), autorizar: autorizar
+        )
     }
 
     @Test func leitoresEmParaleloAteOLimite() async throws {
@@ -100,6 +102,8 @@ func subtarefa(_ nome: String, _ papel: Papel = .investigar, refazerDe: String? 
         await ate { await motor.emCurso == ["a"] }
         #expect(await motor.tarefa("a")?.equipe == nil)
         #expect(await motor.tarefa("a")?.modelo == "claude-haiku-5-5")
+        // As Lições do projeto valem também para o que ele fizer.
+        #expect(await motor.tarefa("a")?.repositorio == Repositorio("dono/app"))
         await equipe.encerrar()
     }
 

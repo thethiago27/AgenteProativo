@@ -188,7 +188,9 @@ public enum AgendaDoMac {
                 local: evento.location ?? "", notas: evento.notes ?? "",
                 // Sem nome, o sistema devolve o endereço de e-mail: fica de fora.
                 participantes: convidados.filter { !$0.isCurrentUser }.compactMap(\.name).filter { !$0.contains("@") },
-                calendario: evento.calendar?.title ?? "", repete: evento.hasRecurrenceRules
+                calendario: evento.calendar?.title ?? "", repete: evento.hasRecurrenceRules,
+                identificador: evento.calendarItemExternalIdentifier ?? evento.eventIdentifier,
+                ocorrencia: evento.hasRecurrenceRules || evento.isDetached ? evento.occurrenceDate : nil
             )
         }
     }

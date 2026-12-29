@@ -65,7 +65,7 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 - **Conta**: quem lê a Fonte: o login do token do GitHub, a conta do Gmail ou o Calendário do Mac.
 - **Leitura**: os fatos que o App tirou da Fonte numa Verificação, já normalizados e divididos em Facetas.
 - **Faceta**: a parte de uma Leitura que vem de uma mesma consulta, como o PR, os checks, as revisões ou os comentários. Cada Faceta é completa ou incompleta.
-- **Leitura completa**: a Leitura em que todas as Facetas são completas.
+- **Leitura completa**: contém todas as Facetas obrigatórias do tipo de Alvo, sem lacunas nem erros. Um mapa vazio nunca é completo.
 - **Referência**: a última Leitura completa guardada de um Acompanhamento, com a qual a próxima é comparada.
 - **Forma canônica**: a serialização estável dos campos escolhidos de uma Leitura, com as chaves e as coleções em ordem, mais o tipo e a Versão do extrator.
 - **Impressão**: o SHA-256 da Forma canônica de uma Leitura, o fingerprint do guia.
@@ -179,11 +179,13 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 2. THE Acompanhador SHALL trocar a Referência só por uma Leitura completa da mesma Geração.
 3. IF uma Verificação termina em erro, sem acesso ou com uma Leitura incompleta, THEN THE Acompanhador SHALL manter a Referência que já tinha.
 4. THE Acompanhador SHALL guardar com a Referência a Impressão, a data e os campos da Forma canônica.
-5. WHEN uma Leitura completa tem a mesma Impressão da Referência, THE Acompanhador SHALL terminar a Verificação em silêncio, sem abrir nem resolver Condições.
+5. WHEN a Impressão se repete, THE Acompanhador SHALL reavaliar prazos e desfechos sem repetir Ocorrências persistentes, inclusive após 304.
 6. WHEN a Conta, o Alvo, o Critério ou a Versão do extrator de um Acompanhamento mudam, THE Acompanhador SHALL começar uma Geração nova, cuja primeira Leitura completa vira a Referência sem Entrega pelas Condições que já trouxer.
 7. IF uma Verificação termina numa Geração diferente da que a começou, THEN THE Acompanhador SHALL descartar o resultado e registrar a Execução como descartada.
 8. IF a Conta de uma Leitura é diferente da Conta do Acompanhamento, THEN THE Acompanhador SHALL parar o Acompanhamento com o motivo "a conta mudou", sem comparar a Leitura.
 9. WHEN a pessoa toca em Recomeçar num Acompanhamento parado porque a conta mudou, THE Acompanhador SHALL começar uma Geração nova com a Conta atual.
+10. IF falta uma Faceta obrigatória ou há mistura de revisões, THEN THE Acompanhador SHALL preservar a Referência e as Condições, sem concluir nem criar Entrega.
+11. THE Comparador SHALL receber a Referência anterior da mesma Geração e os fatos mínimos para explicar cada diferença, incluindo a sequência de resumos por linha do Trecho.
 
 ### Requirement 3: Condições e Ocorrências
 
@@ -192,14 +194,14 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 #### Acceptance Criteria
 
 1. THE Comparador SHALL dar a cada Condição uma Chave da condição que não depende da ordem das coleções da Fonte nem dos ids de uma tentativa.
-2. WHEN uma Faceta completa traz uma Condição que não está aberta, THE Acompanhador SHALL abrir uma Ocorrência dela, com o número seguinte ao da última Ocorrência da mesma Chave da condição.
+2. WHEN uma Leitura completa traz uma Condição que não está aberta, THE Acompanhador SHALL abrir uma Ocorrência dela, com o número seguinte ao da última Ocorrência da mesma Chave da condição.
 3. WHILE uma Condição aparece em cada Leitura, THE Acompanhador SHALL manter a mesma Ocorrência, sem Entrega nova.
-4. WHEN uma Faceta completa deixa de trazer uma Condição aberta, THE Acompanhador SHALL resolver a Condição, sem Entrega.
+4. WHEN uma Leitura completa deixa de trazer uma Condição aberta, THE Acompanhador SHALL resolver a Condição, sem Entrega.
 5. WHILE uma Faceta está incompleta, THE Acompanhador SHALL manter as Condições dela como estavam, sem abrir nem resolver nenhuma.
 6. WHERE a Condição é uma Novidade, THE Acompanhador SHALL abrir uma Ocorrência só na primeira vez em que a Chave da condição aparece na Geração.
-7. WHEN uma Verificação abre Ocorrências, THE Acompanhador SHALL criar uma única Entrega com todas elas.
+7. WHEN uma Verificação aplicada abre Ocorrências fora da referência inicial, THE Acompanhador SHALL criar uma única Entrega com todas elas.
 8. THE Acompanhador SHALL decidir o que abre e o que resolve pelas Chaves da condição, e não pela Impressão.
-9. WHEN 100 Leituras seguidas têm os mesmos campos da Forma canônica, THE Acompanhador SHALL terminar todas em silêncio, sem Entrega e sem sessão do Claude.
+9. WHEN 100 Leituras equivalentes se repetem sem mudança de prazo ou desfecho, THE Acompanhador SHALL terminar todas em silêncio, sem Entrega e sem sessão do Claude.
 
 ### Requirement 4: Ler um PR do GitHub
 
@@ -219,7 +221,8 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 10. IF o Leitor de PR não tem a resposta guardada de uma consulta, THEN THE Leitor de PR SHALL fazer a consulta sem If-None-Match.
 11. THE Leitor de PR SHALL guardar os ETags e as respostas só na memória do App.
 12. THE Leitor de PR SHALL ler o PR sem baixar logs nem o diff.
-13. THE Leitor de PR SHALL guardar dos comentários e das revisões só o id, o autor, o tipo do autor e a data, sem o texto.
+13. THE Leitor de PR SHALL reter dos comentários e revisões apenas ID, autor, tipo do autor, data, estado da revisão e indicador de texto não vazio, descartando o corpo após a extração.
+14. IF uma consulta obrigatória falta, falha ou retorna dados sem estado interpretável, THEN THE Leitor de PR SHALL marcar a Faceta incompleta e impedir a criação de referência inicial.
 
 ### Requirement 5: Quando um PR está pronto para revisão
 
@@ -239,9 +242,11 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 10. WHEN alguém que não é o autor do PR, a Conta nem um robô escreve um comentário ou uma revisão com texto, THE Comparador SHALL abrir uma Novidade de comentário, que avisa e não bloqueia.
 11. THE Comparador SHALL tratar o rascunho, as revisões pedidas e as aprovações como fatos que não bloqueiam o Critério.
 12. WHEN uma Leitura completa mostra o PR aberto, sem Bloqueios e sem Pendentes, THE Acompanhador SHALL encerrar o Acompanhamento como concluído, com uma Entrega que diz que o PR está pronto para revisão e se ele continua em rascunho.
-13. WHEN uma Leitura mostra o PR integrado ou fechado, THE Acompanhador SHALL encerrar o Acompanhamento, com uma Entrega que conta esse desfecho.
+13. WHEN uma Leitura completa mostra o PR integrado ou fechado, THE Acompanhador SHALL encerrar o Acompanhamento, com uma Entrega que conta esse desfecho.
 14. THE Acompanhador SHALL deixar ao Vigia as Pendências de revisão pedida à pessoa, sem Entrega sobre elas.
 15. THE Acompanhador SHALL nunca publicar, integrar, aprovar, comentar nem tirar do rascunho um PR.
+16. WHEN observa pela primeira vez um Commit atual sem execução e com workflow ativo, THE Acompanhador SHALL persistir o início da espera daquela revisão e preservá-lo após leituras iguais, 304 e reinícios.
+17. WHEN muda o Commit atual, THE Acompanhador SHALL iniciar a contagem própria da nova revisão, sem reaproveitar a espera anterior.
 
 ### Requirement 6: Entregar cada aviso uma vez
 
@@ -254,13 +259,15 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 3. IF a gravação do arquivo do Acompanhamento falha, THEN THE Acompanhador SHALL manter o estado anterior na memória, não despachar nada e mostrar na aba Rotinas que não conseguiu gravar.
 4. WHEN o Acompanhador despacha uma Entrega, THE Atendente SHALL começar um Assunto chamado "Rotina: " seguido do título da Rotina, com o Aviso do app Não visto e a identificação da Entrega gravada na mensagem.
 5. WHEN o Atendente recebe uma Entrega cuja identificação já está numa mensagem, THE Atendente SHALL devolver o Assunto dessa mensagem, sem criar outra.
-6. WHEN o Atendente devolve o Assunto de uma Entrega, THE App SHALL mostrar a notificação do macOS com a identificação da Entrega como identificador e com o endereço `agenteproativo://conversa/ID` do Assunto.
+6. WHEN o Assunto está salvo e a notificação ainda não foi iniciada, THE App SHALL registrar a tentativa antes do envio e usar o ID da Entrega e o endereço `agenteproativo://conversa/ID` do Assunto.
 7. IF a notificação do macOS não sai, THEN THE Acompanhador SHALL registrar a falha da notificação na Entrega, sem criar outra mensagem.
-8. WHEN o Atendente devolve o Assunto de uma Entrega, THE Acompanhador SHALL gravar a Entrega como entregue, com o Assunto.
-9. WHEN o App abre, THE Acompanhador SHALL despachar as Entregas gravadas e não entregues antes da próxima Verificação de cada Acompanhamento.
-10. WHEN o App cai antes da gravação, depois dela ou depois de o Assunto ser criado, THE App SHALL mostrar, depois de reaberto, uma única mensagem por Ocorrência.
+8. WHEN o Atendente devolve o Assunto persistido, THE Acompanhador SHALL registrar a mensagem entregue e seu Assunto, com estado separado para a notificação.
+9. WHEN o App abre, THE Acompanhador SHALL reconciliar as Entregas antes da próxima Verificação, despachar as prontas e retomar as esperas sem bloquear novas Leituras.
+10. WHEN o App reinicia, THE App SHALL recuperar cada Entrega persistida em uma única mensagem por Entrega, mesmo se o Assunto já foi salvo. Antes da gravação, a próxima consulta só recupera fatos ainda observáveis.
 11. WHERE a Fonte da Entrega é o e-mail ou a agenda, THE Atendente SHALL marcar o Assunto da Entrega como Assunto pessoal.
 12. WHERE o Acompanhamento não pede Análise, THE Acompanhador SHALL escrever o texto da Entrega em código, só com os fatos da Leitura.
+13. IF o envio da notificação ficou incerto após queda, THEN THE App SHALL indicar resultado desconhecido sem reenviar automaticamente nem duplicar o Assunto.
+14. WHEN várias Ocorrências abrem juntas ou coincidem com o desfecho, THE Acompanhador SHALL agregar os fatos em uma Entrega com ID estável e preservar esse ID nas tentativas.
 
 ### Requirement 7: Verificar sem o Claude e sem sobreposição
 
@@ -277,6 +284,7 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 7. WHEN a pessoa toca em Executar agora, THE Acompanhador SHALL fazer uma Verificação manual, sem mudar a próxima Verificação automática.
 8. WHEN a pessoa toca em Testar, THE Acompanhador SHALL fazer uma Verificação de teste e mostrar o que abriria, o que resolveria e por quê, sem gravar Referência, Condições nem Entregas.
 9. WHEN uma Verificação de teste termina, THE Acompanhador SHALL registrar a Execução no Histórico, com a Origem da execução teste.
+10. WHEN a pessoa usa Executar agora, THE Acompanhador SHALL aplicar as mesmas transições e Entregas da execução automática, preservando a cadência e respeitando pausa, validade e Espera da Fonte.
 
 ### Requirement 8: Limites, espera e ciclo de vida
 
@@ -315,6 +323,10 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 8. THE Acompanhador SHALL registrar separadamente as Verificações, as Análises começadas, as Análises concluídas e o consumo informado pelo Motor.
 9. IF o Motor não informa o consumo de uma Análise, THEN THE Acompanhador SHALL registrar o consumo como desconhecido.
 10. THE Acompanhador SHALL nunca usar o Máximo de análises para passar do Teto de execuções nem do Teto do plano.
+11. THE Agendador SHALL persistir o consumo global das últimas 24 horas por ID de execução, incluindo Rotinas encerradas ou apagadas, sem duplicar débitos após reinício.
+12. WHEN a Entrega entra em espera, THE Acompanhador SHALL persistir o início da espera e respeitar as seis horas acumuladas mesmo após reinício.
+13. IF a Análise foi marcada como iniciada e o resultado não foi salvo antes da queda, THEN THE Acompanhador SHALL preservar o débito, indicar consumo desconhecido e entregar o texto local sem repetir a chamada.
+14. IF não consegue persistir a reserva ou confirmar o saldo global, THEN THE Agendador SHALL impedir o início da sessão e registrar o motivo.
 
 ### Requirement 10: Histórico e aba Rotinas
 
@@ -332,6 +344,8 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 8. THE aba Rotinas SHALL mostrar em cada Acompanhamento quantas Verificações, respostas 304, mudanças, Entregas e Análises ele teve.
 9. THE aba Rotinas SHALL deixar a pessoa editar o título, a cadência, a data de fim e a Análise de um Acompanhamento, sem mudar o Alvo nem o Critério.
 10. WHILE um Acompanhamento está concluído ou encerrado pelo PR, THE aba Rotinas SHALL oferecer nele só Histórico e Apagar.
+11. THE Acompanhador SHALL manter as últimas 200 Entregas finalizadas, sem podar pendentes, e preservar chaves e contadores mínimos da Geração para impedir repetições.
+12. WHEN uma Geração atinge 10.000 chaves distintas e precisa de outra, THE Acompanhador SHALL parar antes de avançar a Referência, explicar o limite e permitir recomeçar mediante confirmação.
 
 ### Requirement 11: As rotinas e os arquivos de antes
 
@@ -343,6 +357,9 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 2. THE Agendador SHALL rodar os lembretes, os alertas e as pesquisas como hoje, sem arquivo de Acompanhamento.
 3. IF o arquivo de um Acompanhamento não pode ser lido, THEN THE Acompanhador SHALL parar só esse Acompanhamento, com o motivo e o nome do arquivo.
 4. THE Acompanhador SHALL gravar os arquivos dos Acompanhamentos na pasta do App, com permissão só para a pessoa e fora do alcance do Assistente.
+5. WHEN o App inicia, THE Agendador SHALL reconciliar o cadastro em rotinas.json e os arquivos de monitor antes de agendar, analisar ou entregar, isolando arquivos órfãos.
+6. WHEN a pessoa apaga um monitor, THE Agendador SHALL tornar a exclusão durável antes de limpar o arquivo e impedir reativação ou despacho após reinício.
+7. IF uma criação não conclui as duas gravações, THEN THE Agendador SHALL não anunciar sucesso nem executar o monitor incompleto.
 
 ### Requirement 12: Lições com identidade
 
@@ -357,6 +374,8 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 5. THE Caderno de projetos SHALL guardar a Aplicação de cada Lição.
 6. WHEN o Caderno de projetos abre uma Memória de projeto sem IDs da lição, THE Caderno de projetos SHALL dar IDs a todos os Tópicos, com a Aplicação não classificada, sem mudar o arquivo Markdown.
 7. THE Caderno de projetos SHALL mudar a Aplicação de uma Lição só quando a pessoa muda.
+8. WHEN uma edição ou reordenação identifica o Tópico sem ambiguidade, THE Caderno de projetos SHALL preservar o ID e incrementar a revisão apenas se o texto mudar, desativando o gatilho se mudou.
+9. IF a associação é ambígua, foi perdida ou o Tópico foi recriado após exclusão observada, THEN THE Caderno de projetos SHALL emitir novo ID sem herdar Gatilho nem Exposições.
 
 ### Requirement 13: Escolher as lições de uma tarefa
 
@@ -428,7 +447,7 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 8. WHEN termina uma Tarefa que incluiu Lições, THE Registro de exposições SHALL ligar cada Lição incluída ao registro da Tarefa, com a situação dele, como resultado.
 9. THE Registro de exposições SHALL guardar em cada Exposição só o ID e a Revisão da lição, o projeto, o Sinal, o Canal, o Turno, o motivo, a data e, no resultado, o registro e a situação da Tarefa.
 10. THE Registro de exposições SHALL registrar uma vez só o mesmo Sinal da mesma Revisão da lição no mesmo Turno.
-11. THE Registro de exposições SHALL apagar as Exposições com mais de 90 dias.
+11. THE Registro de exposições SHALL apagar as Exposições que ultrapassem o prazo configurado (90 dias por padrão).
 12. THE aba Memória SHALL mostrar o resultado como relação a investigar, sem dizer que a Lição causou o desfecho.
 
 ### Requirement 17: Novas fontes de acompanhamento
@@ -508,12 +527,15 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 6. WHEN o Agente vai abrir o PR de uma Etapa e o repositório já tem um PR com a Marca da etapa, THE Agente SHALL usar esse PR, sem abrir outro.
 7. WHEN o App abre com uma Etapa em execução que não está na fila do Agente, THE Condutor SHALL procurar o PR com a Marca da etapa antes de entregá-la de novo.
 8. WHEN o Condutor acha o PR com a Marca da etapa, THE Condutor SHALL pôr a Etapa em aguardando verificação com esse PR.
-9. WHEN uma Etapa recebe o Veredito reprovado ou sem evidência suficiente e ainda tem tentativas, THE Condutor SHALL entregá-la de novo ao Agente, com o motivo do Veredito.
+9. WHEN uma Etapa sem bloqueio de acesso ou publicação recebe o Veredito reprovado ou sem evidência suficiente e ainda tem tentativas, THE Condutor SHALL entregá-la de novo ao Agente, com o motivo do Veredito.
 10. WHEN uma Etapa recebe o Veredito reprovado ou sem evidência suficiente sem tentativas, THE Condutor SHALL bloquear a Etapa e avisar a pessoa num Aviso do app.
 11. IF o token não tem acesso ao repositório de uma Etapa, THEN THE Condutor SHALL bloquear só essa Etapa, com o motivo.
 12. WHEN a pessoa toca em Retomar numa Etapa bloqueada, THE Condutor SHALL somar uma tentativa ao orçamento dela e entregá-la de novo ao Agente.
 13. WHEN a pessoa pausa ou cancela o Plano, THE Condutor SHALL não entregar mais Etapas dele ao Agente.
 14. THE Condutor SHALL deixar o Agente abrir os PRs das Etapas em rascunho, sem publicá-los.
+15. IF criar um PR em rascunho falha, inclusive com HTTP 422, THEN THE Agente SHALL impedir qualquer tentativa publicada e bloquear a Etapa com o motivo até reconciliação.
+16. WHEN recupera um PR pela Marca, THE Agente SHALL validar repositório, origem, revisão esperada e rascunho antes de reutilizá-lo, bloqueando em caso ambíguo.
+17. WHEN um Plano termina ou é cancelado, THE Condutor SHALL preservar o resultado resumido por até 90 dias e remover o registro depois, sem podar Planos ativos.
 
 ### Requirement 21: Verificar cada etapa por evidências
 
@@ -541,6 +563,8 @@ Fica de fora: apresentar Lições antes das Ferramentas nativas do Claude Code e
 18. WHEN o commit do PR de uma Etapa aprovada muda antes de o Plano terminar, THE Condutor SHALL pôr a Etapa de volta em aguardando verificação.
 19. WHEN todas as Etapas têm o Veredito aprovado, THE Condutor SHALL encerrar o Plano como concluído e avisar a pessoa num Aviso do app.
 20. THE Condutor SHALL nunca encerrar um Plano como concluído com uma Etapa sem o Veredito aprovado.
+21. WHERE o Critério exige testes, THE Verificador SHALL obter Evidência separada do monitoramento, vinculada a repositório, SHA, execução, tentativa e trabalho, sem persistir logs brutos.
+22. IF a evidência está ausente ou ilegível, THEN THE Verificador SHALL devolver sem evidência suficiente, mantendo pendente o trabalho ainda em andamento e bloqueando a Etapa quando faltar acesso.
 
 ### Requirement 22: Sugestões de rotina editáveis
 

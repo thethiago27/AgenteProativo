@@ -71,6 +71,18 @@ public struct Configuracao: Sendable {
             public var itensPorVez: Int?
         }
 
+        public struct Acompanhamentos: Codable, Hashable, Sendable {
+            public var errosSeguidos: Int?
+            public var analises: Int?
+            public var esperaPelosChecksEmMinutos: Int?
+
+            public init(errosSeguidos: Int? = nil, analises: Int? = nil, esperaPelosChecksEmMinutos: Int? = nil) {
+                self.errosSeguidos = errosSeguidos
+                self.analises = analises
+                self.esperaPelosChecksEmMinutos = esperaPelosChecksEmMinutos
+            }
+        }
+
         public var ligado: Bool?
         public var navegador: Bool?
         public var revisor: Revisor?
@@ -79,6 +91,7 @@ public struct Configuracao: Sendable {
         public var iniciativa: Iniciativa?
         public var rotinas: Rotinas?
         public var feed: Feed?
+        public var acompanhamentos: Acompanhamentos?
     }
 
     /// Sem este bloco no `config.json`, ou com `"ligado": false`, o agente trabalha sozinho.
@@ -135,6 +148,15 @@ public struct Configuracao: Sendable {
         }
     }
 
+    /// Ajustes opcionais das Lições e Exposições (Req 26.4).
+    public struct AjustesDeLicoes: Codable, Hashable, Sendable {
+        public var exposicoesEmDias: Int?
+
+        public init(exposicoesEmDias: Int? = nil) {
+            self.exposicoesEmDias = exposicoesEmDias
+        }
+    }
+
     public var repositorios: [Repositorio] = []
     /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
     public var adaptador: Adaptador?
@@ -155,6 +177,8 @@ public struct Configuracao: Sendable {
     public var pendencias: AjustesDePendencias?
     /// Ajustes da Conversa central (tempo para novo assunto, retomada e teto da sessão).
     public var conversa: AjustesDaConversaNoArquivo?
+    /// Ajustes das Lições (prazo das Exposições, 7 a 365 dias, padrão 90 — Req 26.4).
+    public var licoes: AjustesDeLicoes?
     /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
     var executavelDoCodex: String?
 
@@ -243,6 +267,47 @@ public struct Configuracao: Sendable {
     // MARK: Montagem
 
     public var github: ClienteGitHub { ClienteGitHub(token: CofreDeToken.github) }
+    public var leitorDePR: LeitorDePR { LeitorDePR(github: github) }
+    public var fontesDoPilotoDePR: FontesDoPilotoDePR { FontesDoPilotoDePR(leitorDePR: leitorDePR) }
+    public func fontesDeAcompanhamento(
+        emails: @escaping @Sendable (_ desde: Date) async throws -> [Trecho] = { _ in [] },
+        agenda: @escaping @Sendable (DateInterval) async throws -> [Compromisso] = { _ in [] }
+    ) -> FontesDeAcompanhamentoCompletas {
+        FontesDeAcompanhamentoCompletas(
+            github: github, leitorDePR: leitorDePR, leitorDePaginas: LeitorDePaginasWeb(),
+            emails: emails, agenda: agenda
+        )
+    }
+    public var acompanhamentos: AcompanhamentosEmArquivo {
+        AcompanhamentosEmArquivo(pasta: Self.pasta.appendingPathComponent("acompanhamentos"))
+    }
+    public var consumoGlobal: ConsumoGlobalEmArquivo {
+        ConsumoGlobalEmArquivo(arquivo: Self.pasta.appendingPathComponent("consumo-24h.json"))
+    }
+    public var arquivoDePlanos: PlanosEmArquivo {
+        PlanosEmArquivo(pasta: Self.pasta.appendingPathComponent("planos"))
+    }
+    public var arquivoDeEspecialistas: EspecialistasEmArquivo {
+        EspecialistasEmArquivo(arquivo: Self.pasta.appendingPathComponent("especialistas.json"))
+    }
+    public var arquivoDeExposicoes: ExposicoesEmArquivo {
+        ExposicoesEmArquivo(arquivo: Self.pasta.appendingPathComponent("exposicoes.json"))
+    }
+    public var evidenciasNoGitHub: EvidenciasNoGitHub {
+        EvidenciasNoGitHub(github: github, leitorDePR: leitorDePR, oficina: oficina)
+    }
+    /// Limites dos Acompanhamentos, limitados conforme Req 26.1–26.3.
+    public var limitesDeAcompanhamento: LimitesDoAcompanhamento {
+        LimitesDoAcompanhamento(
+            errosSeguidos: assistente?.acompanhamentos?.errosSeguidos ?? 3,
+            analises: assistente?.acompanhamentos?.analises ?? 10,
+            esperaPelosChecksEmMinutos: assistente?.acompanhamentos?.esperaPelosChecksEmMinutos ?? 15
+        )
+    }
+    /// Prazo de retenção das Exposições em dias, limitado de 7 a 365 (padrão 90 — Req 26.4).
+    public var prazoDeExposicoesEmDias: Int {
+        min(365, max(7, licoes?.exposicoesEmDias ?? 90))
+    }
     public var prsNoGitHub: PRsNoGitHub { PRsNoGitHub(github: github) }
     public var fonte: FonteGitHub { FonteGitHub(github: github, repositorios: repositorios) }
     public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas")) }
@@ -298,6 +363,14 @@ public struct Configuracao: Sendable {
     /// Sem o teto do plano, que existe para o agente não gastar a cota sozinho. No chat, quem pede é você.
     public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log") }
 
+    public func motorDoChat(guarda: GuardaDeLicoes?) -> MotorACP {
+        motor(usoMaximo: 100, log: "chat.log", guarda: guarda)
+    }
+
+    public func motorDoAgente(guarda: GuardaDeLicoes?) -> MotorACP {
+        motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log", guarda: guarda)
+    }
+
     /// Para as rotinas e a iniciativa: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
     /// a da conversa nem a das tarefas.
     public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
@@ -310,13 +383,13 @@ public struct Configuracao: Sendable {
     public var intervaloDaAlmaEmHoras: Int { max(1, personalidade?.intervaloDaAlmaEmHoras ?? 24) }
     public var arquivoDoConsolidador: ConsolidadorEmArquivo { ConsolidadorEmArquivo(arquivo: ConhecimentoLocal.estadoDoConsolidador) }
 
-    private func motor(usoMaximo: Double, log: String) -> MotorACP {
+    private func motor(usoMaximo: Double, log: String, guarda: GuardaDeLicoes? = nil) -> MotorACP {
         let adaptador = adaptadorEmUso
         return MotorACP(.init(
             executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente(adaptador),
             modelo: modelo, usoMaximo: usoMaximo, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
             pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent(log)
-        ))
+        ), guardaDeLicoes: guarda)
     }
 
     /// O `codex` do `config.json` ou o que houver no Mac. Nulo sem nenhum dos dois.
@@ -405,6 +478,7 @@ public struct Configuracao: Sendable {
         guard assistente != nil, sandbox else { return nil }
         return Agendador(
             arquivo: RotinasEmArquivo(arquivo: Self.pasta.appendingPathComponent("rotinas.json")),
+            arquivoDeConsumo: consumoGlobal,
             limites: limitesDasRotinas, notificar: notificar
         )
     }
@@ -502,7 +576,7 @@ public struct Configuracao: Sendable {
 extension Configuracao: Decodable {
     private enum CodingKeys: String, CodingKey {
         case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente,
-             personalidade, pendencias, conversa
+             personalidade, pendencias, conversa, licoes
     }
 
     /// O que faltar no arquivo fica como veio de fábrica.
@@ -522,6 +596,7 @@ extension Configuracao: Decodable {
         personalidade = try campos.decodeIfPresent(AjustesDaPersonalidade.self, forKey: .personalidade)
         pendencias = try campos.decodeIfPresent(AjustesDePendencias.self, forKey: .pendencias)
         conversa = try campos.decodeIfPresent(AjustesDaConversaNoArquivo.self, forKey: .conversa)
+        licoes = try campos.decodeIfPresent(AjustesDeLicoes.self, forKey: .licoes)
         let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
         executavelDoCodex = equipe?.codex
         subagentes = equipe?.ligado == false ? nil : equipe

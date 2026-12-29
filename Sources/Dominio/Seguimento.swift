@@ -65,13 +65,16 @@ public struct ConversaDeEmail: Hashable, Sendable {
         public let pedido: Bool
         /// Só o nome de quem enviou, sem endereço de e-mail.
         public let de: String
+        /// Só para reconhecer quem respondeu. Não vai para o Livro nem para um modelo.
+        public let endereco: String?
         public let assunto: String
 
-        public init(data: Date, daPessoa: Bool, pedido: Bool, de: String, assunto: String) {
+        public init(data: Date, daPessoa: Bool, pedido: Bool, de: String, endereco: String? = nil, assunto: String) {
             self.data = data
             self.daPessoa = daPessoa
             self.pedido = pedido
             self.de = de
+            self.endereco = endereco
             self.assunto = assunto
         }
     }
@@ -112,7 +115,7 @@ public struct ConversaDeEmail: Hashable, Sendable {
                 let (de, corpo) = separarCabecalho(trecho.texto)
                 return Mensagem(
                     data: trecho.data, daPessoa: ehDaPessoa(trecho), pedido: PedidoNoEmail.tem(corpo),
-                    de: nomeDoRemetente(de), assunto: trecho.titulo
+                    de: nomeDoRemetente(de), endereco: enderecoDeEmail(de), assunto: trecho.titulo
                 )
             }
             return ConversaDeEmail(origem: origem, mensagens: mensagens)
@@ -157,6 +160,11 @@ public struct ConversaDeEmail: Hashable, Sendable {
             }
         }
         return (de, linhas[indice...].joined(separator: "\n"))
+    }
+
+    /// `maria@ex.com`, de `Maria <maria@ex.com>` ou do endereço sozinho. Nulo se só houver um nome.
+    public static func enderecoDeEmail(_ texto: String) -> String? {
+        texto.firstMatch(of: /[^\s<>"',;:()]+@[^\s<>"',;:()]+/).map { $0.0.lowercased() }
     }
 
     /// Extrai só o nome de quem enviou, descartando o endereço de e-mail.
@@ -205,8 +213,13 @@ public struct EstadoDoPR: Hashable, Sendable {
     public let url: String
     public let criadoEm: Date
     public let situacao: Situacao
+    public let branch: String
+    public let rascunho: Bool
 
-    public init(registro: Registro.ID, repositorio: Repositorio, numero: Int, titulo: String, url: String, criadoEm: Date, situacao: Situacao) {
+    public init(
+        registro: Registro.ID, repositorio: Repositorio, numero: Int, titulo: String, url: String,
+        criadoEm: Date, situacao: Situacao, branch: String = "", rascunho: Bool = true
+    ) {
         self.registro = registro
         self.repositorio = repositorio
         self.numero = numero
@@ -214,6 +227,8 @@ public struct EstadoDoPR: Hashable, Sendable {
         self.url = url
         self.criadoEm = criadoEm
         self.situacao = situacao
+        self.branch = branch
+        self.rascunho = rascunho
     }
 }
 

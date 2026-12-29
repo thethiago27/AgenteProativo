@@ -16,8 +16,11 @@ final class Conversas {
     private(set) var mostrar = LinhaDoTempo.porVez
     /// Quanto tempo sem mensagens no Assunto atual faz a próxima mensagem começar um Assunto novo.
     var tempoParaNovoAssunto = AjustesDaConversa.padrao.tempoParaNovoAssunto
-    /// O Feed está na tela, no lugar da Conversa central.
-    private(set) var noFeed = false
+    /// Qual tela principal está aberta na janela (Feed, Conversa central ou Quadro — Req 23.1).
+    enum TelaPrincipal: Hashable { case feed, conversa, quadro }
+    private(set) var tela: TelaPrincipal = .conversa
+    var noFeed: Bool { tela == .feed }
+    var noQuadro: Bool { tela == .quadro }
     /// Cada mudança pede o cursor no campo de mensagem.
     private(set) var pedidosDeCampo = 0
     var rascunho = ""
@@ -103,7 +106,7 @@ final class Conversas {
         let texto = rascunho
         let id = Assuntos.destino(destino, em: retrato.chats, agora: .now, tempoParaNovo: tempoParaNovoAssunto) ?? UUID()
         rascunho = ""
-        noFeed = false
+        tela = .conversa
         destino = .automatico
         // Antes do primeiro retrato, para um segundo Enter não mandar de novo.
         retrato.respondendo = id
@@ -118,7 +121,7 @@ final class Conversas {
     func parar() { resposta?.cancel() }
 
     func novoAssunto() {
-        noFeed = false
+        tela = .conversa
         destino = .novo
         pedidosDeCampo += 1
     }
@@ -127,7 +130,7 @@ final class Conversas {
 
     /// Escolhe o Assunto como Destino, estende a janela até a primeira mensagem dele, marca a âncora e foca o campo.
     func responder(_ id: Chat.ID, rolar: Bool = true) {
-        noFeed = false
+        tela = .conversa
         destino = .assunto(id)
         if rolar {
             if let primeira = chat(id)?.primeira {
@@ -166,7 +169,7 @@ final class Conversas {
         if LinkDoApp.feed(em: url) {
             abrirFeed()
         } else if let id = LinkDoApp.conversa(em: url) {
-            noFeed = false
+            tela = .conversa
             if chat(id) != nil {
                 responder(id)
             } else if atendente == nil || !recebeuRetrato {
@@ -175,9 +178,11 @@ final class Conversas {
         }
     }
 
-    func abrirFeed() { noFeed = true }
+    func abrirFeed() { tela = .feed }
 
-    func abrirConversa() { noFeed = false }
+    func abrirConversa() { tela = .conversa }
+
+    func abrirQuadro() { tela = .quadro }
 
     func apagar(_ id: Chat.ID) {
         if case .assunto(id) = destino { destino = .automatico }
@@ -208,6 +213,33 @@ final class Conversas {
 
     func desfazer(_ cartao: CartaoDeRotina, em id: Chat.ID) {
         Task { await atendente?.desfazerRotina(cartao.id, em: id) }
+    }
+
+    func editarCartaoDeRotina(
+        _ cartao: CartaoDeRotina, em id: Chat.ID,
+        titulo: String, objetivo: String, cron: String, fim: Date?
+    ) async -> String? {
+        await atendente?.editarCartaoDeRotina(cartao.id, em: id, titulo: titulo, objetivo: objetivo, cron: cron, fim: fim)
+    }
+
+    func confirmarPlano(_ cartao: CartaoDePlano, em id: Chat.ID) {
+        Task { await atendente?.confirmarPlano(cartao.id, em: id) }
+    }
+
+    func descartarPlano(_ cartao: CartaoDePlano, em id: Chat.ID) {
+        Task { await atendente?.descartarPlano(cartao.id, em: id) }
+    }
+
+    func confirmarDelegacao(_ cartao: CartaoDeDelegacao, em id: Chat.ID) {
+        Task { await atendente?.confirmarDelegacao(cartao.id, em: id) }
+    }
+
+    func descartarDelegacao(_ cartao: CartaoDeDelegacao, em id: Chat.ID) {
+        Task { await atendente?.descartarDelegacao(cartao.id, em: id) }
+    }
+
+    func resolverDivergencia(_ afirmacaoId: UUID, escolha: String, naMensagem mensagemId: Mensagem.ID, em id: Chat.ID) {
+        Task { await atendente?.resolverDivergencia(afirmacaoId, escolha: escolha, naMensagem: mensagemId, em: id) }
     }
 
     func desfazer(_ mudanca: MudancaNaPendencia, em id: Chat.ID) {

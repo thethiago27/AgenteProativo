@@ -55,10 +55,13 @@ public struct PRsNoGitHub: Sendable {
     }()
 
     static func estado(de dados: Data, para pr: PullRequestDoAgente) throws -> EstadoDoPR {
+        struct Head: Decodable { let ref: String? }
         struct Resposta: Decodable {
             let state: String
             let merged_at: Date?
             let html_url: String?
+            let draft: Bool?
+            let head: Head?
         }
         let resposta = try decodificador.decode(Resposta.self, from: dados)
         let situacao: EstadoDoPR.Situacao = if resposta.merged_at != nil {
@@ -75,7 +78,9 @@ public struct PRsNoGitHub: Sendable {
             titulo: pr.titulo,
             url: resposta.html_url ?? pr.url,
             criadoEm: pr.criadoEm,
-            situacao: situacao
+            situacao: situacao,
+            branch: resposta.head?.ref ?? "",
+            rascunho: resposta.draft ?? true
         )
     }
 

@@ -33,7 +33,7 @@ public struct ObjetivoAcompanhado: Hashable, Sendable {
 }
 
 /// Liga Objetivos a Pendências, Episódios e tarefas e soma as horas dos compromissos da semana, tudo em código.
-public enum Acompanhamento {
+extension Acompanhamento {
     public static let diasParaParado = 14
 
     /// Duas ou mais palavras em comum pelos `Termos` do índice.

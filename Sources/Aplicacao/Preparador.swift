@@ -77,6 +77,55 @@ public struct Preparador: Sendable {
         return colheita
     }
 
+    /// Sessão somente de leitura, sem ferramentas de escrita, devolvendo o texto gerado e o uso de contexto informado pelo Motor.
+    /// `prazo` vale para a sessão inteira. Nulo usa o de sempre.
+    public func analisar(
+        instrucoes: String, pedido: String, ferramentas: any FerramentasDoChat = FerramentasSomenteLeitura(),
+        prazo: Duration? = nil
+    ) async throws -> (texto: String, consumo: Int?) {
+        let fim = prazo.map { ContinuousClock.now + $0 }
+        func restante() -> Duration? { fim.map { max(.zero, ContinuousClock.now.duration(to: $0)) } }
+        let buffer = Mutex<String>("")
+        var consumo: Int?
+        var falha: (any Error)?
+        do {
+            let sessao = try await noPrazo(restante()) { [motor, pasta] in
+                try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: ferramentas, alcance: nil)
+            }
+            try Task.checkCancellation()
+            try await noPrazo(restante()) { [motor] in
+                try await motor.dizer(pedido, em: sessao) { novidade in
+                    if case let .texto(pedaco) = novidade {
+                        buffer.withLock { $0 += pedaco }
+                    }
+                }
+            }
+            consumo = await motor.contexto(sessao)?.usados
+        } catch {
+            falha = error
+        }
+        await motor.encerrar()
+        if Task.isCancelled || falha is CancellationError { throw CancellationError() }
+        if let falha { throw Self.legivel(falha) }
+        let texto = buffer.withLock { $0 }.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !texto.isEmpty else { throw ErroDoMotor.falhou("O Claude terminou a análise sem texto.") }
+        return (texto, consumo)
+    }
+
+    public struct FerramentasSomenteLeitura: FerramentasDoChat {
+        public let capacidades: Set<CapacidadeDoChat> = []
+        public init() {}
+        public func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
+            throw FerramentaIndisponivel()
+        }
+        public func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String {
+            throw FerramentaIndisponivel()
+        }
+        public func verAgente() async throws -> String {
+            throw FerramentaIndisponivel()
+        }
+    }
+
     private static func legivel(_ falha: any Error) -> any Error {
         switch falha {
         case is PrazoEsgotado: ErroDoMotor.falhou("Demorou demais, e eu parei.")
@@ -102,8 +151,8 @@ public struct Preparador: Sendable {
     }
 
     /// Passou do prazo ou o app está fechando: o processo é só desta sessão, então cai na hora, em vez de segurar as outras.
-    private func noPrazo<T: Sendable>(_ operacao: @escaping @Sendable () async throws -> T) async throws -> T {
-        try await comPrazo(prazo) { [motor] in
+    private func noPrazo<T: Sendable>(_ limite: Duration? = nil, _ operacao: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await comPrazo(limite ?? prazo) { [motor] in
             let queda = Mutex<Task<Void, Never>?>(nil)
             let resultado: Result<T, any Error> = await withTaskCancellationHandler {
                 do { return .success(try await operacao()) } catch { return .failure(error) }

@@ -58,6 +58,8 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
         let autorizar: @Sendable (Acao) async -> Bool
         /// As ferramentas do app nesta sessão. Não viram pergunta: quem as limita é o código delas.
         let doApp: Set<String>
+        /// Nulo nas conversas, que podem falar de qualquer projeto.
+        var repositorio: Repositorio?
         var texto = ""
         /// Só nas conversas, enquanto uma resposta está chegando.
         var aoReceber: (@Sendable (Novidade) -> Void)?
@@ -65,9 +67,14 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
         var conversa: (conexao: ConexaoJSONRPC, servidor: String)?
         /// Último `usage_update` recebido do adaptador nesta sessão.
         var contexto: UsoDoContexto?
+        /// Escopo estável da sessão para a Guarda de lições (Req 15.10–15.12).
+        var escopoDeGuarda: UUID = UUID()
+        var turnoAtual: UUID = UUID()
     }
 
     private let ajustes: Ajustes
+    private let guardaDeLicoes: GuardaDeLicoes?
+    private let aoConfirmarEnvio: (@Sendable (_ sessaoId: String) async -> Void)?
     private var conexao: ConexaoJSONRPC?
     private var sessoes: [String: Sessao] = [:]
     /// Um por sessão com ferramentas do app, pelo id que o adaptador usa em `mcp/message`.
@@ -75,7 +82,15 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
     /// Os prompts ainda sem resposta.
     private var emCurso: Set<UUID> = []
 
-    public init(_ ajustes: Ajustes) { self.ajustes = ajustes }
+    public init(
+        _ ajustes: Ajustes,
+        guardaDeLicoes: GuardaDeLicoes? = nil,
+        aoConfirmarEnvio: (@Sendable (_ sessaoId: String) async -> Void)? = nil
+    ) {
+        self.ajustes = ajustes
+        self.guardaDeLicoes = guardaDeLicoes
+        self.aoConfirmarEnvio = aoConfirmarEnvio
+    }
 
     // MARK: Tarefa
 
@@ -88,7 +103,7 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             servidores[servidor] = tarefa.equipe.map { ServidorDaEquipe(equipe: $0) }
             defer { servidores[servidor] = nil }
             let id = try await abrirSessao(conexao, tarefa, servidor: tarefa.equipe == nil ? nil : (servidor, ServidorDaEquipe.nome))
-            sessoes[id] = Sessao(autorizar: autorizar, doApp: tarefa.equipe == nil ? [] : ServidorDaEquipe.ferramentas)
+            sessoes[id] = Sessao(autorizar: autorizar, doApp: tarefa.equipe == nil ? [] : ServidorDaEquipe.ferramentas, repositorio: tarefa.repositorio)
             let pedido = UUID()
             emCurso.insert(pedido)
             defer {
@@ -156,7 +171,12 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             _ = try await conferirConta(conexao)
             try await conferirUso(conexao)
             let servidor = UUID().uuidString
-            let doChat = ServidorDoChat(ferramentas: ferramentas)
+            let escopoDeGuarda = UUID()
+            let doChat = ServidorDoChat(
+                ferramentas: ferramentas,
+                guardaDeLicoes: guardaDeLicoes,
+                sessaoDeGuarda: escopoDeGuarda
+            )
             servidores[servidor] = doChat
             do {
                 let tarefa = Tarefa(
@@ -164,7 +184,10 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
                 )
                 let id = try await abrirSessao(conexao, tarefa, servidor: (servidor, ServidorDoChat.nome), sistema: instrucoes)
                 let autorizar: @Sendable (Acao) async -> Bool = alcance?.autorizar ?? { @Sendable _ in false }
-                sessoes[id] = Sessao(autorizar: autorizar, doApp: doChat.nomesNaSessao, conversa: (conexao, servidor))
+                sessoes[id] = Sessao(
+                    autorizar: autorizar, doApp: doChat.nomesNaSessao,
+                    conversa: (conexao, servidor), escopoDeGuarda: escopoDeGuarda
+                )
                 return id
             } catch {
                 servidores[servidor] = nil
@@ -208,7 +231,13 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
     }
 
     private func esquecer(_ id: String) {
-        if let servidor = sessoes.removeValue(forKey: id)?.conversa?.servidor { servidores[servidor] = nil }
+        if let removida = sessoes.removeValue(forKey: id) {
+            if let servidor = removida.conversa?.servidor { servidores[servidor] = nil }
+            if let guardaDeLicoes {
+                let escopo = removida.escopoDeGuarda
+                Task { await guardaDeLicoes.limparSessao(escopo) }
+            }
+        }
     }
 
     // MARK: Protocolo
@@ -328,7 +357,8 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
     }
 
     private func enviar(_ texto: String, sessao id: String, pedido: UUID, por conexao: ConexaoJSONRPC) async throws -> JSON {
-        try await withTaskCancellationHandler {
+        sessoes[id]?.turnoAtual = UUID()
+        let resposta = try await withTaskCancellationHandler {
             try await conexao.pedir("session/prompt", [
                 "sessionId": .texto(id), "prompt": [["type": "text", "text": .texto(texto)]],
             ])
@@ -340,6 +370,9 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
                 if await self.esperando(pedido) { await conexao.encerrar() }
             }
         }
+        // Req 16.4: confirma envio ao adaptador somente após a entrega ser aceita.
+        await aoConfirmarEnvio?(id)
+        return resposta
     }
 
     /// Pelo pedido, não pela sessão: uma conversa continua aberta depois de interrompida.
@@ -390,6 +423,26 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             if case .outra(let ferramenta) = acao, sessao.doApp.contains(ferramenta) {
                 permitido = true
             } else {
+                // Req 15.12: ferramentas nativas são apenas observadas pela Guarda (nunca interceptadas).
+                if let guardaDeLicoes {
+                    let toolCall = parametros["toolCall"]
+                    let nomeNativa = toolCall["_meta"]["claudeCode"]["toolName"].comoTexto ?? toolCall["name"].comoTexto ?? ""
+                    var argsTexto: [String: String] = [:]
+                    if case .objeto(let entrada) = toolCall["rawInput"] {
+                        for (k, v) in entrada {
+                            if let s = v.comoTexto { argsTexto[k] = s }
+                        }
+                    }
+                    _ = await guardaDeLicoes.avaliar(
+                        escopoSessao: sessao.escopoDeGuarda,
+                        canal: sessao.conversa == nil ? .tarefa : .sessaoDeAssunto,
+                        turno: sessao.turnoAtual,
+                        repositorio: sessao.repositorio,
+                        ferramenta: nomeNativa,
+                        argumentos: argsTexto,
+                        nativa: true
+                    )
+                }
                 permitido = await sessao.autorizar(acao)
             }
         }

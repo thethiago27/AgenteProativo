@@ -34,7 +34,13 @@ public protocol LeitorDePaginas: Sendable {
 /// Por que uma busca ou uma página não veio. É o que o Claude lê.
 public struct FalhaNaWeb: Error, Hashable, CustomStringConvertible {
     public let description: String
-    public init(_ motivo: String) { description = motivo }
+    /// O Mac está sem internet: a culpa não é da página.
+    public let semInternet: Bool
+
+    public init(_ motivo: String, semInternet: Bool = false) {
+        description = motivo
+        self.semInternet = semInternet
+    }
 }
 
 /// A internet do assistente. O Claude não a alcança sozinho: tudo o que sai e o que chega passa por aqui.

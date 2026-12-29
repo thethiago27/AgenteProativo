@@ -87,7 +87,7 @@ public enum DetectorDePadroes {
     }
 
     /// O primeiro pedido do Padrão se parece com o título, com o texto ou com o pedido da rotina.
-    static func parecido(_ padrao: Padrao, com rotina: Rotina) -> Bool {
+    public static func parecido(_ padrao: Padrao, com rotina: Rotina) -> Bool {
         [rotina.titulo, rotina.objetivo, rotina.pedido].contains { parecidos(padrao.chave, $0) }
     }
 

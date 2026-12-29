@@ -1,7 +1,88 @@
 import Foundation
 
-/// A linha "Lição: …" com que o Agente encerra o resumo quando aprendeu algo útil para a próxima tarefa no repositório.
-public enum Licao {
+public enum Aplicacao: String, Codable, Sendable { case permanente, contextual, naoClassificada }
+public enum ModoDoGatilho: String, Codable, Sendable { case desligado, observacao, apresentacao }
+public enum DecisaoDoGatilho: Sendable { case nada, registrar, apresentar }
+
+public struct IdentidadeDaLicao: Hashable, Sendable, Codable {
+    public let id: UUID
+    public let revisao: Int
+
+    public init(id: UUID, revisao: Int) {
+        self.id = id
+        self.revisao = revisao
+    }
+}
+
+public struct GatilhoDaLicao: Hashable, Sendable, Codable {
+    public let ferramenta: String
+    public let campo: String
+    public let comparacao: Comparacao
+    public let texto: String
+    public var modo: ModoDoGatilho
+
+    public init(ferramenta: String, campo: String, comparacao: Comparacao, texto: String, modo: ModoDoGatilho) {
+        self.ferramenta = ferramenta
+        self.campo = campo
+        self.comparacao = comparacao
+        self.texto = texto
+        self.modo = modo
+    }
+
+    public enum Comparacao: String, Codable, Sendable { case prefixo, conteudo }
+    public static let maximoDoTexto = 120
+
+    public func invalidez(ferramentas: [String: Set<String>]) -> String? {
+        guard let campos = ferramentas[ferramenta] else { return "Ferramenta desconhecida" }
+        guard campos.contains(campo) else { return "Campo desconhecido" }
+        guard !texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              texto.count <= Self.maximoDoTexto else { return "Informe entre 1 e 120 caracteres" }
+        return nil
+    }
+
+    public func combina(valor: String) -> Bool {
+        func normalizar(_ s: String) -> String {
+            s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
+        }
+        let alvo = normalizar(valor), busca = normalizar(texto)
+        guard !busca.isEmpty else { return false }
+        return comparacao == .prefixo ? alvo.hasPrefix(busca) : alvo.contains(busca)
+    }
+
+    public func decidir(ferramenta: String, argumentos: [String: String], nativa: Bool,
+                        apresentada: Bool) -> DecisaoDoGatilho {
+        guard modo != .desligado, self.ferramenta == ferramenta,
+              invalidez(ferramentas: [ferramenta: Set(argumentos.keys)]) == nil,
+              let valor = argumentos[campo], combina(valor: valor) else { return .nada }
+        if modo == .observacao || nativa { return .registrar }
+        return apresentada ? .nada : .apresentar
+    }
+}
+
+public struct Licao: Hashable, Sendable, Codable {
+    public let identidade: IdentidadeDaLicao
+    public let projeto: Repositorio
+    public let secao: String
+    public let texto: String
+    public let aplicacao: Aplicacao
+    public let gatilho: GatilhoDaLicao?
+    public let confianca: Confianca
+    public let aceita: Bool
+
+    public init(identidade: IdentidadeDaLicao, projeto: Repositorio, secao: String, texto: String, aplicacao: Aplicacao, gatilho: GatilhoDaLicao?, confianca: Confianca, aceita: Bool) {
+        self.identidade = identidade
+        self.projeto = projeto
+        self.secao = secao
+        self.texto = texto
+        self.aplicacao = aplicacao
+        self.gatilho = gatilho
+        self.confianca = confianca
+        self.aceita = aceita
+    }
+}
+
+extension Licao {
+    /// A linha de aprendizado no fim do resumo do Agente.
     public static let maximo = 300
 
     /// A última linha "Lição: …" com conteúdo, em uma linha, sem links completos nem segredos, até 300 caracteres.

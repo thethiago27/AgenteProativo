@@ -64,6 +64,30 @@ public actor Livro {
         return balanco
     }
 
+    /// Persiste a última conferência válida, o motivo de falha por Fonte e o último estado lido de cada PR do Agente (Req 23.9, 23.10).
+    public func registrarEstadoDoVigia(
+        fonte: String, valida: Bool, motivo: String? = nil, prsDoAgente: [EstadoDePRDoAgente]? = nil
+    ) throws {
+        var atual = try ler()
+        var fontes = atual.fontesDoVigia ?? [:]
+        var estado = fontes[fonte] ?? EstadoDaFonte(fonte: fonte)
+        let instante = agora()
+        if valida {
+            estado.ultimaAtualizacaoValida = instante
+            estado.motivoDaFalha = nil
+            estado.ultimaFalhaEm = nil
+        } else {
+            estado.ultimaFalhaEm = instante
+            estado.motivoDaFalha = motivo ?? "Falha desconhecida"
+        }
+        fontes[fonte] = estado
+        atual.fontesDoVigia = fontes
+        if let prsDoAgente {
+            atual.prsDoAgente = prsDoAgente
+        }
+        try gravar(atual)
+    }
+
     public func acompanhar(_ sim: Bool) throws {
         var atual = try ler()
         guard atual.acompanhar != sim else { return }

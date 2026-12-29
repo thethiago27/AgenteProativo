@@ -13,12 +13,15 @@ public struct Material: Hashable, Sendable {
     public let textosPessoais: [String]
     /// Chaves de Padrões incluídos na revisão da semana, para não voltarem nas próximas.
     public let padroesIncluidos: [String]
+    /// Padrões completos detectados na revisão da semana, para preencher justificativa nos cartões de rotina (Req 22.1).
+    public let padroes: [Padrao]
     /// Série da reunião, quando é preparação de reunião.
     public let serieDaReuniao: String?
 
     public init(
         momento: Momento, texto: String, vazio: Bool, motivoSeVazio: String? = nil,
-        pessoal: Bool = false, textosPessoais: [String] = [], padroesIncluidos: [String] = [], serieDaReuniao: String? = nil
+        pessoal: Bool = false, textosPessoais: [String] = [], padroesIncluidos: [String] = [],
+        padroes: [Padrao] = [], serieDaReuniao: String? = nil
     ) {
         self.momento = momento
         self.texto = texto
@@ -27,6 +30,7 @@ public struct Material: Hashable, Sendable {
         self.pessoal = pessoal
         self.textosPessoais = textosPessoais
         self.padroesIncluidos = padroesIncluidos
+        self.padroes = padroes
         self.serieDaReuniao = serieDaReuniao
     }
 
@@ -212,7 +216,8 @@ public enum Materiais {
         let textosPessoais = extrairTextos(compromissos: compromissos, pendencias: pendenciasUsadas, episodios: episodios)
         return Material(
             momento: .semana, texto: secoes.joined(separator: "\n\n"), vazio: false,
-            pessoal: pessoal, textosPessoais: textosPessoais, padroesIncluidos: padroes.map(\.chave)
+            pessoal: pessoal, textosPessoais: textosPessoais, padroesIncluidos: padroes.map(\.chave),
+            padroes: padroes
         )
     }
 

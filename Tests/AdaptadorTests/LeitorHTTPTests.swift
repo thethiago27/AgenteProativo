@@ -211,4 +211,42 @@ private final class SiteLocal: Sendable {
         #expect(final.host()?.hasSuffix("swift.org") == true && pagina.texto.contains("](https://"))
         await #expect(throws: FalhaNaWeb.self) { try await LeitorHTTP().ler(URL(string: "https://expired.badssl.com/")!, conferir: conferir) }
     }
+
+    // MARK: Acompanhamento de páginas
+
+    /// Um corte no meio da página pareceria um item novo, um trecho apagado ou um preço que sumiu.
+    @Test func acompanhamentoLeAPaginaInteira() async throws {
+        let enchimento = String(repeating: "<p>Mais uma linha da página, com texto comum.</p>", count: 1_500)
+        let itens = (0..<1_200).map { "<item><guid>https://exemplo.org/noticias/item-\($0)</guid></item>" }.joined()
+        let site = try await SiteLocal([
+            "/loja": .http(200, Self.html, Data("<title>Loja</title>\(enchimento)<p>Mac Mini M4 por R$ 4.990,00</p>".utf8)),
+            "/guia": .http(200, Self.html, Data("<h1>Guia</h1>\(enchimento)<h2>Uso</h2><p>Rode o app.</p>".utf8)),
+            "/feed": .http(200, ["Content-Type": "application/rss+xml"], Data("<rss><channel>\(itens)</channel></rss>".utf8)),
+            "/enorme": .http(200, Self.html, Data("<h2>Uso</h2><p>Rode o app.</p>\(String(repeating: enchimento, count: 25))".utf8)),
+        ])
+        // O navegador do assistente continua cortando: o texto dele vai para o Claude.
+        #expect(try await ler(site, "/loja").pagina.cortada)
+
+        let http = LeitorHTTP(maximoDeTexto: LeitorDePaginasWeb.maximoDeTexto, resolver: { _ in ["93.184.215.14"] })
+        let texto = try await http.ler(site.url("/loja")) { $0 }.pagina
+        #expect(!texto.cortada && LeitorDePaginasWeb.extrairPreco(de: texto.texto, produto: "Mac Mini M4", variante: nil, moeda: "BRL") == 499_000)
+        let guia = try await http.ler(site.url("/guia")) { $0 }.pagina
+        #expect(LeitorDePaginasWeb.extrairTrecho(de: guia.texto, titulo: "Uso")?.count == 1)
+        let feed = try await http.ler(site.url("/feed")) { $0 }.pagina
+        #expect(LeitorDePaginasWeb.extrairFeed(de: feed.texto)?.count == 1_200)
+        #expect(try await http.ler(site.url("/enorme")) { $0 }.pagina.cortada)
+    }
+
+    /// Req 8.4: sem internet, o acompanhamento espera sem contar erro. Um site que não existe conta.
+    @Test func semInternetNaoEErroDaPagina() async throws {
+        func erro(conectado: Bool) async -> ErroDeFonteDeAcompanhamento? {
+            let leitor = LeitorDePaginasWeb(leitorHTTP: LeitorHTTP(resolver: { _ in [] }, conectado: { conectado }))
+            do {
+                _ = try await leitor.lerPagina(url: "https://exemplo.org/", titulo: "Uso")
+                return nil
+            } catch { return error as? ErroDeFonteDeAcompanhamento }
+        }
+        #expect(await erro(conectado: false) == .semInternet("Sem conexão com a internet."))
+        #expect(await { if case .erroPassageiro = await erro(conectado: true) { true } else { false } }())
+    }
 }

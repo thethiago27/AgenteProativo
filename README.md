@@ -43,8 +43,8 @@ O botão **Deixar o assistente usar o Mac e a internet** vem ligado. O que ele l
 
 ## As telas
 
-- **Agente Proativo** é a janela principal, onde você [conversa](#conversar) e vê o [Feed](#feed). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta as [conexões](#conexões), as [pendências](#pendências-e-vigia), a [memória em camadas e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa e os momentos](#iniciativa), o [feed](#feed), as [rotinas](#rotinas) e as [permissões](#permissões).
+- **Agente Proativo** é a janela principal, onde você vê o [Feed](#feed), [conversa](#conversar) e acompanha o [Quadro](#quadro). Ela abre junto com o app e quando você clica nele no Dock.
+- **Ajustes** (⌘,) junta as [conexões](#conexões), os logins, as [pendências](#pendências-e-vigia), a [memória em camadas com lições e a personalidade](#memória-e-personalidade), o que está no [índice](#o-que-está-guardado), a [iniciativa e os momentos](#iniciativa), o [feed](#feed), as [rotinas e acompanhamentos](#rotinas), os [especialistas](#planos-e-especialistas) e as [permissões](#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
@@ -71,7 +71,7 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Na janela principal, a barra lateral mostra só o **Feed** e a **Conversa** (com o contador de avisos não vistos). Tudo entra numa **Conversa central** única, em ordem cronológica com separadores por dia (**Hoje**, **Ontem** ou a data): o que você escreve, os avisos da [iniciativa](#iniciativa) e das [rotinas](#rotinas) e os itens do [Feed](#feed) sobre os quais você quis conversar. As conversas guardadas de versões anteriores entram automaticamente, sem migração.
+Na janela principal, a barra lateral mostra o **Feed**, a **Conversa** (com o contador de avisos não vistos) e o **Quadro**. Tudo o que chega vira mensagem numa **Conversa central** única, em ordem cronológica com separadores por dia (**Hoje**, **Ontem** ou a data): o que você escreve, os avisos da [iniciativa](#iniciativa), das [rotinas e acompanhamentos](#rotinas), dos [planos e especialistas](#planos-e-especialistas) e os itens do [Feed](#feed) sobre os quais você quis conversar. As conversas guardadas de versões anteriores entram automaticamente, sem migração.
 
 Por dentro, a Conversa central se divide em **Assuntos** — cada um com o próprio cabeçalho (origem, título e data/hora da primeira mensagem), as próprias marcas e a própria sessão do Claude. A lista mostra as 150 mensagens mais novas de cada vez, com **Mostrar anteriores** no começo para carregar mais 150 por vez.
 
@@ -131,10 +131,12 @@ Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Applicatio
     "antecedenciaEmMinutos": 60, "preparacoesPorDia": 4
   },
   "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 },
+  "acompanhamentos": { "errosSeguidos": 3, "analises": 10, "esperaPelosChecksEmMinutos": 15 },
   "feed": { "horario": "0 9 * * *", "itensPorVez": 5 }
 },
 "conversa": { "novoAssuntoEmMinutos": 60, "caracteresAoRetomar": 12000, "tokensPorSessao": 60000 },
-"pendencias": { "seguimentoEmDias": 3 }
+"pendencias": { "seguimentoEmDias": 3 },
+"licoes": { "exposicoesEmDias": 90 }
 ```
 
 ### O Mac
@@ -236,16 +238,21 @@ Ler a agenda marca a conversa, como `buscar_pessoal`. Criar, mudar e apagar pass
 
 ### Rotinas
 
-Peça numa conversa, e o Claude agenda com a ferramenta `criar_rotina`:
+Peça numa conversa, e o Claude agenda com `criar_rotina` ou `acompanhar`:
 
-| Tipo     | Exemplo                                                    | O que faz na hora                                       | Usa o seu plano |
-| -------- | ---------------------------------------------------------- | ------------------------------------------------------- | --------------- |
-| Lembrete | "me lembre amanhã às 9h de pagar o boleto"                 | só notifica                                             | não             |
-| Alerta   | "me avise quando sair o Swift 7; olhe duas vezes por dia"  | confere se aconteceu e só avisa quando acontecer        | a cada vez      |
-| Pesquisa | "toda sexta de manhã, me traga as novidades do Swift"      | traz o que há de novo e, se não houver nada, fica quieta | a cada vez      |
+| Tipo           | Exemplo                                                    | O que faz na hora                                       | Usa o seu plano |
+| -------------- | ---------------------------------------------------------- | ------------------------------------------------------- | --------------- |
+| Lembrete       | "me lembre amanhã às 9h de pagar o boleto"                 | só notifica                                             | não             |
+| Acompanhamento | "me avise quando o PR #42 estiver pronto para revisão"     | confere em código no Mac e só avisa quando muda         | não (só na Análise opcional) |
+| Alerta         | "me avise quando sair o Swift 7; olhe duas vezes por dia"  | confere se aconteceu e só avisa quando acontecer        | a cada vez      |
+| Pesquisa       | "toda sexta de manhã, me traga as novidades do Swift"      | traz o que há de novo e, se não houver nada, fica quieta | a cada vez      |
 
 - **Se você pediu**, o [revisor](#revisor) confere e a rotina já fica criada: a conversa mostra "Criei: …", com **Desfazer**.
-- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão, e nada existe até você confirmar. Numa conversa que leu e-mail ou agenda, o revisor recebe só o tipo e o horário da rotina, sem o título nem o texto, que podem ter vindo de lá.
+- **Se a ideia foi dele**, ou o revisor ficou em dúvida, aparece um cartão editável (com justificativa, origem, aviso se veio de conteúdo externo, custo estimado, frequência e validade), e nada existe até você confirmar. Recusar uma sugestão vinda de padrões repetidos das suas conversas impede que o mesmo padrão volte por 30 dias. Numa conversa que leu e-mail ou agenda, o revisor recebe só o tipo e o horário da rotina, sem o título nem o texto, que podem ter vindo de lá.
+
+**Acompanhamentos (`acompanhar`).** Rodam em código neste Mac sem gastar o plano do Claude na Verificação. Cobrem sete fontes: **PR** no GitHub (`prontoParaRevisao`, com leitura condicional `If-None-Match` e nunca gravando no GitHub), **release** no GitHub (`releases/latest`), **feed RSS/Atom**, **Trecho** de página pública, **preço** em página pública (sem cookies nem login, pelas travas de `EnderecoDaWeb`), **e-mail** (apenas se a conversa puder ler pessoal; envia só tipo e horário ao Revisor) e **reunião** (segue a ocorrência mesmo se ela for adiada ou adiantada, e acaba quando a reunião começa). Sem internet, a Verificação espera a conexão voltar e não conta como erro. Quando uma mudança pede resumo mais rico, uma **Análise** opcional do Claude roda até o limite `assistente.acompanhamentos.analises` (10 por monitor, dentro do teto 24h de `execucoesPorDia` e `usoMaximoDoPlano`); sem cota ou com o limite esgotado, o aviso sai direto em código.
+
+Os limites dos Acompanhamentos mudam em `"assistente": { "acompanhamentos": { "errosSeguidos": 3, "analises": 10, "esperaPelosChecksEmMinutos": 15 } }` (faixas aceitas: `errosSeguidos` de 1 a 10, `analises` de 0 a 50 e `esperaPelosChecksEmMinutos` de 5 a 60).
 
 Uma rotina roda uma vez e some, ou se repete, com no mínimo 30 minutos entre uma vez e outra. O que se repete expira em 30 dias, a menos que você diga até quando vale, e uma notificação avisa quando expirar. Cabem 20 rotinas ativas.
 
@@ -255,12 +262,28 @@ O aviso chega como notificação e entra na Conversa central como um novo Assunt
 
 Para não gastar a sua cota:
 
-- as rotinas rodam uma de cada vez, até `execucoesPorDia` somadas em 24 horas (24). As que sobram esperam uma vaga;
-- com o plano do Claude ou o do ChatGPT acima de `usoMaximoDoPlano`, a rotina espera ele renovar.
+- as rotinas que usam IA (alertas, pesquisas e Análises de acompanhamentos) rodam uma de cada vez, até `execucoesPorDia` somadas em 24 horas (24). As que sobram esperam uma vaga;
+- com o plano do Claude ou o do ChatGPT acima de `usoMaximoDoPlano`, a execução com IA espera ele renovar (as verificações em código dos acompanhamentos continuam rodando normalmente).
 
 As rotinas rodam com o app aberto. Se o app estava fechado ou o Mac dormindo, a que passou da hora roda quando voltarem, uma vez só, e o lembrete diz para quando era. Se as notificações do app estiverem desligadas nos Ajustes do Sistema, a lista mostra esse motivo.
 
-A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado, e tem **Pausar**, **Editar**, **Renovar** e **Apagar**. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json`, na pasta do app, que o assistente não lê nem altera.
+A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última, com o motivo de uma falha ou de não ter avisado. Para cada **Acompanhamento**, mostra também Alvo, Critério, última Leitura completa, próxima Verificação, última mudança, Motivo do silêncio, Condições abertas, contadores (verificações, respostas 304, análises e entregas) e estados distintos (ativo, pausado, espera da fonte, erro passageiro, parado ou concluído), com **Testar**, **Executar agora**, **Histórico**, **Editar** (sem trocar Alvo nem Critério), **Pausar**, **Recomeçar**, **Tentar de novo** e **Apagar** — e só **Histórico** e **Apagar** quando concluído. Nela, o horário do que se repete é um [cron](https://pt.wikipedia.org/wiki/Crontab) de 5 campos, com a leitura em português embaixo. As rotinas ficam em `rotinas.json` e os monitores em `acompanhamentos/<id>.json` (0600), na pasta do app, que o assistente não lê nem altera.
+
+### Quadro
+
+O terceiro item da barra lateral (depois do **Feed** e da **Conversa**) é o **Quadro**. Abrir o Quadro lê **apenas os arquivos já guardados neste Mac**, sem consultar a internet nem gastar o plano do Claude. Ele reúne quatro seções independentes:
+
+- **Projetos**: repositórios conhecidos e estado das tarefas do agente;
+- **PRs**: PRs abertos do agente (guardados pelo Vigia) e PRs acompanhados;
+- **Pendências**: resumo das pendências abertas no Livro;
+- **Objetivos**: metas do `MEMORIA.md` e **Planos** em andamento (com ações inline para aprovar etapa, retomar, pausar ou cancelar).
+
+Cada seção mostra sua **Fonte**, a última atualização válida, a marca **Atrasado** com o motivo caso a última atualização daquela fonte tenha falhado, e um botão **Atualizar** que delega a atualização apenas a quem cuida daquela Fonte — a falha de uma seção nunca apaga os últimos dados válidos nem bloqueia as outras.
+
+### Planos e Especialistas
+
+- **Planos (`planejar`)**: para metas de várias etapas em um repositório, o Claude mostra um **Cartão de plano** na conversa. Nada roda até você confirmar. Cada etapa tem **Critérios de aceite** verificados em código por evidências objetivas (PR aberto, checks/CI, testes passando e aprovação humana), nunca apenas pelo relato do modelo. Toda etapa abre PR estritamente em **rascunho** (`draft: true`, sem jamais publicar pronto) e carrega uma marca determinística para reconciliar o estado ao reiniciar o app sem duplicar tarefas. Uma etapa que depende de outra no mesmo repositório começa do trabalho dela, mesmo antes do merge; se os dois não se juntam, ela para e diz o motivo. Se o CI ainda não começou, o app espera `esperaPelosChecksEmMinutos` antes de reprovar. **Pausar** e **Cancelar** tiram da fila o que não começou, e o que já está rodando termina. Os planos ficam em `conhecimento/planos.json` (0600, podados 90 dias após encerrados).
+- **Especialistas (Ajustes › Especialistas e `delegar`)**: cadastre **Perfis de especialista** com nome, especialidade, ferramentas somente leitura permitidas (`buscar_memoria`, `buscar_pessoal`, `ver_agente`, `ver_pendencias`, `pesquisar`, `abrir_pagina`), projetos permitidos e limites de orçamento (0–12 buscas, 0–15 páginas e 1–10 minutos). A ferramenta `delegar` só aparece quando existe pelo menos um especialista cadastrado e exige confirmação no **Cartão de delegação**, mostrando o **escopo efetivo** (sempre a interseção entre o perfil e o que a conversa atual pode acessar; escopo vazio é recusado). A execução roda um **Pesquisador** e um **Conferente** independentes (ambos somente leitura e contabilizados no teto de 24h) e entrega o relatório em um Assunto `"Especialista: nome"`. Quando Pesquisador e Conferente divergem em algum fato, cada **Divergência** aparece no relatório com botão **Resolver** inline. Se o Conferente não responde no formato esperado, o relatório diz que nada foi conferido. Um especialista sem projetos não vê nada de projeto, e o Assunto do relatório fica marcado se a pergunta ou a pesquisa passou por e-mail, agenda ou pendências pessoais. Os perfis ficam em `conhecimento/especialistas.json` (0600).
 
 ### Pendências e Vigia
 
@@ -325,6 +348,7 @@ O resumo é curto e informal, como quem conta a novidade para um amigo: 1 ou 2 f
 | --- | --- |
 | **Me interessa** e **Não me interessa** | ensinam o feed. Tocar de novo tira a reação |
 | **Ver fonte** | abre a página no seu navegador. Conta como um interesse mais fraco |
+| **Acompanhar** | cria um Acompanhamento compatível com o item (release, RSS/Atom, Trecho, preço ou pesquisa de novidades do tema com aviso de custo), com prévia de Fonte, condição, frequência, validade e destino. Separado de Conversar sobre isto; apagar o Acompanhamento preserva o item no Feed |
 | **Conversar sobre isto** | cria (ou retoma) um Assunto na Conversa central que já começa com o item, selecionado como Destino |
 
 **O que ele aprende.** Os temas e os tipos sobem ou descem com as suas reações, e o que é mais antigo pesa menos. Três **Não me interessa** num tema em 30 dias, sem nada a favor, tiram o tema do feed por 30 dias. A aba **Feed** mostra cada tema em alta, em baixa ou silenciado, com o motivo, e **Esquecer o que aprendeu** recomeça a conta sem apagar os itens.
@@ -405,11 +429,11 @@ Tudo fica neste Mac, menos o que está aqui. As seções de cada parte trazem os
 
 | Para                         | O quê                                                                                                                                                                                  | Quando                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto, pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados. No feed, `SOUL.md`, `MEMORIA.md`, os títulos dos itens recentes, as suas reações e o que ele aprendeu com elas | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nos Momentos, na Chamada livre, no feed, no Consolidador e no Lapidador |
-| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos, na iniciativa e no feed), para o [revisor](#revisor) (incluindo cada Site novo e os rótulos de cada Botão clicado, sem valores de campos), o texto que chega da internet — **inclusive o texto das páginas lidas por `ver_pagina` no Chrome do assistente, mesmo em sites logados** — e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe senhas, `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, preferências nem as reações e o aprendizado do feed | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
-| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. No feed, só o texto das pesquisas. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, preferências nem as reações e o aprendizado do feed | com o login do ChatGPT                                                               |
-| O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login no `abrir_pagina`; no Chrome do assistente, o que você ou o assistente abrir e preencher com os cookies do perfil próprio | quando ele abre uma página ou usa o Chrome do assistente, e quando o app busca a capa de um item do feed |
-| GitHub                       | os branches e os PRs das tarefas, e leitura de status de PRs e revisões pedidas pelo Vigia                                                                                             | quando uma tarefa termina com mudanças ou o Vigia confere pendências                 |
+| Anthropic (Claude)           | o que você escreve, `SOUL.md`, `MEMORIA.md`, preferências e tudo o que o Claude ler para responder: memória, memórias de projeto (e Lições selecionadas ou orientações de Gatilhos, sempre como dado consultivo), pendências, episódios, e-mails, agenda, arquivos, saída de comandos e páginas. Nas tarefas, o código, só as seções de trabalho do `MEMORIA.md` e só a memória e Lições do próprio projeto (nunca `SOUL.md`, pendências, episódios pessoais nem preferências). Em Análises de Acompanhamentos, só o resumo estruturado da mudança (nunca logs brutos de CI). Em delegações de Especialistas, só o que cabe no escopo efetivo (interseção somente leitura). Na consolidação, as conversas novas, leituras, até 40 pendências abertas e até 3 memórias de projetos citados. No feed, `SOUL.md`, `MEMORIA.md`, os títulos dos itens recentes, as suas reações e o que ele aprendeu com elas | nas conversas, nas tarefas, nos alertas, nas pesquisas agendadas, nas Análises opcionais de acompanhamentos, nas delegações de Especialistas, nos Momentos, na Chamada livre, no feed, no Consolidador e no Lapidador |
+| Google (Gemini Decisions)    | a ação e as suas mensagens (ou uma frase fixa nos Momentos, na iniciativa e no feed), para o [revisor](#revisor) (incluindo cada Site novo e os rótulos de cada Botão clicado, sem valores de campos; em rotinas/acompanhamentos após leitura de e-mail ou agenda, apenas tipo e horário), o texto que chega da internet — **inclusive o texto das páginas lidas por `ver_pagina` no Chrome do assistente, mesmo em sites logados** — e o resumo de cada parte dos [subagentes](#o-que-vai-para-os-subagentes). Nunca recebe senhas, `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, `exposicoes.json`, `especialistas.json`, `planos.json`, preferências nem as reações e o aprendizado do feed | com a chave do Gemini, quando algo precisa ser conferido ou uma parte é distribuída  |
+| OpenAI (Codex)               | o texto de cada pesquisa e, nos subagentes do GPT, o pedido e o código que eles lerem. No feed e em Especialistas com `pesquisar`, só o texto das pesquisas. Nunca recebe `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto, preferências nem as reações e o aprendizado do feed | com o login do ChatGPT                                                               |
+| O site de uma página         | o endereço pedido e o seu IP, sem cookies nem login no `abrir_pagina` e nos Acompanhamentos públicos (RSS/Atom, Trecho e preço, com cabeçalhos condicionais `If-None-Match` / `If-Modified-Since`); no Chrome do assistente, o que você ou o assistente abrir e preencher com os cookies do perfil próprio | quando ele abre uma página, usa o Chrome do assistente, verifica um Acompanhamento público ou busca a capa de um item do feed |
+| GitHub                       | os branches e os PRs em rascunho das tarefas e etapas de Planos; leitura condicional (`If-None-Match`) de status de PRs, checks, revisões pedidas e `releases/latest` pelo Vigia e pelos Acompanhamentos (zero escritas em acompanhamentos); leitura sob demanda e limitada em bytes de logs de jobs em Planos com critério `testesPassaram` (nunca gravados em disco nem enviados a modelos) | quando uma tarefa termina com mudanças, um Plano verifica evidências ou o Vigia e os Acompanhamentos conferem o GitHub |
 | Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
 
 O índice, o Vigia, a triagem, o aprendizado rápido do perfil, as preferências, a conta dos interesses do feed e os lembretes rodam no próprio Mac.
@@ -545,7 +569,7 @@ Instale o app e o `memoria` da mesma versão. Um `memoria` antigo se recusa a ab
 Os arquivos de memória e personalidade ficam em `~/Library/Application Support/AgenteProativo/conhecimento/` (permissão 0600, fora do alcance das ferramentas do assistente e do sandbox):
 
 - **`MEMORIA.md` (aba Memória › Você)**: o que o assistente sabe de você — Fatos, Gostos, O que irrita, Como se comunica, Rotina, Pessoas importantes, Objetivos, Compromissos, Trabalho e "Trabalho, das suas notas". Substitui o `perfil.json`.
-- **`projetos/<dono>/<repo>.md` (aba Memória › Projetos)**: memória separada por repositório (até 20.000 caracteres; até 8.000 entram nas tarefas daquele projeto). Guarda Objetivos, Arquitetura e Decisões (mudados só com a sua palavra) e as seções operacionais **Funcionou**, **Falhou** e **Precisou de você** (até 20 tópicos por seção), alimentadas automaticamente pelas lições das tarefas do agente, pelas recusas em aprovações, pelo **Desfazer** e pelo desfecho dos PRs no GitHub.
+- **`projetos/<dono>/<repo>.md` (aba Memória › Projetos)**: memória separada por repositório (até 20.000 caracteres; até 8.000 entram nas tarefas daquele projeto). Guarda Objetivos, Arquitetura e Decisões (mudados só com a sua palavra) e as seções operacionais **Funcionou**, **Falhou** e **Precisou de você** (até 20 tópicos por seção), alimentadas automaticamente pelas lições das tarefas do agente, pelas recusas em aprovações, pelo **Desfazer** e pelo desfecho dos PRs no GitHub. Cada **Lição** tem identidade própria (`id` e revisão), classificação de **Aplicação** (`Permanente`, `Contextual` ou `Não classificada`), **Gatilho** opcional (ferramenta, campo e prefixo/conteúdo — nasce sempre em **Desligado**, podendo ir para **Observação** ou **Apresentação**, que devolve orientação consultiva antes de ferramentas do app sem nunca liberar ações nem inspecionar segredos), histórico das últimas **Exposições** (`correspondência`, `inclusão`, `envio confirmado`, `reensino` e `resultado` mostrado sempre como **relação a investigar**, nunca causalidade) e a lista explícita de **Canais sem cobertura**. As exposições ficam em `conhecimento/exposicoes.json` (0600, podadas após `licoes.exposicoesEmDias`, padrão 90 dias, faixa de 7 a 365).
 - **`diario.json` (aba Memória › Diário)**: memória episódica com data (decisões, combinados, reuniões, conversas e fechamentos do dia), guardada por 365 dias (até 2.000 itens) e indexada no índice local separando episódios de trabalho e episódios pessoais. Você pode **Corrigir** ou **Esquecer** qualquer episódio.
 - **Procedência e Revisar (`MEMORIA.procedencia.json` e `<repo>.procedencia.json`)**: todo tópico tem origem, datas, **Confiança** (baixa, média ou alta) e data de revisão. Uma leitura nunca sobrescreve um tópico de Confiança alta — vira uma **Sugestão guardada**. A sub-aba **Revisar** reúne tudo o que venceu, tem confiança baixa ou tem sugestões guardadas, com **Confirmar**, **Corrigir**, **Esquecer**, **Aceitar** e **Recusar**, além do botão **Ver a procedência de tudo**. Se o arquivo `.procedencia.json` corromper, ele é renomeado para `.estragado` e reconstruído a partir do Markdown.
 - **`SOUL.md` (aba Personalidade)**: a personalidade do assistente — Fixo, Princípios, Jeito de falar e Limites. As regras de segurança do app sempre valem mais do que o `SOUL.md`. A seção **Fixo** só você muda.

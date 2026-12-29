@@ -92,7 +92,18 @@ final class Painel {
     private(set) var documentosDosProjetos: [Repositorio: DocumentoMarkdown] = [:]
     private(set) var registrosDosProjetos: [Repositorio: [RegistroDeMudanca]] = [:]
     private(set) var procedenciasDosProjetos: [Repositorio: [FichaDeTopico]] = [:]
+    private(set) var licoesDosProjetos: [Repositorio: [Licao]] = [:]
+    private(set) var exposicoesPorLicao: [UUID: [Exposicao]] = [:]
     private(set) var erroDosProjetos: String?
+    /// Perfis de especialista configurados (Req 24).
+    private(set) var perfisDeEspecialista: [PerfilDeEspecialista] = []
+    private(set) var erroDosEspecialistas: String?
+    /// Planos ativos e recentes + estado do Quadro (Req 19–21, 23).
+    private(set) var planosAtivosERecentes: [Plano] = []
+    private(set) var atualizandoSecaoDoQuadro: Set<SecaoDoQuadro.Tipo> = []
+    private(set) var estadoFonteObjetivos = EstadoDaFonte(fonte: "Condutor de planos")
+    private(set) var ultimaAtualizacaoProjetos: Date?
+    private var acompanhamentosEmMemoria: [Rotina.ID: Acompanhamento] = [:]
     /// Procedências do MEMORIA.md e itens que pedem revisão em todas as camadas.
     private(set) var procedenciasDaMemoria: [FichaDeTopico] = []
     private(set) var itensParaRevisar: [ItemDeRevisaoNaTela] = []
@@ -106,6 +117,8 @@ final class Painel {
     private let cofreDeLogins = CofreDeLogins()
     private var piloto: Piloto?
     private(set) var rotinas: [Rotina] = []
+    private(set) var retratosDeAcompanhamento: [Rotina.ID: RetratoDoAcompanhamento] = [:]
+    private(set) var previaDeTeste: [Rotina.ID: PreviaDaVerificacao] = [:]
     private(set) var erroDasRotinas: String?
     private(set) var limitesDasRotinas = LimitesDasRotinas()
     /// A rotina que está usando o Claude agora.
@@ -144,11 +157,18 @@ final class Painel {
     private var arquivoDoConsolidador: ConsolidadorEmArquivo?
     private var consolidando: Task<Void, Never>?
     private var cadernoDeProjetos: CadernoDeProjetos?
+    private var registroDeExposicoes: RegistroDeExposicoes?
+    private var guardaDeLicoes: GuardaDeLicoes?
+    private var especialistas: Especialistas?
+    private var condutor: Condutor?
+    private var delegador: Delegador?
     private var memoriaOperacional: MemoriaOperacional?
     private var vigia: Vigia?
     private var diarioLido = false
     /// Nulo com o assistente desligado.
     private var agendador: Agendador?
+    private var acompanhador: Acompanhador?
+    private var executorDeAnalise: ExecutorDeAnalise?
     private var iniciador: Iniciativa?
     /// Um para os lembretes e outro para o que usa o Claude: as rotinas e a iniciativa, uma de cada vez.
     private var ciclos: [Task<Void, Never>] = []
@@ -313,18 +333,355 @@ final class Painel {
 
     var temRotinas: Bool { agendador != nil }
 
-    func pausar(_ rotina: Rotina) { mexerNasRotinas { try await $0.pausar(rotina.id) } }
-    func retomar(_ rotina: Rotina) { mexerNasRotinas { try await $0.retomar(rotina.id) } }
+    func pausar(_ rotina: Rotina) {
+        mexerNasRotinas { agendador in
+            if rotina.tipo == .acompanhamento, let acompanhador = await MainActor.run(body: { self.acompanhador }) {
+                try await agendador.pausarAcompanhamento(rotina.id, no: acompanhador)
+                await self.atualizarRetratosDeAcompanhamento()
+            } else {
+                try await agendador.pausar(rotina.id)
+            }
+        }
+    }
+    func retomar(_ rotina: Rotina) {
+        mexerNasRotinas { agendador in
+            if rotina.tipo == .acompanhamento, let acompanhador = await MainActor.run(body: { self.acompanhador }) {
+                try await agendador.retomarAcompanhamento(rotina.id, no: acompanhador)
+                await self.atualizarRetratosDeAcompanhamento()
+            } else {
+                try await agendador.retomar(rotina.id)
+            }
+        }
+    }
     func renovar(_ rotina: Rotina) { mexerNasRotinas { try await $0.renovar(rotina.id) } }
-    func apagar(_ rotina: Rotina) { mexerNasRotinas { try await $0.apagar(rotina.id) } }
+    func apagar(_ rotina: Rotina) {
+        mexerNasRotinas { agendador in
+            if rotina.tipo == .acompanhamento, let acompanhador = await MainActor.run(body: { self.acompanhador }) {
+                _ = try await agendador.apagarAcompanhamento(rotina.id, no: acompanhador)
+                await self.atualizarRetratosDeAcompanhamento()
+            } else {
+                try await agendador.apagar(rotina.id)
+            }
+        }
+    }
 
-    /// Devolve o motivo quando não dá, para a janela de edição continuar aberta.
-    func editar(_ rotina: Rotina, titulo: String, objetivo: String, cron: ExpressaoCron, fim: Date?) async -> String? {
+    func testarAcompanhamento(_ rotina: Rotina) {
+        guard let acompanhador else { return }
+        Task {
+            let previa = await acompanhador.testar(rotina.id)
+            previaDeTeste[rotina.id] = previa
+            await atualizarRetratosDeAcompanhamento()
+        }
+    }
+
+    func executarAcompanhamentoAgora(_ rotina: Rotina) {
+        guard let acompanhador, let agendador, let atendente else { return }
+        Task {
+            let resultado = await acompanhador.verificar(rotina.id, origem: .manual)
+            await agendador.anotar(resultado, em: rotina.id)
+            for entrega in resultado.entregas where entrega.estado == .pronta {
+                await self.despacharEntrega(entrega, de: rotina, acompanhador: acompanhador, atendente: atendente)
+            }
+            await atualizarRetratosDeAcompanhamento()
+        }
+    }
+
+    func recomecarAcompanhamento(_ rotina: Rotina) {
+        guard let acompanhador else { return }
+        Task {
+            do {
+                try await acompanhador.recomecar(rotina.id)
+                erroDasRotinas = nil
+            } catch {
+                erroDasRotinas = "\(error)"
+            }
+            await atualizarRetratosDeAcompanhamento()
+        }
+    }
+
+    func tentarAcompanhamentoDeNovo(_ rotina: Rotina) {
+        guard let acompanhador else { return }
+        Task {
+            do {
+                try await acompanhador.tentarDeNovo(rotina.id)
+                erroDasRotinas = nil
+            } catch {
+                erroDasRotinas = "\(error)"
+            }
+            await atualizarRetratosDeAcompanhamento()
+        }
+    }
+
+    func atualizarRetratosDeAcompanhamento() async {
+        guard let acompanhador else {
+            retratosDeAcompanhamento = [:]
+            acompanhamentosEmMemoria = [:]
+            return
+        }
+        let lista = await acompanhador.todosOsRetratos()
+        retratosDeAcompanhamento = Dictionary(uniqueKeysWithValues: lista.map { ($0.id, $0) })
+        acompanhamentosEmMemoria = await acompanhador.todosOsAcompanhamentos()
+    }
+
+    // MARK: Acompanhar pelo Feed (Req 18)
+
+    func criarAcompanhamentoDoFeed(
+        titulo: String, alvo: AlvoDeAcompanhamento, criterio: Criterio, cron: ExpressaoCron, fim: Date?
+    ) async -> String? {
+        guard let agendador, let acompanhador else { return "O assistente está desligado." }
         do {
-            try await agendador?.editar(rotina.id, titulo: titulo, objetivo: objetivo, cron: cron, fim: fim)
+            let rotina = try Rotina(
+                tipo: .acompanhamento, titulo: titulo, objetivo: alvo.descricao,
+                cron: cron, umaVez: false, origem: .pedido, fim: fim, leuPessoal: false, criada: .now
+            )
+            _ = try await agendador.criarAcompanhamento(rotina, alvo: alvo, criterio: criterio, pedeAnalise: false, no: acompanhador)
+            await atualizarRetratosDeAcompanhamento()
             return nil
         } catch {
             return "\(error)"
+        }
+    }
+
+    func criarPesquisaDoFeed(titulo: String, objetivo: String, cron: ExpressaoCron, fim: Date?) async -> String? {
+        guard let agendador else { return "O assistente está desligado." }
+        do {
+            let rotina = try Rotina(
+                tipo: .pesquisa, titulo: titulo, objetivo: objetivo,
+                cron: cron, umaVez: false, origem: .pedido, fim: fim, leuPessoal: false, criada: .now
+            )
+            try await agendador.criar(rotina)
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    // MARK: Lições, Especialistas e Quadro (Req 14, 15, 23, 24)
+
+    func mudarAplicacao(_ licao: Licao, para aplicacao: Aplicacao) {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            do {
+                try await cadernoDeProjetos.mudarAplicacao(licao.identidade.id, para: aplicacao, em: licao.projeto)
+                await carregarProjeto(licao.projeto, de: cadernoDeProjetos)
+            } catch {
+                erroDosProjetos = "\(error)"
+            }
+        }
+    }
+
+    func definirGatilho(_ licao: Licao, gatilho: GatilhoDaLicao) async -> String? {
+        guard let cadernoDeProjetos else { return "Caderno indisponível." }
+        let ferramentas = GuardaDeLicoes.ferramentasDoApp.merging(GuardaDeLicoes.ferramentasNativas) { a, _ in a }
+        do {
+            try await cadernoDeProjetos.definirGatilho(licao.identidade.id, gatilho: gatilho, ferramentas: ferramentas, em: licao.projeto)
+            await carregarProjeto(licao.projeto, de: cadernoDeProjetos)
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func mudarModoDoGatilho(_ licao: Licao, para modo: ModoDoGatilho) {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            do {
+                try await cadernoDeProjetos.mudarModoDoGatilho(licao.identidade.id, para: modo, em: licao.projeto)
+                await carregarProjeto(licao.projeto, de: cadernoDeProjetos)
+            } catch {
+                erroDosProjetos = "\(error)"
+            }
+        }
+    }
+
+    func desligarGatilho(_ licao: Licao) {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            do {
+                try await cadernoDeProjetos.desligarGatilho(licao.identidade.id, em: licao.projeto)
+                await carregarProjeto(licao.projeto, de: cadernoDeProjetos)
+            } catch {
+                erroDosProjetos = "\(error)"
+            }
+        }
+    }
+
+    func esquecerLicao(_ licao: Licao) {
+        guard let cadernoDeProjetos else { return }
+        Task {
+            do {
+                try await cadernoDeProjetos.esquecer(ReferenciaDeTopico(secao: licao.secao, texto: licao.texto), em: licao.projeto)
+                await carregarProjeto(licao.projeto, de: cadernoDeProjetos)
+            } catch {
+                erroDosProjetos = "\(error)"
+            }
+        }
+    }
+
+    func lerEspecialistas() {
+        Task {
+            let servico = especialistas ?? Especialistas(arquivo: Configuracao().arquivoDeEspecialistas)
+            do {
+                perfisDeEspecialista = try await servico.listar()
+                erroDosEspecialistas = nil
+            } catch {
+                erroDosEspecialistas = "\(error)"
+            }
+        }
+    }
+
+    func salvarEspecialista(_ perfil: PerfilDeEspecialista, nomeAnterior: String?) async -> String? {
+        let servico = especialistas ?? Especialistas(arquivo: Configuracao().arquivoDeEspecialistas)
+        do {
+            if let nomeAnterior {
+                try await servico.atualizar(nomeAnterior: nomeAnterior, para: perfil)
+            } else {
+                try await servico.criar(perfil)
+            }
+            perfisDeEspecialista = try await servico.listar()
+            erroDosEspecialistas = nil
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func apagarEspecialista(_ nome: String) {
+        let servico = especialistas ?? Especialistas(arquivo: Configuracao().arquivoDeEspecialistas)
+        Task {
+            do {
+                try await servico.apagar(nome: nome)
+                perfisDeEspecialista = try await servico.listar()
+                erroDosEspecialistas = nil
+            } catch {
+                erroDosEspecialistas = "\(error)"
+            }
+        }
+    }
+
+    /// Lê apenas o que está guardado em disco para o Quadro, sem rede nem IA (Req 23.3).
+    func carregarQuadroLocal() {
+        Task {
+            if let condutor {
+                planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
+            } else {
+                planosAtivosERecentes = (try? Configuracao().arquivoDePlanos.listar()) ?? planosAtivosERecentes
+            }
+            await atualizarRetratosDeAcompanhamento()
+            lerPendencias()
+            lerProjetos()
+        }
+    }
+
+    func quadroDoDisco() -> Quadro {
+        let projetosResumo = projetosConhecidos.map { repo in
+            let qtdLicoes = licoesDosProjetos[repo]?.count ?? 0
+            let qtdTarefas = estado.historico.count { $0.evento.repositorio == repo }
+            return ResumoDeProjetoNoQuadro(repositorio: repo, licoes: qtdLicoes, tarefasRecentes: qtdTarefas)
+        }
+        let prsAcompanhados: [(rotina: Rotina, monitor: Acompanhamento)] = rotinas.compactMap { rotina in
+            guard rotina.tipo == .acompanhamento, let monitor = acompanhamentosEmMemoria[rotina.id] else { return nil }
+            return (rotina, monitor)
+        }
+        let fontesVigia = pendencias.fontesDoVigia ?? [:]
+        let fontePR = fontesVigia["GitHub"] ?? EstadoDaFonte(
+            fonte: "Acompanhamentos e GitHub",
+            ultimaAtualizacaoValida: retratosDeAcompanhamento.values.compactMap(\.ultimaLeituraCompleta).max()
+        )
+        let fontePendencias = EstadoDaFonte.juntar(Array(fontesVigia.values)) ?? EstadoDaFonte(fonte: "Vigia e Livro de pendências")
+        let fonteProjetos = EstadoDaFonte(fonte: "Memórias de projeto", ultimaAtualizacaoValida: ultimaAtualizacaoProjetos)
+
+        return Quadro.montar(
+            projetos: projetosResumo,
+            prsAcompanhados: prsAcompanhados,
+            prsDoAgente: pendencias.prsDoAgente ?? [],
+            pendencias: pendencias.itens,
+            planos: planosAtivosERecentes,
+            fontes: [
+                .projetos: fonteProjetos,
+                .prs: fontePR,
+                .pendencias: fontePendencias,
+                .objetivos: estadoFonteObjetivos,
+            ]
+        )
+    }
+
+    func atualizarSecaoDoQuadro(_ tipo: SecaoDoQuadro.Tipo) {
+        guard !atualizandoSecaoDoQuadro.contains(tipo) else { return }
+        atualizandoSecaoDoQuadro.insert(tipo)
+        Task {
+            defer { atualizandoSecaoDoQuadro.remove(tipo) }
+            switch tipo {
+            case .projetos:
+                lerProjetos()
+            case .prs:
+                if let acompanhador, let agendador, let atendente {
+                    for rotina in rotinas where rotina.tipo == .acompanhamento && rotina.ativa {
+                        let res = await acompanhador.verificar(rotina.id, origem: .manual)
+                        await agendador.anotar(res, em: rotina.id)
+                        for entrega in res.entregas where entrega.estado == .pronta {
+                            await despacharEntrega(entrega, de: rotina, acompanhador: acompanhador, atendente: atendente)
+                        }
+                    }
+                    await atualizarRetratosDeAcompanhamento()
+                }
+                await conferirPendencias()
+            case .pendencias:
+                await conferirPendencias()
+            case .objetivos:
+                if let condutor {
+                    do {
+                        try await condutor.verificar(forcar: true)
+                        planosAtivosERecentes = try await condutor.listar()
+                        estadoFonteObjetivos.ultimaAtualizacaoValida = .now
+                        estadoFonteObjetivos.ultimaFalhaEm = nil
+                        estadoFonteObjetivos.motivoDaFalha = nil
+                    } catch {
+                        estadoFonteObjetivos.ultimaFalhaEm = .now
+                        estadoFonteObjetivos.motivoDaFalha = "\(error)"
+                    }
+                }
+            }
+        }
+    }
+
+    func aprovarEtapaDoPlano(planoId: UUID, etapaId: UUID) {
+        guard let condutor else { return }
+        Task {
+            try? await condutor.aprovarDecisaoHumana(planoId: planoId, etapaId: etapaId)
+            planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
+        }
+    }
+
+    func retomarEtapaDoPlano(planoId: UUID, etapaId: UUID) {
+        guard let condutor else { return }
+        Task {
+            try? await condutor.retomarEtapa(planoId: planoId, etapaId: etapaId)
+            planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
+        }
+    }
+
+    func pausarPlano(_ id: UUID) {
+        guard let condutor else { return }
+        Task {
+            try? await condutor.pausar(planoId: id)
+            planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
+        }
+    }
+
+    func retomarPlano(_ id: UUID) {
+        guard let condutor else { return }
+        Task {
+            try? await condutor.retomarPlano(planoId: id)
+            planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
+        }
+    }
+
+    func cancelarPlano(_ id: UUID) {
+        guard let condutor else { return }
+        Task {
+            try? await condutor.cancelar(planoId: id)
+            planosAtivosERecentes = (try? await condutor.listar()) ?? planosAtivosERecentes
         }
     }
 
@@ -340,16 +697,77 @@ final class Painel {
         }
     }
 
-    private func rodarRotinas(_ agendador: Agendador, _ executor: ExecutorDeRotina, _ atendente: Atendente) {
+    /// Devolve o motivo quando não dá, para a janela de edição continuar aberta.
+    func editar(_ rotina: Rotina, titulo: String, objetivo: String, cron: ExpressaoCron, fim: Date?, pedeAnalise: Bool? = nil) async -> String? {
+        do {
+            let objetivoEfetivo = rotina.tipo == .acompanhamento ? rotina.objetivo : objetivo
+            try await agendador?.editar(rotina.id, titulo: titulo, objetivo: objetivoEfetivo, cron: cron, fim: fim)
+            if rotina.tipo == .acompanhamento, let pedeAnalise, let acompanhador {
+                try await acompanhador.atualizarAnalise(rotina.id, pedeAnalise: pedeAnalise)
+                await atualizarRetratosDeAcompanhamento()
+            }
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    /// Despacha uma Entrega pronta de forma idempotente: salva Assunto primeiro, depois registra notificação `.iniciada` antes do macOS (Req 6.4–6.13).
+    private func despacharEntrega(
+        _ entrega: Entrega, de rotina: Rotina, acompanhador: Acompanhador, atendente: Atendente
+    ) async {
+        let assuntoID: Chat.ID
+        if let jaSalvo = entrega.assunto {
+            assuntoID = jaSalvo
+        } else {
+            do {
+                assuntoID = try await atendente.avisar(entrega: entrega, de: rotina)
+                try await acompanhador.registrarAssunto(rotina.id, entrega: entrega.id, assunto: assuntoID)
+            } catch {
+                erroDasRotinas = "Não consegui gravar o aviso de \"\(rotina.titulo)\": \(error)"
+                return
+            }
+        }
+        guard entrega.notificacao == .pendente else { return }
+        do {
+            try await acompanhador.registrarNotificacao(rotina.id, entrega: entrega.id, estado: .iniciada)
+        } catch {
+            return
+        }
+        let aceita = await avisos.avisarEntrega(
+            id: entrega.id, titulo: rotina.titulo, mensagem: entrega.textoParaDespacho, conversa: assuntoID
+        )
+        try? await acompanhador.registrarNotificacao(rotina.id, entrega: entrega.id, estado: aceita ? .aceita : .falhou)
+    }
+
+    private func rodarRotinas(
+        _ agendador: Agendador, _ executor: ExecutorDeRotina, _ atendente: Atendente,
+        _ acompanhador: Acompanhador?, _ executorDeAnalise: ExecutorDeAnalise?
+    ) {
         companhia.append(Task {
             for await novas in agendador.mudancas {
                 rotinas = novas
+                await self.atualizarRetratosDeAcompanhamento()
                 acordar()
             }
         })
         ciclos = [
             Task {
                 do { try await agendador.ler() } catch { erroDasRotinas = "Não consegui abrir rotinas.json, então nenhuma roda: \(error)" }
+                if let acompanhador {
+                    await agendador.reconciliarAcompanhamentos(com: acompanhador)
+                    if let executorDeAnalise {
+                        await executorDeAnalise.reconciliar(acompanhador: acompanhador, agendador: agendador)
+                    }
+                    // Req 6.9: despachar Entregas prontas gravadas antes da próxima Verificação.
+                    let mapaRotinas = Dictionary(uniqueKeysWithValues: ((try? await agendador.ler()) ?? []).map { ($0.id, $0) })
+                    for (rotinaID, entrega) in await acompanhador.pendentesParaDespachar() {
+                        if let rotina = mapaRotinas[rotinaID] {
+                            await self.despacharEntrega(entrega, de: rotina, acompanhador: acompanhador, atendente: atendente)
+                        }
+                    }
+                    await self.atualizarRetratosDeAcompanhamento()
+                }
                 await repetir(0) { await agendador.rodar() }
             },
             Task { [avisos] in
@@ -364,9 +782,39 @@ final class Painel {
                         let conversa = try await atendente.avisar(aviso, de: rotina)
                         return await avisos.avisar(titulo: aviso.titulo, mensagem: aviso.mensagem, conversa: conversa)
                     }
+                    if let acompanhador, let executorDeAnalise {
+                        let mapaRotinas = Dictionary(uniqueKeysWithValues: ((try? await agendador.ler()) ?? []).map { ($0.id, $0) })
+                        for (rotinaID, entrega) in await acompanhador.pendentesDeAnalise() {
+                            guard !Task.isCancelled else { break }
+                            if let pronta = await executorDeAnalise.processar(
+                                rotinaID: rotinaID, entregaID: entrega.id, acompanhador: acompanhador, agendador: agendador
+                            ), let rotina = mapaRotinas[rotinaID] {
+                                await self.despacharEntrega(pronta, de: rotina, acompanhador: acompanhador, atendente: atendente)
+                            }
+                        }
+                        await self.atualizarRetratosDeAcompanhamento()
+                    }
                     let proximaDaIniciativa = await self.tomarIniciativa(atendente)
                     let proximaDoFeed = await self.montarFeed()
                     return min(quando, proximaDaIniciativa ?? .distantFuture, proximaDoFeed ?? .distantFuture)
+                }
+            },
+            // Ciclo 2: Verificações de Acompanhamento em código, separado de lembretes e do Claude (Req 7.1, 7.2).
+            Task {
+                guard let acompanhador else { return }
+                await repetir(2) {
+                    let proxima = await agendador.verificar { rotina, prevista in
+                        let res = await acompanhador.verificar(
+                            rotina.id, origem: .automatica, previsto: prevista,
+                            intervaloBase: TimeInterval(max(1, rotina.cron.menorIntervalo) * 60)
+                        )
+                        await self.atualizarRetratosDeAcompanhamento()
+                        return res
+                    } entregar: { entrega, rotina in
+                        await self.despacharEntrega(entrega, de: rotina, acompanhador: acompanhador, atendente: atendente)
+                        await self.atualizarRetratosDeAcompanhamento()
+                    }
+                    return proxima
                 }
             },
         ]
@@ -748,6 +1196,16 @@ final class Painel {
             documentosDosProjetos[repositorio] = try await cadernoDeProjetos.ler(repositorio)
             registrosDosProjetos[repositorio] = await cadernoDeProjetos.registrosRecentes(de: repositorio)
             procedenciasDosProjetos[repositorio] = (try? await cadernoDeProjetos.procedencias(de: repositorio)) ?? []
+            let licoes = (try? await cadernoDeProjetos.licoes(de: repositorio)) ?? []
+            licoesDosProjetos[repositorio] = licoes
+            if let registroDeExposicoes {
+                let todas = (try? await registroDeExposicoes.ler()) ?? []
+                let agrupadas = Dictionary(grouping: todas.sorted { $0.data > $1.data }, by: { $0.identidade.id })
+                for licao in licoes {
+                    exposicoesPorLicao[licao.identidade.id] = agrupadas[licao.identidade.id] ?? []
+                }
+            }
+            ultimaAtualizacaoProjetos = .now
             erroDosProjetos = nil
         } catch {
             erroDosProjetos = "\(repositorio): \(error)"
@@ -1222,10 +1680,11 @@ final class Painel {
         (agente, aprovacoes, motor, codex, piloto) = (nil, nil, nil, nil, nil)
         // O atendente fica: o próximo herda dele as leituras.
         (consolidador, lapidador, motorDaPersonalidade) = (nil, nil, nil)
-        (cadernoDeProjetos, memoriaOperacional, vigia) = (nil, nil, nil)
-        (porteiro, agendador, iniciador, ajustesDaIniciativa, ajustesDosMomentos) = (nil, nil, nil, nil, nil)
+        (cadernoDeProjetos, registroDeExposicoes, guardaDeLicoes, especialistas, condutor, delegador, memoriaOperacional, vigia) = (nil, nil, nil, nil, nil, nil, nil, nil)
+        (porteiro, agendador, acompanhador, executorDeAnalise, iniciador, ajustesDaIniciativa, ajustesDosMomentos) = (nil, nil, nil, nil, nil, nil, nil)
         (curador, ajustesDoFeed, erroDoHorarioDoFeed, temPesquisa) = (nil, nil, nil, false)
-        (liberadas, rotinas, pedidos, falhasDoVigia) = ([], [], [], [:])
+        (liberadas, rotinas, retratosDeAcompanhamento, previaDeTeste, pedidos, falhasDoVigia) = ([], [], [:], [:], [], [:])
+        acompanhamentosEmMemoria = [:]
         (erroDasPermissoes, erroDasRotinas, erroDaIniciativa) = (nil, nil, nil)
     }
 
@@ -1251,19 +1710,29 @@ final class Painel {
             conexoes.configuracao = configuracao
             let intervalo = Duration.seconds(max(1, configuracao.intervaloEmMinutos) * 60)
             tarefasPorDia = configuracao.limites.tarefasPorDia
-            let motor = configuracao.motor
             let codex = configuracao.codex
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
             let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
+            let registroDeExposicoes = RegistroDeExposicoes(
+                arquivo: configuracao.arquivoDeExposicoes,
+                prazoEmDias: configuracao.prazoDeExposicoesEmDias
+            )
             let cadernoDeProjetos = CadernoDeProjetos(
                 arquivos: ConhecimentoLocal.projetos,
                 conhecidos: { [repos = configuracao.repositorios] in
                     repos + (await ProjetosLocais(excluidas: excluidas).repositorios())
-                }
+                },
+                registroDeExposicoes: registroDeExposicoes
             )
+            let guardaDeLicoes = GuardaDeLicoes(cadernoDeProjetos: cadernoDeProjetos, registro: registroDeExposicoes)
+            let especialistas = Especialistas(arquivo: configuracao.arquivoDeEspecialistas)
             let memoriaOperacional = MemoriaOperacional(projetos: cadernoDeProjetos)
+            self.registroDeExposicoes = registroDeExposicoes
             self.cadernoDeProjetos = cadernoDeProjetos
+            self.guardaDeLicoes = guardaDeLicoes
+            self.especialistas = especialistas
             self.memoriaOperacional = memoriaOperacional
+            Task { self.lerEspecialistas() }
             companhia.append(Task {
                 for await repo in cadernoDeProjetos.mudancas {
                     await self.carregarProjeto(repo, de: cadernoDeProjetos)
@@ -1273,6 +1742,8 @@ final class Painel {
             })
             Task { self.lerProjetos() }
 
+            let motor = configuracao.motorDoAgente(guarda: guardaDeLicoes)
+            let reposMarcados = Set(configuracao.repositorios)
             let agente = try Agente(
                 fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorApple()), motor: motor,
                 oficina: configuracao.oficina, aprovador: aprovacoes, memoria: configuracao.memoria,
@@ -1282,8 +1753,16 @@ final class Painel {
                 // Só o trabalho: o PR pode ser público.
                 perfil: { [caderno] in await caderno.texto(para: .tarefa) },
                 projeto: { [cadernoDeProjetos] repo in await cadernoDeProjetos.texto(paraTarefa: repo) },
+                selecionarLicoes: { [cadernoDeProjetos] repo, assunto in
+                    guard reposMarcados.contains(repo) else { return [] }
+                    return await cadernoDeProjetos.selecionarLicoes(para: repo, marcados: reposMarcados, assunto: assunto, destino: .anthropic)
+                },
+                registroDeExposicoes: registroDeExposicoes,
                 aoMudar: { estado in Task { @MainActor in self.receber(estado) } },
-                aoTerminar: { [memoriaOperacional] registro, recusas in await memoriaOperacional.terminou(registro, recusas: recusas) },
+                aoTerminar: { [weak self, memoriaOperacional] registro, recusas in
+                    await memoriaOperacional.terminou(registro, recusas: recusas)
+                    await self?.notificarCondutorAoTerminar(registro)
+                },
                 aoDesfazer: { [memoriaOperacional] registro in await memoriaOperacional.desfeito(registro) }
             )
             self.motor = motor
@@ -1296,7 +1775,41 @@ final class Painel {
                 companhia.append(Task { for await novas in porteiro.mudancas { self.liberadas = novas } })
             }
             agendador = configuracao.agendador(notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) })
+            let fontesCompletas = configuracao.fontesDeAcompanhamento(
+                emails: { try await ConhecimentoLocal(pastasExcluidas: excluidas).indice.recentes(desde: $0, tipos: [.email], limite: 3_000) },
+                agenda: {
+                    // Uma agenda vazia pareceria uma reunião cancelada.
+                    guard AgendaDoMac.acesso() == .liberado else {
+                        throw ErroDeFonteDeAcompanhamento.semAcesso("o app não tem permissão para ler o Calendário")
+                    }
+                    return try await self.lerAgenda($0)
+                }
+            )
+            let acompanhador: Acompanhador? = agendador == nil ? nil : Acompanhador(
+                arquivos: configuracao.acompanhamentos,
+                fontes: fontesCompletas,
+                limites: configuracao.limitesDeAcompanhamento,
+                notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) }
+            )
+            self.acompanhador = acompanhador
             limitesDasRotinas = configuracao.limitesDasRotinas
+
+            let condutor = Condutor(
+                arquivo: configuracao.arquivoDePlanos,
+                executor: agente,
+                evidencias: configuracao.evidenciasNoGitHub,
+                limites: configuracao.limitesDeAcompanhamento,
+                avisar: { [weak self, avisos] titulo, mensagem, assuntoExistente in
+                    guard let atendente = await MainActor.run(body: { self?.atendente }) else { return assuntoExistente }
+                    if let id = try? await atendente.avisarPlano(titulo: titulo, mensagem: mensagem, assuntoExistente: assuntoExistente) {
+                        _ = await avisos.avisar(titulo: titulo, mensagem: mensagem, conversa: id)
+                        return id
+                    }
+                    return assuntoExistente
+                }
+            )
+            self.condutor = condutor
+
             let consultas = Consultas(
                 buscador: BuscaSobDemanda(pastasExcluidas: excluidas), escopo: { await ProjetosLocais(excluidas: excluidas).escopo(citado: $0) },
                 estadoDoAgente: { await agente.estado }
@@ -1307,20 +1820,71 @@ final class Painel {
             let navegadorDoChat = configuracao.navegador(codex: daBusca)
             let piloto = navegadorDoChat.flatMap { configuracao.piloto(navegador: $0) }
             self.piloto = piloto
+
+            let preparadorAssistente: Preparador? = mac.map { mac in
+                Preparador(
+                    motor: configuracao.motorDoAssistente, consultas: consultas,
+                    navegador: configuracao.navegador(codex: daBusca, comTeto: true),
+                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
+                )
+            }
+            let delegador: Delegador? = if let agendador, let mac {
+                Delegador(
+                    especialistas: especialistas,
+                    agendador: agendador,
+                    consultas: .doApp(
+                        consultas: consultas, estado: { await agente.estado }, pendencias: { [livro] in try await livro.ler().itens },
+                        pesquisar: { consulta in
+                            guard let nav = navegadorDoChat else { throw FerramentaIndisponivel() }
+                            return try await nav.pesquisar(consulta, em: UUID()).texto
+                        },
+                        abrirPagina: { endereco in
+                            guard let nav = navegadorDoChat else { throw FerramentaIndisponivel() }
+                            return try await nav.abrir(try EnderecoDaWeb(endereco), em: UUID(), suas: []) { _ in false }.texto
+                        }
+                    ),
+                    rodarSessao: Delegador.sessoes { [configuracao] in
+                        Preparador(motor: configuracao.motorDoAssistente, consultas: consultas, navegador: nil, porteiro: mac.porteiro, pasta: pasta)
+                    },
+                    selecionarLicoes: { [cadernoDeProjetos] repo, pergunta in
+                        await cadernoDeProjetos.selecionarLicoes(para: repo, marcados: reposMarcados, assunto: pergunta, destino: .anthropic)
+                    },
+                    entregarRelatorio: { [weak self, avisos] titulo, texto, relatorio, leuPessoal in
+                        guard let atendente = await MainActor.run(body: { self?.atendente }) else {
+                            throw ErroDeDelegacao.falhou("Atendente indisponível para entregar relatório.")
+                        }
+                        let nome = titulo.hasPrefix("Especialista: ") ? String(titulo.dropFirst("Especialista: ".count)) : titulo
+                        let entrega = try await atendente.avisarRelatorioDeEspecialista(
+                            nome: nome, texto: texto, relatorio: relatorio, leuPessoal: leuPessoal
+                        )
+                        _ = await avisos.avisar(titulo: titulo, mensagem: texto, conversa: entrega.assuntoId)
+                        return entrega
+                    }
+                )
+            } else {
+                nil
+            }
+            self.delegador = delegador
+
             let anterior = self.atendente
             let ajustesDaConversa = configuracao.ajustesDaConversa
             let atendente = Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
-                motor: configuracao.motorDoChat, consultas: consultas, arquivo: configuracao.chats,
+                motor: configuracao.motorDoChat(guarda: guardaDeLicoes), consultas: consultas, arquivo: configuracao.chats,
                 repositorios: configuracao.repositorios, pasta: pasta,
                 criarTarefa: { evento in
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
                 caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizApple(), mac: mac,
-                navegador: navegadorDoChat, piloto: piloto, agendador: agendador,
+                navegador: navegadorDoChat, piloto: piloto, agendador: agendador, acompanhador: acompanhador,
                 // Com a permissão negada, as ferramentas da agenda nem aparecem. Ainda sem resposta, elas dizem como liberar.
                 agenda: AgendaDoMac.acesso() == .negado ? nil : AgendaDoAssistente(agenda: AgendaEditavelDoMac()),
+                condutor: condutor, delegador: delegador, especialistas: especialistas,
+                aoDescartarPadrao: { [weak self] chave in
+                    guard let iniciador = await MainActor.run(body: { self?.iniciador }) else { return }
+                    try? await iniciador.recusarPadrao(chave)
+                },
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200),
                 conversa: ajustesDaConversa,
@@ -1330,6 +1894,33 @@ final class Painel {
             self.atendente = atendente
             conversas.tempoParaNovoAssunto = ajustesDaConversa.tempoParaNovoAssunto
             conversas.ligar(atendente)
+
+            // Reconcilia e monitora Planos em andamento sem gastar Claude (Req 20.7, 21.17).
+            companhia.append(Task {
+                do {
+                    try await condutor.reconciliar()
+                    let lista = try await condutor.listar()
+                    self.planosAtivosERecentes = lista
+                    self.estadoFonteObjetivos.ultimaAtualizacaoValida = .now
+                    self.estadoFonteObjetivos.motivoDaFalha = nil
+                } catch {
+                    self.estadoFonteObjetivos.ultimaFalhaEm = .now
+                    self.estadoFonteObjetivos.motivoDaFalha = "\(error)"
+                }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(180))
+                    guard !Task.isCancelled else { return }
+                    do {
+                        try await condutor.verificar()
+                        self.planosAtivosERecentes = try await condutor.listar()
+                        self.estadoFonteObjetivos.ultimaAtualizacaoValida = .now
+                        self.estadoFonteObjetivos.motivoDaFalha = nil
+                    } catch {
+                        self.estadoFonteObjetivos.ultimaFalhaEm = .now
+                        self.estadoFonteObjetivos.motivoDaFalha = "\(error)"
+                    }
+                }
+            })
 
             let motorDaPersonalidade = configuracao.motorDaPersonalidade
             let arquivoDoConsolidador = configuracao.arquivoDoConsolidador
@@ -1383,14 +1974,16 @@ final class Painel {
                     }
                 })
 
-                let preparador = Preparador(
+                let preparador = preparadorAssistente ?? Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: daBusca, comTeto: true),
                     porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
                 )
                 prepararIniciativa(configuracao, preparador, agendador, agente, atendente, cadernoDeProjetos)
                 temPesquisa = daBusca != nil
                 prepararFeed(configuracao, preparador)
-                rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente)
+                let executorDeAnalise = ExecutorDeAnalise(preparador: preparador)
+                self.executorDeAnalise = executorDeAnalise
+                rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente, acompanhador, executorDeAnalise)
             }
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = atividade ?? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
@@ -1412,6 +2005,15 @@ final class Painel {
     nonisolated static func perfil(para destino: Perfil.Destino) -> String? {
         let texto = (try? ConhecimentoLocal.memoria.carregar())?.texto(para: destino) ?? ""
         return texto.isEmpty ? nil : texto
+    }
+
+    private func notificarCondutorAoTerminar(_ registro: Registro) async {
+        guard let condutor else { return }
+        try? await condutor.aoTerminarTarefa(
+            eventoId: registro.evento.id, situacao: registro.situacao,
+            detalhe: registro.detalhe, pr: registro.pullRequest
+        )
+        planosAtivosERecentes = (try? await condutor.listar()) ?? []
     }
 
     private func passar() async {

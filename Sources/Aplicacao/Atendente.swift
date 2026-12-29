@@ -92,8 +92,18 @@ public actor Atendente {
     private let piloto: Piloto?
     /// Também só vale com o `mac`.
     private let agendador: Agendador?
+    /// Também só vale com `mac` e `agendador`.
+    private let acompanhador: Acompanhador?
     /// Também só vale com o `mac`: quem decide cada mudança na agenda é o porteiro.
     private let agenda: AgendaDoAssistente?
+    /// Planos com etapas verificáveis (Req 19).
+    private let condutor: Condutor?
+    /// Delegação somente leitura para especialistas (Req 25).
+    private let delegador: Delegador?
+    /// Perfis de especialista configurados (Req 25.1).
+    private let especialistas: Especialistas?
+    /// Chamado ao descartar uma sugestão de rotina ligada a um Padrão (Req 22.5).
+    private let aoDescartarPadrao: (@Sendable (String) async -> Void)?
     private let prazo: Duration
     private let conversa: AjustesDaConversa
     private let agora: @Sendable () -> Date
@@ -120,7 +130,9 @@ public actor Atendente {
         motor: any MotorDeConversa, consultas: Consultas, arquivo: any ArquivoDeChats, repositorios: [Repositorio], pasta: URL,
         criarTarefa: @escaping @Sendable (Evento) async throws -> Void,
         caderno: Caderno? = nil, personalidade: Personalidade? = nil, livro: Livro? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
-        navegador: Navegador? = nil, piloto: Piloto? = nil, agendador: Agendador? = nil, agenda: AgendaDoAssistente? = nil,
+        navegador: Navegador? = nil, piloto: Piloto? = nil, agendador: Agendador? = nil, acompanhador: Acompanhador? = nil, agenda: AgendaDoAssistente? = nil,
+        condutor: Condutor? = nil, delegador: Delegador? = nil, especialistas: Especialistas? = nil,
+        aoDescartarPadrao: (@Sendable (String) async -> Void)? = nil,
         prazo: Duration = .seconds(300),
         conversa: AjustesDaConversa = .padrao,
         leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
@@ -131,7 +143,12 @@ public actor Atendente {
         self.navegador = mac == nil ? nil : navegador
         self.piloto = mac == nil ? nil : piloto
         self.agendador = mac == nil ? nil : agendador
+        self.acompanhador = (mac == nil || agendador == nil) ? nil : acompanhador
         self.agenda = mac == nil ? nil : agenda
+        self.condutor = condutor
+        self.delegador = delegador
+        self.especialistas = especialistas
+        self.aoDescartarPadrao = aoDescartarPadrao
         self.motor = motor
         self.consultas = consultas
         self.arquivo = arquivo
@@ -287,7 +304,20 @@ public actor Atendente {
         // Marcada antes de esperar: um segundo clique encontra a rotina já criada.
         marcar(rotina, em: id, .criada)
         do {
-            try await agendador.criar(cartao.rotina)
+            if cartao.rotina.tipo == .acompanhamento,
+               let alvo = cartao.alvo, let criterio = cartao.criterio, let acompanhador {
+                // Req 1.10–1.11: confirmação de acompanhamento faz nova verificação antes de existir.
+                let previa = try await agendador.criarAcompanhamento(
+                    cartao.rotina, alvo: alvo, criterio: criterio,
+                    pedeAnalise: cartao.pedeAnalise == true, no: acompanhador
+                )
+                atualizarCartao(rotina, em: id) { c in
+                    c.bloqueios = previa.bloqueios.map { $0.chave.valor }
+                    c.pendentes = previa.pendentes
+                }
+            } else {
+                try await agendador.criar(cartao.rotina)
+            }
             sessoes[id]?.recados.append("A pessoa criou \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
             retrato.erro = nil
         } catch {
@@ -297,18 +327,206 @@ public actor Atendente {
         guardar(id)
     }
 
-    public func descartarRotina(_ rotina: Rotina.ID, em id: Chat.ID) {
+    public func descartarRotina(_ rotina: Rotina.ID, em id: Chat.ID) async {
         guard let cartao = cartao(rotina, em: id), cartao.situacao == .aguardando else { return }
         marcar(rotina, em: id, .descartada)
+        if let padraoChave = cartao.padraoChave, !padraoChave.isEmpty {
+            await aoDescartarPadrao?(padraoChave)
+        }
         sessoes[id]?.recados.append("A pessoa descartou \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
         guardar(id)
+    }
+
+    /// Edita título, texto, horário e data de fim de um Cartão de rotina aguardando confirmação, validando tudo antes de aceitar (Req 22.3, 22.4).
+    @discardableResult
+    public func editarCartaoDeRotina(
+        _ rotinaId: Rotina.ID, em id: Chat.ID,
+        titulo: String, objetivo: String, cron: String, fim: Date?
+    ) async -> String? {
+        guard let agendador, let cartao = cartao(rotinaId, em: id), cartao.situacao == .aguardando else {
+            return "Cartão não encontrado ou já encerrado."
+        }
+        let tituloLimpo = titulo.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let objetivoLimpo = objetivo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tituloLimpo.isEmpty, tituloLimpo.count <= Rotina.maximoDoTitulo else {
+            let motivo = "O título precisa ter entre 1 e \(Rotina.maximoDoTitulo) caracteres."
+            falhar(motivo)
+            return motivo
+        }
+        guard !objetivoLimpo.isEmpty, objetivoLimpo.count <= Rotina.maximoDoObjetivo else {
+            let motivo = "O texto precisa ter entre 1 e \(Rotina.maximoDoObjetivo) caracteres."
+            falhar(motivo)
+            return motivo
+        }
+        let expressao: ExpressaoCron
+        do {
+            expressao = try ExpressaoCron(cron.trimmingCharacters(in: .whitespacesAndNewlines))
+        } catch {
+            let motivo = "Horário inválido: \(error)"
+            falhar(motivo)
+            return motivo
+        }
+        var editada = cartao.rotina
+        do {
+            try editada.editar(titulo: tituloLimpo, objetivo: objetivoLimpo, cron: expressao, fim: fim, em: agora())
+            try editada.conferir(agendador.limites, em: agora(), fuso: fuso())
+        } catch {
+            let motivo = "\(error)"
+            falhar(motivo)
+            return motivo
+        }
+        atualizarCartao(rotinaId, em: id) { c in
+            c.rotina = editada
+        }
+        retrato.erro = nil
+        guardar(id)
+        return nil
+    }
+
+    /// Confirma um Cartão de plano e inicia as Etapas prontas (idempotente — Req 19.3, 19.10).
+    public func confirmarPlano(_ planoId: UUID, em id: Chat.ID) async {
+        guard let condutor, let cartao = cartaoDePlano(planoId, em: id), cartao.situacao == .aguardando else { return }
+        marcarPlano(planoId, em: id, .criado)
+        do {
+            let criado = try await condutor.criar(cartao.plano, repositoriosMarcados: Set(repositorios))
+            atualizarCartaoDePlano(planoId, em: id) { $0.plano = criado }
+            sessoes[id]?.recados.append("A pessoa confirmou o plano \"\(criado.objetivo)\".")
+            retrato.erro = nil
+        } catch {
+            marcarPlano(planoId, em: id, .aguardando)
+            retrato.erro = "Não consegui iniciar o plano: \(error)"
+        }
+        guardar(id)
+    }
+
+    public func descartarPlano(_ planoId: UUID, em id: Chat.ID) {
+        guard let cartao = cartaoDePlano(planoId, em: id), cartao.situacao == .aguardando else { return }
+        marcarPlano(planoId, em: id, .descartado)
+        sessoes[id]?.recados.append("A pessoa descartou o plano \"\(cartao.plano.objetivo)\".")
+        guardar(id)
+    }
+
+    /// Confirma um Cartão de delegação: recalcula Permissões efetivas e, se mudaram, pede nova confirmação sem começar (Req 25.5, 25.6).
+    public func confirmarDelegacao(_ cartaoId: UUID, em id: Chat.ID) async {
+        guard let delegador, let cartao = cartaoDeDelegacao(cartaoId, em: id), cartao.situacao == .aguardando else { return }
+        marcarDelegacao(cartaoId, em: id, .iniciada)
+        let pedido = PedidoDeDelegacao(
+            especialista: cartao.especialista,
+            pergunta: cartao.pergunta,
+            ferramentas: Set(cartao.ferramentas),
+            projetos: cartao.exigeProjeto ? (cartao.projetos + cartao.projetosExcluidos) : []
+        )
+        let confirmadas = PermissoesEfetivas(
+            ferramentas: Set(cartao.ferramentas),
+            projetos: Set(cartao.projetos),
+            exigeProjeto: cartao.exigeProjeto
+        )
+        let autorizacaoAtual = await autorizacaoDeDelegacao()
+        do {
+            let resultado = try await delegador.executar(
+                pedido, permissoesConfirmadas: confirmadas, autorizacaoAtual: autorizacaoAtual,
+                perguntaPessoal: posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
+            )
+            atualizarCartaoDeDelegacao(cartaoId, em: id) { c in
+                c.situacao = .concluida
+                c.motivoDeReconfirmacao = nil
+                c.relatorioAssuntoId = resultado.assuntoId
+            }
+            sessoes[id]?.recados.append("A pessoa confirmou e concluiu a delegação para \(cartao.especialista).")
+            retrato.erro = nil
+        } catch ErroDeDelegacao.escopoMudou(let novaPrevia) {
+            atualizarCartaoDeDelegacao(cartaoId, em: id) { c in
+                c.situacao = .aguardando
+                c.ferramentas = novaPrevia.permissoes.ferramentas.sorted { $0.rawValue < $1.rawValue }
+                c.projetos = novaPrevia.permissoes.projetos.sorted { $0.description < $1.description }
+                c.projetosExcluidos = novaPrevia.projetosExcluidos
+                c.motivoDeReconfirmacao = "As permissões efetivas mudaram desde o cartão anterior. Confirme o novo escopo para continuar."
+            }
+            retrato.erro = "O escopo da delegação mudou. Revise e confirme novamente."
+        } catch {
+            marcarDelegacao(cartaoId, em: id, .aguardando)
+            retrato.erro = "Não consegui executar a delegação: \(error)"
+        }
+        guardar(id)
+    }
+
+    public func descartarDelegacao(_ cartaoId: UUID, em id: Chat.ID) {
+        guard let cartao = cartaoDeDelegacao(cartaoId, em: id), cartao.situacao == .aguardando else { return }
+        marcarDelegacao(cartaoId, em: id, .descartada)
+        sessoes[id]?.recados.append("A pessoa descartou a delegação para \(cartao.especialista).")
+        guardar(id)
+    }
+
+    /// Entrega o Relatório de um Especialista num Assunto próprio "Especialista: <nome>" (Req 25.11).
+    @discardableResult
+    public func avisarRelatorioDeEspecialista(
+        nome: String, texto: String, relatorio: Relatorio, leuPessoal: Bool = false
+    ) throws -> (assuntoId: Chat.ID, mensagemId: Mensagem.ID) {
+        var chat = Chat(criado: agora())
+        chat.nome = "Especialista: \(nome)"
+        if leuPessoal { chat.marcarPessoal() }
+        var mensagem = Mensagem(autor: .claude, texto: "**Especialista: \(nome)**\n\n\(texto)", quando: agora())
+        mensagem.naoVista = true
+        mensagem.relatorio = relatorio
+        chat.mensagens.append(mensagem)
+        try arquivo.salvar(chat)
+
+        retrato.chats.append(chat)
+        retrato.chats.sort { $0.atualizado > $1.atualizado }
+        avisar.yield(retrato)
+        return (chat.id, mensagem.id)
+    }
+
+    /// Salva a resolução escolhida pela pessoa para uma Divergência na mensagem do Relatório (Req 25.13).
+    public func resolverDivergencia(
+        _ afirmacaoId: UUID, escolha: String, naMensagem mensagemId: Mensagem.ID, em id: Chat.ID
+    ) {
+        let limpa = escolha.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !limpa.isEmpty else { return }
+        mudar(id) { chat in
+            guard let idx = chat.mensagens.firstIndex(where: { $0.id == mensagemId }) else { return }
+            var mapa = chat.mensagens[idx].resolucoesDeDivergencia ?? [:]
+            mapa[afirmacaoId] = limpa
+            chat.mensagens[idx].resolucoesDeDivergencia = mapa
+        }
+        guardar(id)
+    }
+
+    /// Aviso de andamento/bloqueio/conclusão de um Plano, reusando o Assunto do Plano quando informado.
+    @discardableResult
+    public func avisarPlano(titulo: String, mensagem texto: String, assuntoExistente: Chat.ID?) throws -> Chat.ID {
+        if let existenteId = assuntoExistente, let idx = posicao(existenteId) {
+            var chat = retrato.chats[idx]
+            var msg = Mensagem(autor: .claude, texto: "**\(titulo)**\n\n\(texto)", quando: agora())
+            msg.naoVista = true
+            chat.mensagens.append(msg)
+            try arquivo.salvar(chat)
+            retrato.chats[idx] = chat
+            retrato.chats.sort { $0.atualizado > $1.atualizado }
+            avisar.yield(retrato)
+            return chat.id
+        }
+        var chat = Chat(criado: agora())
+        chat.nome = titulo
+        var msg = Mensagem(autor: .claude, texto: "**\(titulo)**\n\n\(texto)", quando: agora())
+        msg.naoVista = true
+        chat.mensagens.append(msg)
+        try arquivo.salvar(chat)
+        retrato.chats.append(chat)
+        retrato.chats.sort { $0.atualizado > $1.atualizado }
+        avisar.yield(retrato)
+        return chat.id
     }
 
     /// Apaga a rotina que esta conversa criou.
     public func desfazerRotina(_ rotina: Rotina.ID, em id: Chat.ID) async {
         guard let agendador, let cartao = cartao(rotina, em: id), cartao.situacao == .criada else { return }
         do {
-            try await agendador.apagar(rotina)
+            if cartao.rotina.tipo == .acompanhamento, let acompanhador {
+                try await agendador.apagarAcompanhamento(rotina, no: acompanhador)
+            } else {
+                try await agendador.apagar(rotina)
+            }
             marcar(rotina, em: id, .desfeita)
             sessoes[id]?.recados.append("A pessoa desfez \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
             retrato.erro = nil
@@ -347,6 +565,39 @@ public actor Atendente {
         var chat = Chat(criado: agora(), rotina: rotina.id)
         chat.nome = "Rotina: \(rotina.titulo)"
         return try publicar(aviso, em: chat)
+    }
+
+    /// Entrega idempotente de um Acompanhamento: grava `entrega.id` junto à mensagem e devolve o Assunto existente se já gravado (Req 6.4, 6.5, 6.11).
+    @discardableResult
+    public func avisar(entrega: Entrega, de rotina: Rotina) throws -> Chat.ID {
+        if let existente = retrato.chats.first(where: { chat in
+            chat.mensagens.contains { $0.entregaId == entrega.id }
+        }) {
+            return existente.id
+        }
+        // Reconfere também no disco para o caso de reabertura/reconciliação.
+        if let (emDisco, _) = try? arquivo.listar(),
+           let existente = emDisco.first(where: { chat in chat.mensagens.contains { $0.entregaId == entrega.id } }) {
+            if posicao(existente.id) == nil {
+                retrato.chats.append(existente)
+                retrato.chats.sort { $0.atualizado > $1.atualizado }
+                avisar.yield(retrato)
+            }
+            return existente.id
+        }
+        var chat = Chat(criado: agora(), rotina: rotina.id)
+        chat.nome = "Rotina: \(rotina.titulo)"
+        if entrega.pessoal { chat.marcarPessoal() }
+        var mensagem = Mensagem(autor: .claude, texto: "**\(rotina.titulo)**\n\n\(entrega.textoParaDespacho)", quando: agora())
+        mensagem.naoVista = true
+        mensagem.entregaId = entrega.id
+        chat.mensagens.append(mensagem)
+        try arquivo.salvar(chat)
+
+        retrato.chats.append(chat)
+        retrato.chats.sort { $0.atualizado > $1.atualizado }
+        avisar.yield(retrato)
+        return chat.id
     }
 
     /// A iniciativa preparou algo: cada vez é um Assunto novo, em que você pode responder. Lança como `avisar`.
@@ -463,17 +714,22 @@ public actor Atendente {
 
         var antes = ""
         if sessoes[id] == nil {
-            let ferramentas = Balcao(chat: id, atendente: self, capacidades: capacidades)
+            let caps = await capacidadesAtuais()
+            let ferramentas = Balcao(chat: id, atendente: self, capacidades: caps)
             let perfil = await caderno?.texto(para: .assistente)
             let alma = await personalidade?.texto()
             let loginsNavegador: [Login]? = if let piloto, piloto.disponivel { await piloto.logins() } else { nil }
             let instrucoes = if let mac {
                 Instrucoes.doAssistente(
                     repositorios: repositorios, perfil: perfil, alma: alma, casa: mac.casa, pesquisa: navegador?.pesquisa,
-                    rotinas: agendador != nil, navegador: loginsNavegador, agenda: agenda != nil
+                    rotinas: agendador != nil, navegador: loginsNavegador, agenda: agenda != nil,
+                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar)
                 )
             } else {
-                Instrucoes.doChat(repositorios: repositorios, perfil: perfil, alma: alma)
+                Instrucoes.doChat(
+                    repositorios: repositorios, perfil: perfil, alma: alma,
+                    comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar)
+                )
             }
             let alcance = mac.map { mac in
                 Alcance(nativas: mac.nativas, sandbox: mac.sandbox) { [weak self] acao in await self?.autorizarNoMac(acao, em: id) ?? false }
@@ -528,16 +784,32 @@ public actor Atendente {
         }
     }
 
-    private var capacidades: Set<CapacidadeDoChat> {
+    private func capacidadesAtuais() async -> Set<CapacidadeDoChat> {
         var capacidades: Set<CapacidadeDoChat> = [.pessoal, .agente, .tarefas, .assuntos]
+        if condutor != nil { capacidades.insert(.planejar) }
+        if delegador != nil, let especialistas, (try? await especialistas.listar().isEmpty) == false {
+            capacidades.insert(.delegar)
+        }
         if livro != nil { capacidades.formUnion([.pendencias, .mudarPendencias]) }
         guard mac != nil else { return capacidades }
         capacidades.insert(.mac)
         if let navegador { capacidades.formUnion(navegador.pesquisa ? [.paginas, .pesquisa] : [.paginas]) }
         if piloto?.disponivel == true { capacidades.insert(.navegador) }
         if agendador != nil { capacidades.insert(.rotinas) }
+        if agendador != nil && acompanhador != nil { capacidades.insert(.acompanhar) }
         if agenda != nil { capacidades.insert(.agenda) }
         return capacidades
+    }
+
+    private func autorizacaoDeDelegacao() async -> PermissoesEfetivas {
+        let caps = await capacidadesAtuais()
+        var ferrs: Set<FerramentaDeLeitura> = [.memoria]
+        if caps.contains(.pessoal) { ferrs.insert(.pessoal) }
+        if caps.contains(.agente) { ferrs.insert(.agente) }
+        if caps.contains(.pesquisa) { ferrs.insert(.pesquisa) }
+        if caps.contains(.paginas) { ferrs.insert(.paginas) }
+        if caps.contains(.pendencias) { ferrs.insert(.pendencias) }
+        return PermissoesEfetivas(ferramentas: ferrs, projetos: Set(repositorios))
     }
 
     private func receber(_ novidade: Novidade, em id: Chat.ID) {
@@ -548,11 +820,11 @@ public actor Atendente {
             mudarResposta(id) { $0.texto += pedaco }
         case .ferramenta(let nome, let titulo):
             retrato.atividade = switch nome {
-            case "buscar_memoria": .procurando
+            case "buscar_memoria", "delegar": .procurando
             case "buscar_pessoal": .lendoPessoal
             case "ver_agente": .vendoAgente
-            case "propor_tarefa": .propondo
-            case "criar_rotina": .agendando
+            case "propor_tarefa", "planejar": .propondo
+            case "criar_rotina", "acompanhar": .agendando
             case "ver_pendencias", "mudar_pendencia": .pendencias
             case "ver_agenda": .lendoPessoal
             case "criar_evento", "mudar_evento", "apagar_evento": .noMac("Mexendo na agenda")
@@ -755,7 +1027,7 @@ public actor Atendente {
 
     // MARK: Rotinas
 
-    /// Se você pediu, ela já nasce valendo, com Desfazer. Senão, vira um cartão.
+    /// Se você pediu, ela já nasce valendo, com Desfazer. Senão (ou se a sessão leu conteúdo suspeito de fora), vira um cartão.
     private func criarRotina(_ pedido: PedidoDeRotina, em id: Chat.ID) async throws -> String {
         let vez = vez
         guard let mac, let agendador else { throw FerramentaIndisponivel() }
@@ -766,11 +1038,15 @@ public actor Atendente {
         let pedida = try await agendador.montar(pedido, suas: suas, origem: .pedido, leuPessoal: chat.leuPessoal)
         let motivo = try await mac.porteiro.duvida(sobre: pedida, contexto: contexto(chat))
         try conferir(vez, id)
+        let deFora = chat.leuPessoal || chat.suspeito
         let quando = await agendador.descrever(pedida)
         if let motivo {
             let ideia = try await agendador.montar(pedido, suas: suas, origem: .sugestao, leuPessoal: chat.leuPessoal)
             try conferir(vez, id)
-            mostrar(CartaoDeRotina(rotina: ideia, motivo: motivo, situacao: .aguardando), na: resposta, de: id)
+            mostrar(CartaoDeRotina(
+                rotina: ideia, motivo: motivo, situacao: .aguardando,
+                deConteudoDeFora: deFora ? true : nil
+            ), na: resposta, de: id)
             return """
                 Ainda não foi criado. Apareceu um cartão, e só a pessoa pode confirmar. Motivo: \(motivo). O horário seria: \(quando). \
                 Diga em uma frase o que você propôs.
@@ -780,6 +1056,353 @@ public actor Atendente {
         // Se a resposta parou neste instante, a rotina existe: o Desfazer tem que aparecer do mesmo jeito.
         mostrar(CartaoDeRotina(rotina: pedida, motivo: nil, situacao: .criada), na: resposta, de: id)
         return "\(pedida.tipo.criado): \(quando). A pessoa vê \"Criei\", com Desfazer. Confirme em uma frase, com o dia e a hora."
+    }
+
+    private func acompanhar(_ pedido: PedidoDeAcompanhamento, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let mac, let agendador, let acompanhador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }), let resposta = chat.mensagens.last?.id else { throw CancellationError() }
+
+        let caps = await capacidadesAtuais()
+        let tipo = pedido.tipo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let alvoBruto = pedido.alvo.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let alvo: AlvoDeAcompanhamento
+        let criterio: Criterio
+        let tituloPadrao: String
+        var ehPessoal = false
+        let fimLimite = pedido.fim
+
+        switch tipo {
+        case "pr":
+            guard let parsed = AlvoDeAcompanhamento(pr: alvoBruto),
+                  case let .pr(repo, numero) = parsed
+            else {
+                throw Recusa("Informe o PR como `dono/repo#número` ou `https://github.com/dono/repo/pull/número`.")
+            }
+            // Req 1.3: recusa repositório fora dos marcados sem consultar o GitHub.
+            guard repositorios.contains(repo) else {
+                throw Recusa("O repositório \(repo) não está entre os Repositórios marcados em Ajustes › Conexões.")
+            }
+            alvo = parsed
+            criterio = .prontoParaRevisao
+            tituloPadrao = "PR \(repo)#\(numero)"
+
+        case "release":
+            let limpo = alvoBruto
+                .replacingOccurrences(of: "https://github.com/", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let repo = Repositorio(limpo) else {
+                throw Recusa("Informe o repositório como `dono/repo` para acompanhar releases.")
+            }
+            alvo = .release(repo)
+            criterio = .release
+            tituloPadrao = "Release \(repo)"
+
+        case "rss":
+            guard (try? EnderecoDaWeb(alvoBruto)) != nil else {
+                throw Recusa("Informe um endereço público válido para o feed RSS/Atom.")
+            }
+            alvo = .rss(url: alvoBruto)
+            criterio = .rss
+            tituloPadrao = "Feed \(URL(string: alvoBruto)?.host ?? alvoBruto)"
+
+        case "pagina":
+            guard (try? EnderecoDaWeb(alvoBruto)) != nil else {
+                throw Recusa("Informe um endereço público válido para a página.")
+            }
+            guard let trecho = pedido.trecho?.trimmingCharacters(in: .whitespacesAndNewlines), !trecho.isEmpty else {
+                throw Recusa("Informe o `trecho` (título da seção da página) que deseja acompanhar.")
+            }
+            alvo = .pagina(url: alvoBruto, titulo: trecho)
+            criterio = .pagina(titulo: trecho)
+            tituloPadrao = "Trecho \"\(trecho)\""
+
+        case "preco":
+            guard (try? EnderecoDaWeb(alvoBruto)) != nil else {
+                throw Recusa("Informe um endereço público válido para acompanhar o preço.")
+            }
+            guard let produto = pedido.produto?.trimmingCharacters(in: .whitespacesAndNewlines), !produto.isEmpty else {
+                throw Recusa("Informe o `produto` para acompanhar o preço.")
+            }
+            guard let moeda = pedido.moeda?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !moeda.isEmpty else {
+                throw Recusa("Informe a `moeda` (ex.: BRL, USD, EUR) para acompanhar o preço.")
+            }
+            guard let limite = pedido.limiteEmCentavos, limite > 0 else {
+                throw Recusa("Informe `limite_centavos` maior que zero.")
+            }
+            let variante = pedido.variante?.trimmingCharacters(in: .whitespacesAndNewlines)
+            alvo = .preco(
+                url: alvoBruto, produto: produto,
+                variante: variante?.isEmpty == true ? nil : variante,
+                moeda: moeda, limiteEmCentavos: limite
+            )
+            criterio = .preco(limiteEmCentavos: limite)
+            tituloPadrao = "Preço de \(produto)"
+
+        case "email":
+            // Req 17.22: só em Sessões que podem ler e-mail e agenda.
+            guard caps.contains(.pessoal) else {
+                throw Recusa("Acompanhamentos de e-mail só são aceitos nas sessões com acesso pessoal.")
+            }
+            guard let conta = pedido.conta?.trimmingCharacters(in: .whitespacesAndNewlines), !conta.isEmpty else {
+                throw Recusa("Informe a `conta` de e-mail.")
+            }
+            guard !alvoBruto.isEmpty else {
+                throw Recusa("Informe o identificador da conversa de e-mail em `alvo`.")
+            }
+            guard let participante = pedido.participante?.trimmingCharacters(in: .whitespacesAndNewlines), !participante.isEmpty else {
+                throw Recusa("Informe o `participante` esperado na resposta de e-mail.")
+            }
+            alvo = .email(conta: conta, conversa: alvoBruto, participante: participante)
+            criterio = .email(participante: participante, desde: agora())
+            tituloPadrao = "Resposta de \(participante)"
+            ehPessoal = true
+
+        case "reuniao":
+            // Req 17.22: só em Sessões que podem ler e-mail e agenda.
+            guard caps.contains(.pessoal) else {
+                throw Recusa("Acompanhamentos de reunião só são aceitos nas sessões com acesso pessoal.")
+            }
+            guard let cal = pedido.calendario?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty else {
+                throw Recusa("Informe o `calendario` da reunião.")
+            }
+            guard !alvoBruto.isEmpty else {
+                throw Recusa("Informe o identificador do evento em `alvo`.")
+            }
+            guard let ocorrencia = pedido.ocorrencia else {
+                throw Recusa("Informe a data e hora da `ocorrencia` da reunião em ISO-8601.")
+            }
+            alvo = .reuniao(calendario: cal, evento: alvoBruto, ocorrencia: ocorrencia)
+            criterio = .reuniao
+            tituloPadrao = "Reunião \(alvoBruto)"
+            ehPessoal = true
+
+        default:
+            throw Recusa("Tipo de acompanhamento desconhecido: `\(tipo)`. Use `pr`, `release`, `rss`, `pagina`, `preco`, `email` ou `reuniao`.")
+        }
+
+        // Req 1.4–1.7: verificação inicial antes de existir.
+        let previa: PreviaDeCriacao
+        do {
+            previa = try await acompanhador.inspecionar(alvo: alvo, criterio: criterio)
+        } catch let erro as ErroDoAcompanhador {
+            throw Recusa(erro.description)
+        } catch {
+            throw Recusa("Não consegui ler \(alvo.descricao): \(error)")
+        }
+        try conferir(vez, id)
+
+        if let desfecho = previa.desfecho {
+            return "Não criei o acompanhamento: \(Acompanhamento.descricaoDesfecho(desfecho))"
+        }
+
+        let titulo = (pedido.titulo?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? tituloPadrao
+        let cron = (pedido.cron?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "0,30 * * * *"
+        let suas = suas(em: id).first ?? ""
+        let pedidoRotina = PedidoDeRotina(
+            tipo: .acompanhamento, titulo: titulo, objetivo: alvo.descricao,
+            cron: cron, umaVez: false, fim: fimLimite,
+            // Req 17.19: encerra quando a ocorrência começa.
+            acabaEm: previa.leitura.inicioDaReuniao
+        )
+        let pedida = try await agendador.montar(pedidoRotina, suas: suas, origem: .pedido, leuPessoal: chat.leuPessoal || ehPessoal)
+        // Req 17.23: para `email` e `reuniao`, envia ao Revisor apenas tipo e horário (`leuPessoal: true` => `comTexto: false`).
+        var ctx = contexto(chat)
+        if ehPessoal {
+            ctx = Porteiro.Contexto(
+                conversa: ctx.conversa, titulo: ctx.titulo, leuPessoal: true,
+                vestigios: ctx.vestigios, desconfianca: ctx.desconfianca, intencao: ctx.intencao,
+                aoPerguntar: ctx.aoPerguntar
+            )
+        }
+        let motivo = try await mac.porteiro.duvida(sobre: pedida, contexto: ctx)
+        try conferir(vez, id)
+
+        let deFora = chat.leuPessoal || chat.suspeito
+        let quando = await agendador.descrever(pedida)
+        let bloqueiosTexto = previa.bloqueios.map { $0.chave.valor }
+        let resumoEstado = [
+            bloqueiosTexto.isEmpty ? nil : "Bloqueios atuais: \(bloqueiosTexto.count)",
+            previa.pendentes.isEmpty ? nil : "Pendentes: \(previa.pendentes.joined(separator: ", "))",
+        ].compactMap(\.self).joined(separator: ". ")
+
+        if let motivo {
+            let ideia = try await agendador.montar(pedidoRotina, suas: suas, origem: .sugestao, leuPessoal: chat.leuPessoal || ehPessoal)
+            try conferir(vez, id)
+            mostrar(CartaoDeRotina(
+                rotina: ideia, motivo: motivo, situacao: .aguardando,
+                alvo: alvo, criterio: criterio, pedeAnalise: pedido.pedeAnalise,
+                bloqueios: bloqueiosTexto, pendentes: previa.pendentes,
+                deConteudoDeFora: deFora ? true : nil
+            ), na: resposta, de: id)
+            return """
+                Ainda não foi criado. Apareceu um cartão para a pessoa confirmar. Motivo: \(motivo). Horário: \(quando). \
+                \(resumoEstado.isEmpty ? "" : resumoEstado + ". ")Explique em uma frase o que você propôs.
+                """
+        }
+
+        let criadaPrevia = try await agendador.criarAcompanhamento(
+            pedida, alvo: alvo, criterio: criterio, pedeAnalise: pedido.pedeAnalise, no: acompanhador
+        )
+        mostrar(CartaoDeRotina(
+            rotina: pedida, motivo: nil, situacao: .criada,
+            alvo: alvo, criterio: criterio, pedeAnalise: pedido.pedeAnalise,
+            bloqueios: criadaPrevia.bloqueios.map { $0.chave.valor }, pendentes: criadaPrevia.pendentes
+        ), na: resposta, de: id)
+        return "Acompanhamento criado: \(alvo.descricao), \(quando). \(resumoEstado.isEmpty ? "" : resumoEstado + ". ")Confirme em uma frase."
+    }
+
+    private func planejar(_ pedido: PedidoDePlano, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard condutor != nil else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }), let resposta = chat.mensagens.last?.id else { throw CancellationError() }
+
+        // Mapeia os códigos simbólicos de cada etapa para UUIDs estáveis.
+        var idPorCodigo: [String: UUID] = [:]
+        var etapasDados: [(id: UUID, pedido: PedidoDeEtapa, repo: Repositorio)] = []
+        for item in pedido.etapas {
+            let codigo = item.codigo.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !codigo.isEmpty else { throw Recusa("Cada etapa precisa de um código identificador.") }
+            guard idPorCodigo[codigo] == nil else { throw Recusa("Código de etapa repetido: \(codigo).") }
+            guard let repo = Repositorio(item.repositorio.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw Recusa("Repositório inválido na etapa \(codigo): \(item.repositorio).")
+            }
+            let etapaId = UUID()
+            idPorCodigo[codigo] = etapaId
+            etapasDados.append((etapaId, item, repo))
+        }
+
+        var etapas: [Etapa] = []
+        for (etapaId, item, repo) in etapasDados {
+            var deps: [UUID] = []
+            for depCodigo in item.dependeDe {
+                let limpo = depCodigo.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let depId = idPorCodigo[limpo] else {
+                    throw Recusa("A etapa \(item.codigo) depende de uma etapa desconhecida: \(limpo).")
+                }
+                deps.append(depId)
+            }
+            etapas.append(Etapa(
+                id: etapaId,
+                repositorio: repo,
+                resultadoEsperado: item.resultadoEsperado.trimmingCharacters(in: .whitespacesAndNewlines),
+                criterios: item.criterios,
+                dependeDe: deps,
+                orcamentoDeTentativas: item.orcamentoDeTentativas
+            ))
+        }
+
+        let plano = Plano(
+            id: UUID(), versao: 1,
+            objetivo: pedido.objetivo.trimmingCharacters(in: .whitespacesAndNewlines),
+            etapas: etapas, criadoEm: agora()
+        )
+        do {
+            try Condutor.validar(plano, repositoriosMarcados: Set(repositorios))
+        } catch {
+            throw Recusa("\(error)")
+        }
+
+        // Req 19.2: mostra o Cartão de plano sem começar nada.
+        mostrarPlano(CartaoDePlano(plano: plano, situacao: .aguardando), na: resposta, de: id)
+        return "Mostrei o cartão do plano \"\(plano.objetivo)\" com \(plano.etapas.count) etapa(s). Nada começou: só a pessoa pode confirmar."
+    }
+
+    private func delegar(_ pedido: PedidoDeDelegacao, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let delegador else { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        guard let chat = posicao(id).map({ retrato.chats[$0] }), let resposta = chat.mensagens.last?.id else { throw CancellationError() }
+
+        let autorizacao = await autorizacaoDeDelegacao()
+        let previa: PreviaDeDelegacao
+        do {
+            previa = try await delegador.preparar(pedido, autorizacaoDaPessoa: autorizacao)
+        } catch let erro as ErroDeDelegacao {
+            throw Recusa(erro.description)
+        }
+        try conferir(vez, id)
+
+        // Req 25.3: mostra Cartão de delegação com permissões efetivas, excluídos e custo de 2 sessões, sem começar nada.
+        let cartao = CartaoDeDelegacao(
+            especialista: previa.perfil.nome,
+            pergunta: pedido.pergunta.trimmingCharacters(in: .whitespacesAndNewlines),
+            ferramentas: previa.permissoes.ferramentas.sorted { $0.rawValue < $1.rawValue },
+            projetos: previa.permissoes.projetos.sorted { $0.description < $1.description },
+            projetosExcluidos: previa.projetosExcluidos,
+            custoEmSessoes: previa.custoEmSessoes,
+            exigeProjeto: !pedido.projetos.isEmpty
+        )
+        mostrarDelegacao(cartao, na: resposta, de: id)
+        let excluidosMsg = previa.projetosExcluidos.isEmpty ? "" : " Projetos fora do escopo: \(previa.projetosExcluidos.map(\.description).joined(separator: ", "))."
+        return "Mostrei o cartão de delegação para \"\(previa.perfil.nome)\" (custo: \(previa.custoEmSessoes) sessões do Claude).\(excluidosMsg) Nada começou: só a pessoa pode confirmar."
+    }
+
+    private func mostrarPlano(_ cartao: CartaoDePlano, na resposta: Mensagem.ID, de id: Chat.ID) {
+        mudar(id) { chat in
+            guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+            chat.mensagens[lugar].planos = (chat.mensagens[lugar].planos ?? []) + [cartao]
+        }
+        guardar(id)
+    }
+
+    private func cartaoDePlano(_ planoId: UUID, em id: Chat.ID) -> CartaoDePlano? {
+        posicao(id).flatMap { retrato.chats[$0].mensagens.compactMap(\.planos).joined().first { $0.id == planoId } }
+    }
+
+    private func marcarPlano(_ planoId: UUID, em id: Chat.ID, _ situacao: CartaoDePlano.Situacao) {
+        atualizarCartaoDePlano(planoId, em: id) { $0.situacao = situacao }
+    }
+
+    private func atualizarCartaoDePlano(_ planoId: UUID, em id: Chat.ID, _ mudanca: (inout CartaoDePlano) -> Void) {
+        mudar(id) { chat in
+            for mensagem in chat.mensagens.indices {
+                guard let lugar = chat.mensagens[mensagem].planos?.firstIndex(where: { $0.id == planoId }) else { continue }
+                mudanca(&chat.mensagens[mensagem].planos![lugar])
+            }
+        }
+        avisar.yield(retrato)
+    }
+
+    private func mostrarDelegacao(_ cartao: CartaoDeDelegacao, na resposta: Mensagem.ID, de id: Chat.ID) {
+        mudar(id) { chat in
+            guard let lugar = chat.mensagens.firstIndex(where: { $0.id == resposta }) else { return }
+            chat.mensagens[lugar].delegacoes = (chat.mensagens[lugar].delegacoes ?? []) + [cartao]
+        }
+        guardar(id)
+    }
+
+    private func cartaoDeDelegacao(_ cartaoId: UUID, em id: Chat.ID) -> CartaoDeDelegacao? {
+        posicao(id).flatMap { retrato.chats[$0].mensagens.compactMap(\.delegacoes).joined().first { $0.id == cartaoId } }
+    }
+
+    private func marcarDelegacao(_ cartaoId: UUID, em id: Chat.ID, _ situacao: CartaoDeDelegacao.Situacao) {
+        atualizarCartaoDeDelegacao(cartaoId, em: id) { $0.situacao = situacao }
+    }
+
+    private func atualizarCartaoDeDelegacao(_ cartaoId: UUID, em id: Chat.ID, _ mudanca: (inout CartaoDeDelegacao) -> Void) {
+        mudar(id) { chat in
+            for mensagem in chat.mensagens.indices {
+                guard let lugar = chat.mensagens[mensagem].delegacoes?.firstIndex(where: { $0.id == cartaoId }) else { continue }
+                mudanca(&chat.mensagens[mensagem].delegacoes![lugar])
+            }
+        }
+        avisar.yield(retrato)
+    }
+
+    private func atualizarCartao(_ rotina: Rotina.ID, em id: Chat.ID, _ mudanca: (inout CartaoDeRotina) -> Void) {
+        mudar(id) { chat in
+            for mensagem in chat.mensagens.indices {
+                guard let lugar = chat.mensagens[mensagem].rotinas?.firstIndex(where: { $0.id == rotina }) else { continue }
+                mudanca(&chat.mensagens[mensagem].rotinas![lugar])
+            }
+        }
+        avisar.yield(retrato)
     }
 
     private func mostrar(_ cartao: CartaoDeRotina, na resposta: Mensagem.ID, de id: Chat.ID) {
@@ -904,6 +1527,9 @@ public actor Atendente {
         func usarLogin(_ nome: String?) async throws -> String { try await atendente.usarLogin(nome, em: chat) }
         func pedirControle(_ motivo: String) async throws -> String { try await atendente.pedirControle(motivo, em: chat) }
         func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { try await atendente.criarRotina(pedido, em: chat) }
+        func acompanhar(_ pedido: PedidoDeAcompanhamento) async throws -> String { try await atendente.acompanhar(pedido, em: chat) }
+        func planejar(_ pedido: PedidoDePlano) async throws -> String { try await atendente.planejar(pedido, em: chat) }
+        func delegar(_ pedido: PedidoDeDelegacao) async throws -> String { try await atendente.delegar(pedido, em: chat) }
 
         func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String {
             try await atendente.buscarMemoria(pergunta, projeto: projeto, limite: limite, em: chat)

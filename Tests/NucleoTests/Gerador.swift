@@ -1214,3 +1214,178 @@ extension Gerador {
         return lista
     }
 }
+
+// MARK: KiroCrew no AgenteProativo
+
+extension Gerador {
+    private static let trabalhosDeMatriz: [Trabalho] = [
+        Trabalho(arquivo: ".github/workflows/ci.yml", evento: "pull_request", nome: "test (macos-15, swift 6.0)"),
+        Trabalho(arquivo: ".github/workflows/ci.yml", evento: "pull_request", nome: "test (macos-15, swift 6.2)"),
+        Trabalho(arquivo: ".github/workflows/ci.yml", evento: "pull_request", nome: "test (ubuntu-latest, swift 6.0)"),
+        Trabalho(arquivo: ".github/workflows/ci.yml", evento: "pull_request", nome: "build (macos-15)"),
+        Trabalho(arquivo: ".github/workflows/ci.yml", evento: "pull_request", nome: "build (macos-15-arm64)"),
+        Trabalho(arquivo: ".github/workflows/lint.yml", evento: "pull_request", nome: "lint"),
+    ]
+
+    private static let estadosDeCheck: [EstadoDoCheck] = [
+        .sucesso, .neutro, .pulado, .falha, .cancelado, .tempoEsgotado, .exigeAprovacao, .fila, .emAndamento,
+    ]
+
+    private static let autoresDoPR = ["ana", "bia", "carlos", "autor", "octocat", "dependabot[bot]"]
+
+    /// Gera fatos de PR com tentativas repetidas, commits diversos, variantes de matriz de nomes parecidos e interações.
+    mutating func fatosDoPR(
+        repo: Repositorio = Repositorio("exemplo/app")!,
+        numero: Int = 42,
+        commit: String? = nil,
+        autor: String = "autor",
+        situacao: SituacaoDoPR? = nil
+    ) -> (fatos: FatosDoPR, tentativasBrutas: [TentativaDoPR], interacoesBrutas: [InteracaoDoPR]) {
+        let sha = commit ?? escolher(["r1", "r2", "r3"])
+        let sit = situacao ?? escolher([.aberto, .aberto, .aberto, .aberto, .fechado, .integrado])
+        let conflito: Bool? = escolher([false, false, true, nil])
+        let atrasado = logico(chance: 0.25)
+        let rascunho = logico(chance: 0.5)
+        let workflowAtivo = logico(chance: 0.85)
+
+        var tentativas: [TentativaDoPR] = []
+        let qtdTrabalhos = inteiro(em: 0...Self.trabalhosDeMatriz.count)
+        let selecionados = Array(Self.trabalhosDeMatriz.shuffled(using: &rng).prefix(qtdTrabalhos))
+        for trabalho in selecionados {
+            let repeticoes = inteiro(em: 1...3)
+            for rep in 1...repeticoes {
+                let estado = escolher(Self.estadosDeCheck)
+                let execucao = inteiro(em: 100...999) + rep * 10
+                let commitTentativa = logico(chance: 0.85) ? sha : "outro-sha"
+                tentativas.append(TentativaDoPR(
+                    commit: commitTentativa, execucao: execucao, tentativa: rep,
+                    check: CheckDoPR(trabalho: trabalho, estado: estado)
+                ))
+            }
+        }
+        tentativas.shuffle(using: &rng)
+
+        var interacoes: [InteracaoDoPR] = []
+        let qtdInteracoes = inteiro(em: 0...8)
+        let baseData = Date(timeIntervalSince1970: 1_800_000_000)
+        for i in 0..<qtdInteracoes {
+            let quem = escolher(Self.autoresDoPR)
+            let ehRobo = quem.hasSuffix("[bot]") || logico(chance: 0.15)
+            let decisao: DecisaoDaRevisao? = escolher([nil, .aprovada, .mudancas, .dispensada, .comentario])
+            interacoes.append(InteracaoDoPR(
+                id: 100 + i,
+                autor: quem,
+                robo: ehRobo,
+                data: baseData.addingTimeInterval(Double(inteiro(em: 0...3600))),
+                decisao: decisao,
+                possuiTexto: logico(chance: 0.6)
+            ))
+        }
+        interacoes.shuffle(using: &rng)
+
+        let fatos = FatosDoPR(
+            repo: repo, numero: numero, commit: sha, autor: autor, situacao: sit,
+            rascunho: rascunho, conflito: conflito, atrasado: atrasado,
+            workflowAtivo: workflowAtivo, tentativas: tentativas, interacoes: interacoes
+        )
+        return (fatos, tentativas, interacoes)
+    }
+
+    /// Sequência de preços em centavos oscilando em torno de um limite.
+    mutating func sequenciaDePrecos(limite: Int = 500_000, passos: ClosedRange<Int> = 5...25) -> [Int] {
+        (0..<inteiro(em: passos)).map { _ in limite + inteiro(em: -500...500) }
+    }
+
+    /// Feed RSS e uma permutação dele com possíveis duplicatas.
+    mutating func feedRSS(itens: ClosedRange<Int> = 1...20) -> ([String], [String]) {
+        let base = (0..<inteiro(em: itens)).map { "https://exemplo.org/post/\($0)-\(inteiro(em: 100...999))" }
+        var embaralhado = base.shuffled(using: &rng)
+        if logico(chance: 0.5), let primeiro = base.first {
+            embaralhado.append(primeiro)
+            embaralhado.shuffle(using: &rng)
+        }
+        return (base, embaralhado)
+    }
+
+    private static let vocabularioLicoes = [
+        "docker", "colima", "teste", "integracao", "swift", "cache", "migracao", "sqlite",
+        "github", "token", "workflow", "build", "release", "deploy", "banco", "indice",
+    ]
+
+    /// Conjunto variado de Lições (aplicação, termos, aceita, projetos).
+    mutating func licoes(
+        projeto: Repositorio = Repositorio("exemplo/app")!,
+        quantidade: ClosedRange<Int> = 0...15
+    ) -> [Licao] {
+        let total = inteiro(em: quantidade)
+        return (0..<total).map { indice in
+            let palavras = (0..<inteiro(em: 2...6)).map { _ in escolher(Self.vocabularioLicoes) }
+            let texto = "Lição \(indice): " + palavras.joined(separator: " ")
+            let aplicacao: Aplicacao = escolher([.permanente, .contextual, .naoClassificada])
+            let confianca: Confianca = escolher([.baixa, .media, .alta])
+            return Licao(
+                identidade: IdentidadeDaLicao(id: uuidDaSemente(), revisao: inteiro(em: 1...5)),
+                projeto: projeto,
+                secao: escolher(["Regras", "Funcionou", "Falhou", "Notas"]),
+                texto: texto,
+                aplicacao: aplicacao,
+                gatilho: nil,
+                confianca: confianca,
+                aceita: logico(chance: 0.85)
+            )
+        }
+    }
+
+    mutating func assuntoDeTarefa() -> String {
+        let palavras = (0..<inteiro(em: 2...5)).map { _ in escolher(Self.vocabularioLicoes) }
+        return "Corrigir " + palavras.joined(separator: " ")
+    }
+
+    /// Grafo de Etapas (com ou sem ciclo garantido).
+    mutating func planoComEtapas(quantidade: ClosedRange<Int> = 1...8, comCiclo: Bool) -> Plano {
+        let n = max(comCiclo ? 2 : 1, inteiro(em: quantidade))
+        let ids = (0..<n).map { _ in uuidDaSemente() }
+        var dependencias = Array(repeating: [UUID](), count: n)
+        // Arestas sempre para frente (i -> j com j > i) garantem DAG sem ciclo.
+        for i in 0..<n {
+            for j in (i + 1)..<n where logico(chance: 0.35) {
+                dependencias[j].append(ids[i])
+            }
+        }
+        if comCiclo {
+            let tamanho = inteiro(em: 2...n)
+            let participantes = Array((0..<n).shuffled(using: &rng).prefix(tamanho))
+            for k in 0..<tamanho {
+                let origem = participantes[k]
+                let destino = participantes[(k + 1) % tamanho]
+                if !dependencias[origem].contains(ids[destino]) {
+                    dependencias[origem].append(ids[destino])
+                }
+            }
+        }
+        let repo = Repositorio("exemplo/app")!
+        let etapas = (0..<n).map { i -> Etapa in
+            var etapa = Etapa(
+                id: ids[i], repositorio: repo, resultadoEsperado: "Etapa \(i)",
+                criterios: [.ciAprovado], dependeDe: dependencias[i], orcamentoDeTentativas: 2
+            )
+            if !comCiclo, logico(chance: 0.3) {
+                etapa.veredito = escolher([.aprovado, .reprovado, .pendente, .semEvidencia])
+            }
+            return etapa
+        }
+        return Plano(id: uuidDaSemente(), versao: 1, objetivo: "Objetivo gerado", etapas: etapas)
+    }
+
+    /// Quatro conjuntos de permissões (perfil, pedido, modelo, autorizadas).
+    mutating func permissoesDeDelegacao() -> (perfil: PermissoesEfetivas, pedido: PermissoesEfetivas, modelo: PermissoesEfetivas, autorizadas: PermissoesEfetivas) {
+        let repos = [Repositorio("a/b")!, Repositorio("c/d")!, Repositorio("e/f")!]
+        func gerar(_ g: inout Gerador) -> PermissoesEfetivas {
+            PermissoesEfetivas(
+                ferramentas: Set(FerramentaDeLeitura.allCases.filter { _ in g.logico() }),
+                projetos: Set(repos.filter { _ in g.logico() })
+            )
+        }
+        return (gerar(&self), gerar(&self), gerar(&self), gerar(&self))
+    }
+}

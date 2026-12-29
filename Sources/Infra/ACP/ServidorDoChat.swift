@@ -12,19 +12,42 @@ struct ServidorDoChat: ServidorEmbutido {
         .pessoal: [visivel(ServidorMCP.descricaoPessoal)], .agente: [visivel(verAgente)],
         .tarefas: [visivel(proporTarefa)], .mac: [visivel(moverParaLixeira)], .pesquisa: [visivel(pesquisar)], .paginas: [visivel(abrirPagina)],
         .navegador: [visivel(navegar), visivel(verPagina), visivel(agirNaPagina), visivel(usarLogin), visivel(pedirControle)],
-        .rotinas: [visivel(criarRotina)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
+        .rotinas: [visivel(criarRotina)], .acompanhar: [visivel(acompanhar)], .planejar: [visivel(planejar)], .delegar: [visivel(delegar)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
         .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda, .feed: [visivel(publicarNoFeed), visivel(nadaNovo)],
         .assuntos: [visivel(verAssunto)],
     ]
 
     let ferramentas: any FerramentasDoChat
     var calendario = Calendar.current
+    var guardaDeLicoes: GuardaDeLicoes? = nil
+    var sessaoDeGuarda: UUID = UUID()
+    var canalDeGuarda: Canal = .sessaoDeAssunto
+    var repositorioDeGuarda: Repositorio? = nil
+    var turnoDeGuarda: @Sendable () -> UUID = { UUID() }
 
     var oferecidas: [JSON] {
         Self.declaracoes + CapacidadeDoChat.allCases.filter(ferramentas.capacidades.contains).flatMap { Self.porCapacidade[$0] ?? [] }
     }
 
     func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
+        if let guardaDeLicoes, oferecidas.contains(where: { $0["name"].comoTexto == ferramenta }) {
+            let turno = turnoDeGuarda()
+            let campos = Self.extrairCamposTexto(de: argumentos)
+            if let orientacao = await guardaDeLicoes.avaliar(
+                escopoSessao: sessaoDeGuarda,
+                canal: canalDeGuarda,
+                turno: turno,
+                repositorio: repositorioDeGuarda,
+                ferramenta: ferramenta,
+                argumentos: campos,
+                nativa: false
+            ) {
+                await guardaDeLicoes.confirmarEnvio(orientacao, canal: canalDeGuarda, turno: turno)
+                let texto = orientacao.mensagemAoModelo
+                await ferramentas.entregou(texto.count)
+                return Self.texto(texto)
+            }
+        }
         let resposta = await executar(ferramenta, argumentos)
         if let texto = resposta["result"]["content"].comoLista.first?["text"].comoTexto {
             await ferramentas.entregou(texto.count)
@@ -32,10 +55,30 @@ struct ServidorDoChat: ServidorEmbutido {
         return resposta
     }
 
+    private static func extrairCamposTexto(de argumentos: JSON) -> [String: String] {
+        guard case .objeto(let mapa) = argumentos else { return [:] }
+        var resultado: [String: String] = [:]
+        for (chave, valor) in mapa {
+            switch valor {
+            case .texto(let s):
+                resultado[chave] = s
+                // Se `alvo` vier como `dono/repo#42`, extrai também o repositório para a Guarda achar o projeto.
+                if chave == "alvo", let parsed = AlvoDeAcompanhamento(pr: s), case let .pr(repo, _) = parsed {
+                    resultado["_repositorio_inferido"] = repo.description
+                }
+            case .lista(let itens):
+                let textos = itens.compactMap(\.comoTexto)
+                if !textos.isEmpty { resultado[chave] = textos.joined(separator: " ") }
+            default:
+                break
+            }
+        }
+        return resultado
+    }
+
     private func executar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
         func campo(_ nome: String) -> String { (argumentos[nome].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        // O modelo pode mandar qualquer número, e converter um absurdo para inteiro encerraria o app.
-        let limite = argumentos["limite"].comoNumero.map { Int(min(10, max(1, $0))) }
+        let limite = argumentos["limite"].comoInteiro(em: 1...10)
         guard oferecidas.contains(where: { $0["name"].comoTexto == ferramenta }) else { return Self.desconhecida(ferramenta) }
         do {
             switch ferramenta {
@@ -72,7 +115,7 @@ struct ServidorDoChat: ServidorEmbutido {
                 guard !endereco.isEmpty else { return Self.texto("Faltou o `endereco`.", erro: true) }
                 return Self.texto(try await ferramentas.navegar(endereco))
             case "ver_pagina":
-                let parte = argumentos["parte"].comoNumero.map { max(1, Int($0)) } ?? 1
+                let parte = argumentos["parte"].comoInteiro(em: 1...10_000) ?? 1
                 return Self.texto(try await ferramentas.verPagina(parte: parte))
             case "agir_na_pagina":
                 guard case .lista(let itens) = argumentos["acoes"] else {
@@ -111,13 +154,93 @@ struct ServidorDoChat: ServidorEmbutido {
             case "criar_rotina":
                 let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
                 let tipo = campo("tipo")
-                guard let tipo = tipo.isEmpty ? .lembrete : Rotina.Tipo(rawValue: tipo) else {
-                    return Self.texto("O `tipo` é `lembrete`, `alerta` ou `pesquisa`.", erro: true)
+                guard let tipo = tipo.isEmpty ? .lembrete : Rotina.Tipo(rawValue: tipo), tipo != .acompanhamento else {
+                    return Self.texto("O `tipo` é `lembrete`, `alerta` ou `pesquisa`. Para acompanhar sem gastar o plano, use `acompanhar`.", erro: true)
                 }
                 return Self.texto(try await ferramentas.criarRotina(PedidoDeRotina(
                     tipo: tipo, titulo: campo("titulo"), objetivo: campo("texto"), cron: campo("cron"),
                     // Sem dizer, é uma vez só: repetir por engano incomoda mais.
                     umaVez: argumentos["repete"].comoLogico != true, fim: ate
+                )))
+            case "acompanhar":
+                let ate = try ServidorMCP.periodo(["ate": argumentos["ate"]], calendario: calendario)?.end
+                let titulo = campo("titulo")
+                let cron = campo("cron")
+                let trecho = campo("trecho")
+                let produto = campo("produto")
+                let variante = campo("variante")
+                let moeda = campo("moeda")
+                let conta = campo("conta")
+                let participante = campo("participante")
+                let calendarioNome = campo("calendario")
+                let limite = argumentos["limite_centavos"].comoInteiro(em: 0...100_000_000_000_000)
+                let ocorrencia = campo("ocorrencia").isEmpty ? nil : ISO8601DateFormatter().date(from: campo("ocorrencia"))
+                return Self.texto(try await ferramentas.acompanhar(PedidoDeAcompanhamento(
+                    tipo: campo("tipo"),
+                    alvo: campo("alvo"),
+                    titulo: titulo.isEmpty ? nil : titulo,
+                    cron: cron.isEmpty ? nil : cron,
+                    fim: ate,
+                    pedeAnalise: argumentos["analise"].comoLogico == true,
+                    trecho: trecho.isEmpty ? nil : trecho,
+                    produto: produto.isEmpty ? nil : produto,
+                    variante: variante.isEmpty ? nil : variante,
+                    moeda: moeda.isEmpty ? nil : moeda,
+                    limiteEmCentavos: limite,
+                    conta: conta.isEmpty ? nil : conta,
+                    participante: participante.isEmpty ? nil : participante,
+                    calendario: calendarioNome.isEmpty ? nil : calendarioNome,
+                    ocorrencia: ocorrencia
+                )))
+            case "planejar":
+                let objetivo = campo("objetivo")
+                guard !objetivo.isEmpty else { return Self.texto("Faltou o `objetivo` do plano.", erro: true) }
+                guard case .lista(let etapasJSON) = argumentos["etapas"], !etapasJSON.isEmpty else {
+                    return Self.texto("Informe a lista `etapas` com pelo menos uma etapa.", erro: true)
+                }
+                var etapas: [PedidoDeEtapa] = []
+                for item in etapasJSON {
+                    let codigo = (item["codigo"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let repo = (item["repositorio"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let resultado = (item["resultado_esperado"].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let criteriosBrutos = item["criterios"].comoLista.compactMap(\.comoTexto)
+                    var criterios: [CriterioDeAceite] = []
+                    for c in criteriosBrutos {
+                        guard let valido = CriterioDeAceite(rawValue: c) else {
+                            return Self.texto("Critério de aceite inválido: `\(c)`. Use `prEmRascunho`, `ciAprovado`, `testesPassaram` ou `decisaoHumana`.", erro: true)
+                        }
+                        criterios.append(valido)
+                    }
+                    let deps = item["depende_de"].comoLista.compactMap(\.comoTexto)
+                    let orcamento = item["tentativas"].comoInteiro(em: 1...5) ?? 2
+                    etapas.append(PedidoDeEtapa(
+                        codigo: codigo, repositorio: repo, resultadoEsperado: resultado,
+                        criterios: criterios, dependeDe: deps, orcamentoDeTentativas: orcamento
+                    ))
+                }
+                return Self.texto(try await ferramentas.planejar(PedidoDePlano(objetivo: objetivo, etapas: etapas)))
+            case "delegar":
+                let especialista = campo("especialista")
+                let pergunta = campo("pergunta")
+                guard !especialista.isEmpty, !pergunta.isEmpty else {
+                    return Self.texto("Informe `especialista` e `pergunta`.", erro: true)
+                }
+                var ferrs: Set<FerramentaDeLeitura> = []
+                for nome in argumentos["ferramentas"].comoLista.compactMap(\.comoTexto) {
+                    guard let valida = FerramentaDeLeitura(rawValue: nome) else {
+                        return Self.texto("Ferramenta de leitura inválida: `\(nome)`.", erro: true)
+                    }
+                    ferrs.insert(valida)
+                }
+                var repos: [Repositorio] = []
+                for textoRepo in argumentos["projetos"].comoLista.compactMap(\.comoTexto) {
+                    guard let repo = Repositorio(textoRepo) else {
+                        return Self.texto("Repositório inválido em `projetos`: `\(textoRepo)`.", erro: true)
+                    }
+                    repos.append(repo)
+                }
+                return Self.texto(try await ferramentas.delegar(PedidoDeDelegacao(
+                    especialista: especialista, pergunta: pergunta, ferramentas: ferrs, projetos: repos
                 )))
             case "ver_pendencias":
                 return Self.texto(try await ferramentas.verPendencias(pessoais: argumentos["pessoais"].comoLogico == true))
@@ -290,6 +413,54 @@ struct ServidorDoChat: ServidorEmbutido {
                 ],
             ],
             "required": ["titulo", "cron"],
+        ],
+    ]
+
+    private static let acompanhar: JSON = [
+        "name": "acompanhar",
+        "description": """
+            Cria um Acompanhamento que confere uma fonte em código neste Mac, sem gastar o plano do Claude a cada verificação, e \
+            só avisa quando uma condição abre ou o critério se cumpre. Para PRs, aceita `dono/repo#número` ou a URL do PR.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "tipo": [
+                    "type": "string",
+                    "enum": ["pr", "release", "rss", "pagina", "preco", "email", "reuniao"],
+                    "description": "Tipo da fonte a acompanhar.",
+                ],
+                "alvo": [
+                    "type": "string",
+                    "description": "Identificador do alvo (ex.: `dono/repo#42` ou URL do PR, repositório, URL ou conversa).",
+                ],
+                "titulo": [
+                    "type": "string", "maxLength": .numero(Double(Rotina.maximoDoTitulo)),
+                    "description": "Título curto do acompanhamento.",
+                ],
+                "cron": [
+                    "type": "string",
+                    "description": "Cadência em 5 campos cron. Sem informar, usa a cada 30 minutos (`0,30 * * * *`).",
+                ],
+                "ate": [
+                    "type": "string",
+                    "description": "Data limite no formato AAAA-MM-DD. Sem informar, usa a validade padrão.",
+                ],
+                "analise": [
+                    "type": "boolean",
+                    "description": "Se verdadeiro, pede uma sessão de análise do Claude quando houver mudança. Padrão falso.",
+                ],
+                "trecho": ["type": "string", "description": "Título do trecho (só para `pagina`)."],
+                "produto": ["type": "string", "description": "Nome do produto (só para `preco`)."],
+                "variante": ["type": "string", "description": "Variante opcional (só para `preco`)."],
+                "moeda": ["type": "string", "description": "Código da moeda, ex.: BRL (só para `preco`)."],
+                "limite_centavos": ["type": "integer", "description": "Limite de preço em centavos (só para `preco`)."],
+                "conta": ["type": "string", "description": "Conta de e-mail (só para `email`)."],
+                "participante": ["type": "string", "description": "E-mail do participante esperado (só para `email`)."],
+                "calendario": ["type": "string", "description": "Nome do calendário (só para `reuniao`)."],
+                "ocorrencia": ["type": "string", "description": "Data/hora ISO-8601 da ocorrência (só para `reuniao`)."],
+            ],
+            "required": ["tipo", "alvo"],
         ],
     ]
 
@@ -576,5 +747,59 @@ struct ServidorDoChat: ServidorEmbutido {
             "required": ["codigo"],
         ],
         "annotations": ["readOnlyHint": true],
+    ]
+
+    private static let planejar: JSON = [
+        "name": "planejar",
+        "description": """
+            Propõe um Plano com até 10 etapas verificáveis (repositório, resultado esperado, critérios de aceite, dependências e orçamento). \
+            Mostra um cartão para a pessoa confirmar sem começar nada.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "objetivo": ["type": "string", "description": "Objetivo do plano pedido pela pessoa."],
+                "etapas": [
+                    "type": "array", "minItems": 1, "maxItems": 10,
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "codigo": ["type": "string", "description": "Código único curto da etapa (ex.: E1, E2)."],
+                            "repositorio": ["type": "string", "description": "Repositório marcado no formato `dono/repo`."],
+                            "resultado_esperado": ["type": "string", "description": "O que esta etapa precisa entregar."],
+                            "criterios": [
+                                "type": "array", "minItems": 1,
+                                "items": ["type": "string", "enum": ["prEmRascunho", "ciAprovado", "testesPassaram", "decisaoHumana"]],
+                            ],
+                            "depende_de": ["type": "array", "items": ["type": "string"]],
+                            "tentativas": ["type": "integer", "minimum": 1, "maximum": 5],
+                        ],
+                        "required": ["codigo", "repositorio", "resultado_esperado", "criterios"],
+                    ],
+                ],
+            ],
+            "required": ["objetivo", "etapas"],
+        ],
+    ]
+
+    private static let delegar: JSON = [
+        "name": "delegar",
+        "description": """
+            Propõe delegar uma análise somente leitura a um Perfil de especialista configurado pela pessoa (Pesquisador + Conferente, 2 sessões do Claude). \
+            Mostra o cartão com as permissões efetivas e projetos excluídos sem começar nada.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "especialista": ["type": "string", "description": "Nome do Perfil de especialista."],
+                "pergunta": ["type": "string", "description": "O que investigar e conferir."],
+                "ferramentas": [
+                    "type": "array",
+                    "items": ["type": "string", "enum": ["pesquisa", "paginas", "memoria", "pessoal", "pendencias", "agente"]],
+                ],
+                "projetos": ["type": "array", "items": ["type": "string", "description": "Repositórios `dono/repo` no escopo."]],
+            ],
+            "required": ["especialista", "pergunta"],
+        ],
     ]
 }

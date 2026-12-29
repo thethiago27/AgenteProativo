@@ -25,7 +25,8 @@ struct MotorACPTests {
 
     private func rodar(
         _ roteiro: [[Any]], scripts: [String: String] = [:], regrasDoUsuario: String? = nil, exigirAssinatura: Bool = false,
-        ferramentas: [String]? = nil, somenteLeitura: Bool = false, equipe: (@Sendable (URL) -> Equipe)? = nil, preparar: (_ casa: URL, _ obra: URL) throws -> Void = { _, _ in }
+        ferramentas: [String]? = nil, somenteLeitura: Bool = false, equipe: (@Sendable (URL) -> Equipe)? = nil,
+        guarda: GuardaDeLicoes? = nil, repositorio: Repositorio? = nil, preparar: (_ casa: URL, _ obra: URL) throws -> Void = { _, _ in }
     ) async throws -> Resultado {
         let casa = URL(fileURLWithPath: ambiente["AGENTE_TESTES"] ?? NSHomeDirectory()).appendingPathComponent(".agente-teste-\(UUID().uuidString.prefix(6))")
         let pasta = casa.appendingPathComponent("obra")
@@ -62,7 +63,7 @@ struct MotorACPTests {
                 "ANTHROPIC_BASE_URL": "http://127.0.0.1:\(porta)", "ANTHROPIC_API_KEY": "teste",
             ],
             exigirAssinatura: exigirAssinatura
-        ))
+        ), guardaDeLicoes: guarda)
         let pedidos = Mutex<[Acao]>([])
         let politica = PoliticaDeAutonomia()
         let daTarefa = equipe?(pasta)
@@ -71,7 +72,7 @@ struct MotorACPTests {
             resumo = try await comPrazo(.seconds(90)) {
                 try await motor.executar(Tarefa(
                     instrucoes: "faça", pasta: pasta, ferramentas: ferramentas, modelo: "claude-haiku-5-5", esforco: .low,
-                    somenteLeitura: somenteLeitura, equipe: daTarefa
+                    somenteLeitura: somenteLeitura, equipe: daTarefa, repositorio: repositorio
                 )) { acao in
                     pedidos.withLock { $0.append(acao) }
                     return politica.avaliar(acao, pasta: pasta, aprovacoes: 0) == .permitir
@@ -123,6 +124,31 @@ struct MotorACPTests {
         // Despachar não vira pergunta para você.
         #expect(resultado.pedidos.isEmpty)
         #expect(resultado.resumo == "Resumo final.")
+    }
+
+    private final class ExposicoesDoMotor: ArquivoDeExposicoes, @unchecked Sendable {
+        let lista = Mutex<[Exposicao]>([])
+        func carregar() throws -> [Exposicao] { lista.withLock { $0 } }
+        func salvar(_ exposicoes: [Exposicao]) throws { lista.withLock { $0 = exposicoes } }
+    }
+
+    /// Req 15.12: um comando não cita o repositório. Quem diz de qual projeto são as Lições é a tarefa.
+    @Test func aGuardaObservaOsComandosDaTarefaDoProjeto() async throws {
+        let repo = try #require(Repositorio("dono/app"))
+        let licao = Licao(
+            identidade: IdentidadeDaLicao(id: UUID(), revisao: 1), projeto: repo, secao: "Regras", texto: "Rode os testes com o script.",
+            aplicacao: .contextual, gatilho: GatilhoDaLicao(ferramenta: "Bash", campo: "command", comparacao: .conteudo, texto: "npm", modo: .apresentacao),
+            confianca: .alta, aceita: true
+        )
+        for (repositorio, sinais) in [(repo, [Sinal.correspondencia]), (nil, [])] as [(Repositorio?, [Sinal])] {
+            let exposicoes = ExposicoesDoMotor()
+            let guarda = GuardaDeLicoes(carregarLicoes: { $0 == repo ? [licao] : [] }, registro: RegistroDeExposicoes(arquivo: exposicoes))
+            let resultado = try await rodar(
+                [["Bash", ["command": "npm test"]]], scripts: ["test": "echo ok"], guarda: guarda, repositorio: repositorio
+            )
+            #expect(!resultado.pedidos.isEmpty)
+            #expect(exposicoes.lista.withLock { $0.map(\.sinal) } == sinais)
+        }
     }
 
     @Test func semEquipeAsFerramentasNaoExistem() async throws {

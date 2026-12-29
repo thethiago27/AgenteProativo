@@ -59,8 +59,11 @@ public actor Equipe {
     private static let maximoDoRelato = 8_000
 
     private let pasta: URL
+    private let repositorio: Repositorio?
     private let roteador: Roteador
     private let limites: LimitesDaEquipe
+    /// Lições incluídas na tarefa: não podem aparecer em instruções enviadas a subagentes GPT (Req 13.10).
+    private let licoesIncluidas: [String]
     private let autorizar: @Sendable (Acao, Subagente) async -> Bool
     private var vagas: [Vaga] = []
     private var aberta = true
@@ -70,10 +73,15 @@ public actor Equipe {
     public nonisolated let mudancas: AsyncStream<[Subagente]>
     private let avisar: AsyncStream<[Subagente]>.Continuation
 
-    init(_ subagentes: Subagentes, pasta: URL, autorizar: @escaping @Sendable (Acao, Subagente) async -> Bool) {
+    init(
+        _ subagentes: Subagentes, pasta: URL, repositorio: Repositorio? = nil, licoesIncluidas: [String] = [],
+        autorizar: @escaping @Sendable (Acao, Subagente) async -> Bool
+    ) {
         self.pasta = pasta
         roteador = subagentes.roteador
         limites = subagentes.limites
+        self.repositorio = repositorio
+        self.licoesIncluidas = licoesIncluidas.map(Self.normalizarTexto).filter { !$0.isEmpty }
         self.autorizar = autorizar
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -177,6 +185,9 @@ public actor Equipe {
         let vaga = vagas[posicao]
         do {
             let escolha = try await roteador.escolher(vaga.subtarefa, acimaDe: vaga.acimaDe)
+            if escolha.modelo.provedor == .gpt, contemLicao(vaga.subtarefa) {
+                throw Recusa(description: "Instruções para subagente do GPT não podem conter texto de lições do projeto.")
+            }
             guard let motor = roteador.motor(de: escolha.modelo) else { throw Recusa(description: "Sem motor para \(escolha.modelo.nome).") }
             try Task.checkCancellation()
             vagas[posicao].faixa = escolha.modelo.faixa
@@ -189,7 +200,7 @@ public actor Equipe {
             let retrato = vagas[posicao].retrato
             let tarefa = Tarefa(
                 instrucoes: Instrucoes.paraSubagente(vaga.subtarefa), pasta: pasta, modelo: escolha.modelo.id,
-                esforco: escolha.esforco, somenteLeitura: !vaga.subtarefa.papel.edita
+                esforco: escolha.esforco, somenteLeitura: !vaga.subtarefa.papel.edita, repositorio: repositorio
             )
             let texto = try await motor.executar(tarefa) { acao in await self.permitir(acao, a: retrato) }
             try Task.checkCancellation()
@@ -200,6 +211,17 @@ public actor Equipe {
             terminar(posicao, .falhou, "\(error)")
         }
         avancar()
+    }
+
+    private func contemLicao(_ subtarefa: Subtarefa) -> Bool {
+        guard !licoesIncluidas.isEmpty else { return false }
+        let texto = Self.normalizarTexto(subtarefa.instrucoes + "\n" + subtarefa.resumo)
+        return licoesIncluidas.contains { texto.contains($0) }
+    }
+
+    private static func normalizarTexto(_ texto: String) -> String {
+        texto.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
     }
 
     private func terminar(_ posicao: Int, _ etapa: Subagente.Etapa, _ texto: String) {

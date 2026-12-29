@@ -95,11 +95,13 @@ public actor Vigia {
             let trechos = try await fontes.emails(desde)
             let conversas = ConversaDeEmail.agrupar(trechos)
             let res = try await livro.sincronizar(.emails(conversas, seguimentoEmDias: seguimentoEmDias))
+            try? await livro.registrarEstadoDoVigia(fonte: "e-mail", valida: true)
             balanco.abertas += res.abertas.count
             balanco.fechadas += res.fechadas.count
             balanco.descartadas += res.descartadas.count
         } catch {
             balanco.falhas["e-mail"] = "\(error)"
+            try? await livro.registrarEstadoDoVigia(fonte: "e-mail", valida: false, motivo: "\(error)")
         }
 
         // 2. Agenda: próximos 14 dias.
@@ -107,11 +109,13 @@ public actor Vigia {
             let horizonte = DateInterval(start: instante, duration: 14 * 86_400)
             let compromissos = try await fontes.agenda(horizonte)
             let res = try await livro.sincronizar(.agenda(compromissos, horizonte: horizonte))
+            try? await livro.registrarEstadoDoVigia(fonte: "agenda", valida: true)
             balanco.abertas += res.abertas.count
             balanco.fechadas += res.fechadas.count
             balanco.descartadas += res.descartadas.count
         } catch {
             balanco.falhas["agenda"] = "\(error)"
+            try? await livro.registrarEstadoDoVigia(fonte: "agenda", valida: false, motivo: "\(error)")
         }
 
         // 3. GitHub: PRs do Agente dos últimos 30 dias + revisões pedidas.
@@ -130,6 +134,18 @@ public actor Vigia {
             let estados = try await fontes.prs(prsDoAgente)
             let revisoes = try await fontes.revisoes()
             let res = try await livro.sincronizar(.github(doAgente: estados, revisoes: revisoes))
+            let estadosPersistidos: [EstadoDePRDoAgente] = estados.map { e in
+                let situacaoPR: SituacaoDoPR = switch e.situacao {
+                case .aberto: .aberto
+                case .aceito: .integrado
+                case .fechado: .fechado
+                }
+                return EstadoDePRDoAgente(
+                    repositorio: e.repositorio, numero: e.numero, url: e.url,
+                    branch: e.branch, rascunho: e.rascunho, situacao: situacaoPR, atualizadoEm: instante
+                )
+            }
+            try? await livro.registrarEstadoDoVigia(fonte: "GitHub", valida: true, prsDoAgente: estadosPersistidos)
             balanco.abertas += res.abertas.count
             balanco.fechadas += res.fechadas.count
             balanco.descartadas += res.descartadas.count
@@ -138,6 +154,7 @@ public actor Vigia {
             }
         } catch {
             balanco.falhas["GitHub"] = "\(error)"
+            try? await livro.registrarEstadoDoVigia(fonte: "GitHub", valida: false, motivo: "\(error)")
         }
 
         return balanco

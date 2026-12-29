@@ -82,6 +82,8 @@ actor Preparo: FerramentasDoChat {
         var montar: (@Sendable (PedidoDeRotina, _ leuPessoal: Bool) async throws -> Rotina)?
         /// Leitura somente-leitura do Livro de pendências (`ver_pendencias`). `mudar_pendencia` nunca entra no Preparo.
         var lerPendencias: (@Sendable () async throws -> Pendencias)?
+        /// Padrões detectados na Revisão da semana para justificar cartões de rotina sugeridos (Req 22.1).
+        var padroes: [Padrao] = []
         var agora: @Sendable () -> Date = { .now }
         var fuso: @Sendable () -> TimeZone = { .autoupdatingCurrent }
     }
@@ -233,7 +235,15 @@ actor Preparo: FerramentasDoChat {
         guard sugestoes.count < Self.maximoDeSugestoes else {
             throw Atendente.Recusa("Você já sugeriu \(Self.maximoDeSugestoes) rotinas, que é o máximo de uma vez.")
         }
-        sugestoes.append(CartaoDeRotina(rotina: rotina, motivo: "A ideia foi do assistente.", situacao: .aguardando))
+        let padraoCorrespondente = ajustes.padroes.first { DetectorDePadroes.parecido($0, com: rotina) }
+        let justificativa = padraoCorrespondente.map { "Você pediu \($0.vezes) vezes em \($0.dias) dias." }
+        let fonteDaSugestao = padraoCorrespondente != nil ? "suas conversas" : nil
+        let deFora: Bool? = (chat.leuPessoal || chat.suspeito) ? true : nil
+        sugestoes.append(CartaoDeRotina(
+            rotina: rotina, motivo: "A ideia foi do assistente.", situacao: .aguardando,
+            justificativa: justificativa, fonteDaSugestao: fonteDaSugestao,
+            deConteudoDeFora: deFora, padraoChave: padraoCorrespondente?.chave
+        ))
         return "Ainda não foi criada. O cartão vai junto com o aviso, e só a pessoa pode confirmar: termine com `avisar` e explique a ideia em uma frase."
     }
 

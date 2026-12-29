@@ -230,6 +230,51 @@ import Testing
         #expect(await agente.estado.historico.first?.situacao == .desfeito)
     }
 
+    @Test func retirarTiraDaFilaENaoDeixaATarefaEmAndamentoVoltar() async throws {
+        let (comecou, avisar) = AsyncStream<Void>.makeStream()
+        let (podeAcabar, liberar) = AsyncStream<Void>.makeStream()
+        // O limite do plano chega no meio da tarefa, que voltaria para o começo da fila.
+        let motor = MotorFalso(acao: { _ in
+            avisar.yield()
+            _ = await podeAcabar.first { true }
+            throw ErroDoMotor.limiteDoPlano(ate: nil)
+        })
+        let agente = try agente([], motor: motor)
+        for id in ["p-1", "p-2", "outra"] { try await agente.pedir(evento(id)) }
+        let ciclo = Task { try await agente.ciclo() }
+        _ = await comecou.first { true }
+        try await agente.retirar(["p-1", "p-2"])
+        liberar.yield()
+        try await ciclo.value
+        #expect(await agente.estado.fila.map(\.id) == ["outra"])
+        #expect(try memoria.carregar().fila.map(\.id) == ["outra"])
+        // Pedida de novo, ela volta a ser uma tarefa como as outras.
+        try await agente.pedir(evento("p-1"))
+        #expect(await agente.estado.fila.map(\.id) == ["outra", "p-1"])
+    }
+
+    /// Req 16.8: o resultado da tarefa conta para as Lições que ela recebeu, dando certo ou não.
+    @Test func aTarefaQueFalhaTambemRegistraAsLicoesQueRecebeu() async throws {
+        let usada = IdentidadeDaLicao(id: UUID(), revisao: 1)
+        for (motor, situacao) in [(MotorFalso(), Situacao.publicado), (MotorFalso(acao: { _ in throw ErroDoMotor.falhou("quebrou") }), .falhou)] {
+            let registro = RegistroDeExposicoes(arquivo: ExposicoesDaTarefa())
+            let agente = try Agente(
+                fonte: FonteFalsa([evento("ci-1")]), triador: TriadorFixo(), motor: motor, oficina: OficinaFalsa(), aprovador: AprovadorFixo(),
+                memoria: MemoriaFalsa(),
+                selecionarLicoes: { _, _ in [
+                    LicaoEscolhida(identidade: usada, texto: "Rode o lint", motivo: "permanente", incluida: true),
+                    LicaoEscolhida(identidade: IdentidadeDaLicao(id: UUID(), revisao: 1), texto: "Outra", motivo: "sem espaço", incluida: false),
+                ] },
+                registroDeExposicoes: registro
+            )
+            try await agente.ciclo()
+            #expect(await agente.estado.historico.map(\.situacao) == [situacao])
+            let resultados = try await registro.ler().filter { $0.sinal == .resultado }
+            #expect(resultados.map(\.identidade) == [usada])
+            #expect(resultados.map(\.situacao) == [situacao])
+        }
+    }
+
     @Test func aprovacaoSemRespostaNaoTravaOAgente() async {
         let fila = FilaDeAprovacoes(prazo: .milliseconds(50))
         let pedido = Pedido(repositorio: repositorio, tarefa: "t", acao: "a", motivo: "m")
@@ -522,6 +567,12 @@ import Testing
         ), de: regDesfeito)
         #expect(falsos.documentoFalso(de: repositorio).documento.topicos(da: "Falhou") == falhouAposDesfeito)
     }
+}
+
+private final class ExposicoesDaTarefa: ArquivoDeExposicoes {
+    private let lista = Mutex<[Exposicao]>([])
+    func carregar() throws -> [Exposicao] { lista.withLock { $0 } }
+    func salvar(_ exposicoes: [Exposicao]) throws { lista.withLock { $0 = exposicoes } }
 }
 
 /// Sem texto, a busca falha.

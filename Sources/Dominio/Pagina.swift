@@ -11,20 +11,20 @@ public struct Pagina: Hashable, Sendable {
     /// A capa que a página indica para quem a compartilha. Só o endereço, que o site escolhe: confira antes de baixar.
     public let imagem: URL?
 
-    public init(titulo: String? = nil, texto: String, imagem: URL? = nil) {
+    public init(titulo: String? = nil, texto: String, imagem: URL? = nil, maximo: Int = Self.maximo) {
         let limpo = texto.replacingOccurrences(of: "\r\n", with: "\n").replacing(/\n[ \t]*\n\s*\n/, with: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let nome = titulo?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         self.titulo = nome.isEmpty ? nil : String(nome.prefix(300))
-        self.texto = String(limpo.prefix(Self.maximo))
-        cortada = limpo.count > Self.maximo
+        self.texto = String(limpo.prefix(maximo))
+        cortada = limpo.count > maximo
         self.imagem = imagem
     }
 
     /// `endereco` completa os links relativos.
-    public init(html: String, endereco: URL) {
-        var conversor = ConversorDeHTML(html, endereco: endereco)
+    public init(html: String, endereco: URL, maximo: Int = Self.maximo) {
+        var conversor = ConversorDeHTML(html, endereco: endereco, maximo: maximo)
         conversor.converter()
-        self.init(titulo: conversor.titulo, texto: conversor.saida, imagem: conversor.imagem)
+        self.init(titulo: conversor.titulo, texto: conversor.saida, imagem: conversor.imagem, maximo: maximo)
     }
 }
 
@@ -36,6 +36,7 @@ private struct ConversorDeHTML {
 
     private let bytes: [UInt8]
     private let endereco: URL
+    private let maximo: Int
     private var posicao = 0
     /// Dentro de `<pre>`, os espaços são do autor.
     private var preformatado = false
@@ -45,9 +46,10 @@ private struct ConversorDeHTML {
     /// O que cada `<meta>` de capa trouxe, pelo nome dela.
     private var capas: [String: String] = [:]
 
-    init(_ html: String, endereco: URL) {
+    init(_ html: String, endereco: URL, maximo: Int) {
         bytes = Array(html.utf8)
         self.endereco = endereco
+        self.maximo = maximo
     }
 
     /// O que fica dentro delas é código, desenho ou só aparece sem JavaScript.
@@ -67,10 +69,10 @@ private struct ConversorDeHTML {
 
     mutating func converter() {
         // Bem mais do que cabe: daqui para a frente tudo seria cortado.
-        while posicao < bytes.count, saida.utf8.count < Pagina.maximo * 5 {
+        while posicao < bytes.count, saida.utf8.count < maximo * 5 {
             guard bytes[posicao] == UInt8(ascii: "<") else {
                 // Um texto sem fim é cortado antes de ser lido: o que passa disto não caberia.
-                let limite = min(bytes.count, posicao + Pagina.maximo * 10)
+                let limite = min(bytes.count, posicao + maximo * 10)
                 let fim = bytes[posicao..<limite].firstIndex(of: UInt8(ascii: "<")) ?? limite
                 escrever(texto(posicao..<fim))
                 posicao = fim

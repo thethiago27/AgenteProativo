@@ -26,6 +26,9 @@ public actor Agente {
     private let perfil: @Sendable () async -> String?
     /// Só a Memória de projeto do repositório da tarefa.
     private let projeto: @Sendable (Repositorio) async -> String?
+    /// Seleção estruturada de Lições por escopo, assunto e orçamento (Req 13, 16).
+    private let selecionarLicoes: (@Sendable (Repositorio, String) async -> [LicaoEscolhida])?
+    private let registroDeExposicoes: RegistroDeExposicoes?
     private let politica: PoliticaDeAutonomia
     private let limites: Limites
     private let agora: @Sendable () -> Date
@@ -39,6 +42,10 @@ public actor Agente {
     private var desligado = false
     /// Ações recusadas pela pessoa durante a tarefa em andamento.
     private var recusasDaTarefa: [String] = []
+    /// As Lições que a tarefa em andamento recebeu. Ficam aqui para contar também quando ela falha.
+    private var licoesDaTarefa: [IdentidadeDaLicao] = []
+    /// Tarefas em andamento de um plano parado: terminam, mas não voltam para a fila.
+    private var retirados: Set<Evento.ID> = []
 
     public init(
         fonte: any FonteDeEventos, triador: any Triador, motor: any MotorDeAgente, oficina: any Oficina,
@@ -46,6 +53,8 @@ public actor Agente {
         limites: Limites = .init(), buscador: (any Buscador)? = nil, subagentes: Subagentes? = nil,
         perfil: @escaping @Sendable () async -> String? = { nil },
         projeto: @escaping @Sendable (Repositorio) async -> String? = { _ in nil },
+        selecionarLicoes: (@Sendable (Repositorio, String) async -> [LicaoEscolhida])? = nil,
+        registroDeExposicoes: RegistroDeExposicoes? = nil,
         agora: @escaping @Sendable () -> Date = { Date() },
         aoMudar: @escaping @Sendable (Estado) -> Void = { _ in },
         aoTerminar: @escaping @Sendable (Registro, [String]) async -> Void = { _, _ in },
@@ -61,6 +70,8 @@ public actor Agente {
         self.subagentes = subagentes
         self.perfil = perfil
         self.projeto = projeto
+        self.selecionarLicoes = selecionarLicoes
+        self.registroDeExposicoes = registroDeExposicoes
         self.politica = politica
         self.limites = limites
         self.agora = agora
@@ -144,13 +155,15 @@ public actor Agente {
         }
         estado.emAndamento = evento
         recusasDaTarefa = []
+        licoesDaTarefa = []
         estado.tentativas[evento.assunto] = Tentativas(quantas: quantas, ultima: agora())
         estado.inicios.append(agora())
         try persistir()
 
         let historicoAntes = estado.historico.first?.id
+        let turnoDaTarefa = UUID()
         do {
-            try await executar(evento)
+            try await executar(evento, turno: turnoDaTarefa)
         } catch ErroDoMotor.limiteDoPlano(let ate) {
             devolver(evento)
             estado.adiadoAte = ate ?? agora().addingTimeInterval(3_600)
@@ -166,28 +179,71 @@ public actor Agente {
         }
         let recusas = recusasDaTarefa
         recusasDaTarefa = []
+        let licoesUsadas = licoesDaTarefa
+        licoesDaTarefa = []
+        retirados.remove(evento.id)
         let registroNovo = estado.historico.first.flatMap { $0.id != historicoAntes ? $0 : nil }
         estado.emAndamento = nil
         estado.equipe = nil
         try persistir()
-        if let registroNovo { await aoTerminar(registroNovo, recusas) }
+        if let registroNovo {
+            if !licoesUsadas.isEmpty {
+                try? await registroDeExposicoes?.registrarResultado(
+                    identidades: licoesUsadas, projeto: evento.repositorio,
+                    turno: turnoDaTarefa, registro: registroNovo.id, situacao: registroNovo.situacao
+                )
+            }
+            await aoTerminar(registroNovo, recusas)
+        }
     }
 
-    private func executar(_ evento: Evento) async throws {
+    private func executar(_ evento: Evento, turno: UUID) async throws {
         let bancada = try await oficina.preparar(evento)
+        var identidadesIncluidas: [IdentidadeDaLicao] = []
+        var textosIncluidos: [String] = []
         do {
+            let textoProjeto: String?
+            if let selecionarLicoes {
+                let assunto = "\(evento.titulo)\n\(evento.detalhe.prefix(800))"
+                let escolhidas = await selecionarLicoes(evento.repositorio, assunto)
+                let incluidas = escolhidas.filter(\.incluida)
+                identidadesIncluidas = incluidas.map(\.identidade)
+                licoesDaTarefa = identidadesIncluidas
+                textosIncluidos = incluidas.map(\.texto)
+                if incluidas.isEmpty {
+                    textoProjeto = nil
+                } else {
+                    textoProjeto = incluidas.map { "- \($0.texto)" }.joined(separator: "\n")
+                    for item in incluidas {
+                        try? await registroDeExposicoes?.registrarInclusao(
+                            identidade: item.identidade, projeto: evento.repositorio,
+                            canal: .tarefa, turno: turno, motivo: item.motivo
+                        )
+                    }
+                }
+            } else {
+                textoProjeto = await projeto(evento.repositorio)
+            }
+
             let instrucoes = Instrucoes.montar(
                 para: evento, lembrancas: await lembrar(evento), perfil: await perfil(),
-                projeto: await projeto(evento.repositorio), comEquipe: subagentes != nil
+                projeto: textoProjeto, comEquipe: subagentes != nil
             )
-            let resumo = try await comEquipe(evento, pasta: bancada.pasta) { equipe in
-                let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta, equipe: equipe)
-                return try await comPrazo(.seconds(self.limites.minutosPorTarefa * 60)) { [motor = self.motor] in
+            let resumo = try await comEquipe(evento, pasta: bancada.pasta, licoesIncluidas: textosIncluidos) { equipe in
+                let tarefa = Tarefa(instrucoes: instrucoes, pasta: bancada.pasta, equipe: equipe, repositorio: evento.repositorio)
+                let saida = try await comPrazo(.seconds(self.limites.minutosPorTarefa * 60)) { [motor = self.motor] in
                     try await motor.executar(tarefa) { acao in
                         if case .edicao = acao { await equipe?.esperarEditor() }
                         return await self.autorizar(acao, evento: evento, pasta: bancada.pasta)
                     }
                 }
+                for id in identidadesIncluidas {
+                    try? await self.registroDeExposicoes?.registrarEnvioConfirmado(
+                        identidade: id, projeto: evento.repositorio, canal: .tarefa,
+                        turno: turno, motivo: "pedido enviado ao adaptador"
+                    )
+                }
+                return saida
             }
             try await concluir(evento, bancada: bancada, resumo: resumo)
         } catch {
@@ -198,9 +254,12 @@ public actor Agente {
     }
 
     /// Dá uma equipe à tarefa e garante que ninguém continue mexendo na pasta depois dela.
-    private func comEquipe(_ evento: Evento, pasta: URL, _ operacao: (Equipe?) async throws -> String) async throws -> String {
+    private func comEquipe(
+        _ evento: Evento, pasta: URL, licoesIncluidas: [String] = [],
+        _ operacao: (Equipe?) async throws -> String
+    ) async throws -> String {
         guard let subagentes else { return try await operacao(nil) }
-        let equipe = Equipe(subagentes, pasta: pasta) { acao, quem in
+        let equipe = Equipe(subagentes, pasta: pasta, repositorio: evento.repositorio, licoesIncluidas: licoesIncluidas) { acao, quem in
             await self.autorizar(acao, evento: evento, pasta: pasta, quem: quem)
         }
         let espelho = Task { for await retratos in equipe.mudancas { self.mostrar(retratos) } }
@@ -273,8 +332,17 @@ public actor Agente {
     /// Põe na fila o que você confirmou, sem triagem. Daí em diante vale tudo que vale para qualquer tarefa.
     public func pedir(_ evento: Evento) throws {
         let conhecidos = estado.fila.map(\.id) + estado.historico.map(\.evento.id) + [estado.emAndamento?.id].compactMap(\.self)
+        retirados.remove(evento.id)
         guard !conhecidos.contains(evento.id) else { return }
         estado.fila.append(evento)
+        try persistir()
+    }
+
+    /// Tira da fila as tarefas de um plano cancelado ou pausado. A que já está em andamento termina.
+    public func retirar(_ ids: Set<Evento.ID>) throws {
+        if let atual = estado.emAndamento?.id, ids.contains(atual) { retirados.insert(atual) }
+        guard estado.fila.contains(where: { ids.contains($0.id) }) else { return }
+        estado.fila.removeAll { ids.contains($0.id) }
         try persistir()
     }
 
@@ -315,7 +383,7 @@ public actor Agente {
 
     /// Recoloca no início da fila sem gastar tentativa nem vaga do dia.
     private func devolver(_ evento: Evento) {
-        estado.fila.insert(evento, at: 0)
+        if !retirados.contains(evento.id) { estado.fila.insert(evento, at: 0) }
         estado.tentativas[evento.assunto]?.quantas -= 1
         _ = estado.inicios.popLast()
     }

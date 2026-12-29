@@ -204,10 +204,19 @@ public struct Pendencias: Codable, Hashable, Sendable {
     /// Liga o Vigia. Nasce ligado, mas só roda com o assistente ligado.
     public var acompanhar = true
     public internal(set) var itens: [Pendencia]
+    /// Estado da última conferência válida e motivo de falha por fonte do Vigia (Req 23.9). Opcional para abrir arquivos antigos.
+    public var fontesDoVigia: [String: EstadoDaFonte]?
+    /// Último estado lido de cada PR do Agente (Req 23.10). Opcional para abrir arquivos antigos.
+    public var prsDoAgente: [EstadoDePRDoAgente]?
 
-    public init(acompanhar: Bool = true, itens: [Pendencia] = []) {
+    public init(
+        acompanhar: Bool = true, itens: [Pendencia] = [],
+        fontesDoVigia: [String: EstadoDaFonte]? = nil, prsDoAgente: [EstadoDePRDoAgente]? = nil
+    ) {
         self.acompanhar = acompanhar
         self.itens = itens
+        self.fontesDoVigia = fontesDoVigia
+        self.prsDoAgente = prsDoAgente
     }
 
     /// Limpa links e segredos e corta nos tetos. Nulo quando a Chave de origem já existe ou o título ficou vazio.

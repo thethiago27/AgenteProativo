@@ -25,10 +25,13 @@ public struct Tarefa: Sendable {
     public let guardarSessao: Bool
     /// Nulo usa o do motor: grava só na pasta da tarefa e alcança só os domínios do `config.json`.
     public let sandbox: SandboxDaSessao?
+    /// O projeto em que ela trabalha, para achar as Lições dele. Nulo quando não é de um só.
+    public let repositorio: Repositorio?
 
     public init(
         instrucoes: String, pasta: URL, ferramentas: [String]? = nil, modelo: String? = nil, esforco: Esforco? = nil,
-        somenteLeitura: Bool = false, equipe: Equipe? = nil, guardarSessao: Bool = true, sandbox: SandboxDaSessao? = nil
+        somenteLeitura: Bool = false, equipe: Equipe? = nil, guardarSessao: Bool = true, sandbox: SandboxDaSessao? = nil,
+        repositorio: Repositorio? = nil
     ) {
         self.instrucoes = instrucoes
         self.pasta = pasta
@@ -39,6 +42,7 @@ public struct Tarefa: Sendable {
         self.equipe = equipe
         self.guardarSessao = guardarSessao
         self.sandbox = sandbox
+        self.repositorio = repositorio
     }
 }
 
@@ -166,6 +170,81 @@ public struct PedidoDePendencia: Hashable, Sendable {
     }
 }
 
+/// O pedido que o Claude manda para `acompanhar`.
+public struct PedidoDeAcompanhamento: Hashable, Sendable {
+    public let tipo: String
+    public let alvo: String
+    public let titulo: String?
+    public let cron: String?
+    public let fim: Date?
+    public let pedeAnalise: Bool
+    public let trecho: String?
+    public let produto: String?
+    public let variante: String?
+    public let moeda: String?
+    public let limiteEmCentavos: Int?
+    public let conta: String?
+    public let participante: String?
+    public let calendario: String?
+    public let ocorrencia: Date?
+
+    public init(
+        tipo: String, alvo: String, titulo: String? = nil, cron: String? = nil, fim: Date? = nil,
+        pedeAnalise: Bool = false, trecho: String? = nil, produto: String? = nil, variante: String? = nil,
+        moeda: String? = nil, limiteEmCentavos: Int? = nil, conta: String? = nil,
+        participante: String? = nil, calendario: String? = nil, ocorrencia: Date? = nil
+    ) {
+        self.tipo = tipo
+        self.alvo = alvo
+        self.titulo = titulo
+        self.cron = cron
+        self.fim = fim
+        self.pedeAnalise = pedeAnalise
+        self.trecho = trecho
+        self.produto = produto
+        self.variante = variante
+        self.moeda = moeda
+        self.limiteEmCentavos = limiteEmCentavos
+        self.conta = conta
+        self.participante = participante
+        self.calendario = calendario
+        self.ocorrencia = ocorrencia
+    }
+}
+
+/// Uma etapa pedida pelo Claude na ferramenta `planejar`.
+public struct PedidoDeEtapa: Hashable, Sendable {
+    public let codigo: String
+    public let repositorio: String
+    public let resultadoEsperado: String
+    public let criterios: [CriterioDeAceite]
+    public let dependeDe: [String]
+    public let orcamentoDeTentativas: Int
+
+    public init(
+        codigo: String, repositorio: String, resultadoEsperado: String,
+        criterios: [CriterioDeAceite], dependeDe: [String] = [], orcamentoDeTentativas: Int = 2
+    ) {
+        self.codigo = codigo
+        self.repositorio = repositorio
+        self.resultadoEsperado = resultadoEsperado
+        self.criterios = criterios
+        self.dependeDe = dependeDe
+        self.orcamentoDeTentativas = orcamentoDeTentativas
+    }
+}
+
+/// O pedido que o Claude manda para `planejar`.
+public struct PedidoDePlano: Hashable, Sendable {
+    public let objetivo: String
+    public let etapas: [PedidoDeEtapa]
+
+    public init(objetivo: String, etapas: [PedidoDeEtapa]) {
+        self.objetivo = objetivo
+        self.etapas = etapas
+    }
+}
+
 /// O que o Claude pode fazer numa conversa. O texto devolvido é o que ele lê; um erro também.
 public protocol FerramentasDoChat: Sendable {
     /// O que esta conversa alcança além de consultar a memória. Cada uma acrescenta ferramentas.
@@ -191,6 +270,12 @@ public protocol FerramentasDoChat: Sendable {
     func pedirControle(_ motivo: String) async throws -> String
     /// Só com `.rotinas`.
     func criarRotina(_ pedido: PedidoDeRotina) async throws -> String
+    /// Só com `.acompanhar`.
+    func acompanhar(_ pedido: PedidoDeAcompanhamento) async throws -> String
+    /// Só com `.planejar`.
+    func planejar(_ pedido: PedidoDePlano) async throws -> String
+    /// Só com `.delegar`.
+    func delegar(_ pedido: PedidoDeDelegacao) async throws -> String
     /// Só com `.pendencias`.
     func verPendencias(pessoais: Bool) async throws -> String
     /// Só com `.mudarPendencias`.
@@ -227,6 +312,12 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case navegador
     /// Agendar lembretes, alertas e pesquisas.
     case rotinas
+    /// Criar acompanhamentos em código sem gastar o plano a cada verificação.
+    case acompanhar
+    /// Propor Planos com etapas verificáveis e confirmação explícita.
+    case planejar
+    /// Delegar análises somente leitura a um Perfil de especialista.
+    case delegar
     /// Consultar o Livro de pendências (somente leitura).
     case pendencias
     /// Abrir, concluir, adiar ou descartar Pendências pelo chat.
@@ -258,6 +349,9 @@ extension FerramentasDoChat {
     public func usarLogin(_ nome: String?) async throws -> String { throw FerramentaIndisponivel() }
     public func pedirControle(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
     public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
+    public func acompanhar(_ pedido: PedidoDeAcompanhamento) async throws -> String { throw FerramentaIndisponivel() }
+    public func planejar(_ pedido: PedidoDePlano) async throws -> String { throw FerramentaIndisponivel() }
+    public func delegar(_ pedido: PedidoDeDelegacao) async throws -> String { throw FerramentaIndisponivel() }
     public func verPendencias(pessoais: Bool) async throws -> String { throw FerramentaIndisponivel() }
     public func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String { throw FerramentaIndisponivel() }
     public func usarAgenda(_ pedido: PedidoNaAgenda) async throws -> String { throw FerramentaIndisponivel() }
@@ -324,6 +418,30 @@ public protocol Oficina: Sendable {
     func publicar(_ bancada: Bancada, evento: Evento, resumo: String) async throws -> PullRequest
     func descartar(_ bancada: Bancada) async
     func desfazer(_ pullRequest: PullRequest, em repositorio: Repositorio) async throws
+}
+
+/// Erros de bloqueio de publicação/recuperação de PR de Etapa que não admitem fallback publicado nem retentativa automática (Req 20.14–20.16).
+public enum ErroDePublicacaoDeEtapa: Error, Hashable, CustomStringConvertible, Sendable {
+    public static let marcadorDeBloqueio = "[bloqueio-publicacao]"
+
+    case rascunhoRecusado(String)
+    case recuperacaoAmbigua(String)
+    case prPublicado(numero: Int)
+    case consultaIncompleta(String)
+    case prIncompativel(String)
+    /// O trabalho das etapas anteriores não se junta sozinho ao branch principal.
+    case conflitoDeOrigem(String)
+
+    public var description: String {
+        switch self {
+        case .rascunhoRecusado(let m): "\(Self.marcadorDeBloqueio) \(m)"
+        case .recuperacaoAmbigua(let m): "\(Self.marcadorDeBloqueio) \(m)"
+        case .prPublicado(let n): "\(Self.marcadorDeBloqueio) PR #\(n) está publicado em vez de rascunho."
+        case .consultaIncompleta(let m): "\(Self.marcadorDeBloqueio) \(m)"
+        case .prIncompativel(let m): "\(Self.marcadorDeBloqueio) \(m)"
+        case .conflitoDeOrigem(let m): "\(Self.marcadorDeBloqueio) \(m)"
+        }
+    }
 }
 
 public struct Pedido: Hashable, Identifiable, Sendable {

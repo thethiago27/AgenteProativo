@@ -1,5 +1,7 @@
 #if os(macOS)
+import Aplicacao
 import Dominio
+import Infra
 import SwiftUI
 
 /// O Feed na janela principal: o que o assistente achou para você, por dia, com as suas reações.
@@ -8,6 +10,7 @@ struct FeedView: View {
     @State private var filtro = FiltroDoFeed.tudo
     /// Os que você viu agora pela primeira vez: a marca de novo fica até você sair do Feed.
     @State private var recentes: Set<ItemDoFeed.ID> = []
+    @State private var acompanhandoItem: ItemDoFeed?
     @Environment(\.openWindow) private var abrirJanela
 
     private var feed: Feed { painel.feed }
@@ -42,6 +45,9 @@ struct FeedView: View {
                         .help("Atualizar agora").disabled(!painel.podeAtualizarFeed)
                 }
             }
+        }
+        .sheet(item: $acompanhandoItem) { item in
+            AcompanharItemDoFeedSheet(painel: painel, item: item)
         }
     }
 
@@ -196,6 +202,8 @@ struct FeedView: View {
             reacao(.interessa, "Me interessa", "hand.thumbsup", item)
             reacao(.naoInteressa, "Não me interessa", "hand.thumbsdown", item)
             Spacer()
+            Button("Acompanhar", systemImage: "dot.radiowaves.left.and.right") { acompanhandoItem = item }
+                .disabled(!painel.temRotinas)
             Button("Conversar sobre isto", systemImage: "bubble.left") { painel.conversar(sobre: item) }.disabled(!painel.conversas.pronto)
             Button("Ver fonte", systemImage: "safari") { painel.abrir(item) }.help(item.link)
         }
@@ -260,6 +268,264 @@ private struct CapaDoItem: View {
                 let dados = await Task.detached { try? Data(contentsOf: arquivo) }.value
                 imagem = dados.flatMap(NSImage.init(data:))
             }
+    }
+}
+
+/// Folha de Acompanhar a partir de um Item do Feed: só fontes públicas da internet/GitHub, prévia clara antes de ativar (Req 18).
+private struct AcompanharItemDoFeedSheet: View {
+    let painel: Painel
+    let item: ItemDoFeed
+    @Environment(\.dismiss) private var fechar
+
+    private enum Opcao: String, Hashable, Identifiable {
+        case release, rss, pagina, preco, tema
+        var id: String { rawValue }
+    }
+
+    @State private var opcao: Opcao
+    @State private var feedURL: String
+    @State private var detectandoFeed = false
+    @State private var tituloTrecho = ""
+    @State private var produto: String
+    @State private var variante = ""
+    @State private var moeda = "BRL"
+    @State private var limiteReais = ""
+    @State private var frequenciaCron = "0 */6 * * *"
+    @State private var diasValidade = 30
+    @State private var salvando = false
+    @State private var erro: String?
+
+    private let repoGitHub: Repositorio?
+
+    init(painel: Painel, item: ItemDoFeed) {
+        self.painel = painel
+        self.item = item
+        let repo = Self.extrairRepoGitHub(de: item.link)
+        self.repoGitHub = repo
+        if repo != nil {
+            _opcao = State(initialValue: .release)
+        } else if item.tipo == .promocao || item.preco != nil {
+            _opcao = State(initialValue: .preco)
+        } else {
+            _opcao = State(initialValue: .pagina)
+        }
+        _feedURL = State(initialValue: Self.pareceFeed(item.link) ? item.link : "")
+        _produto = State(initialValue: item.titulo)
+    }
+
+    private var opcoesCompatíveis: [Opcao] {
+        var lista: [Opcao] = []
+        if repoGitHub != nil { lista.append(.release) }
+        if !feedURL.isEmpty { lista.append(.rss) }
+        lista.append(.pagina)
+        if item.tipo == .promocao || item.preco != nil { lista.append(.preco) }
+        lista.append(.tema)
+        return lista
+    }
+
+    var body: some View {
+        Form {
+            Section("Acompanhar a partir do Feed") {
+                Text(item.titulo).font(.headline)
+                Text(item.site).font(.caption).foregroundStyle(.secondary)
+                Picker("O que acompanhar", selection: $opcao) {
+                    ForEach(opcoesCompatíveis) { op in
+                        Text(rotulo(op)).tag(op)
+                    }
+                }
+                if detectandoFeed {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Verificando se a página oferece feed RSS/Atom…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("Detalhes") {
+                switch opcao {
+                case .release:
+                    if let repo = repoGitHub {
+                        LabeledContent("Repositório", value: repo.description)
+                    }
+                case .rss:
+                    TextField("Endereço do feed RSS/Atom", text: $feedURL)
+                case .pagina:
+                    TextField("Título da seção (Trecho) na página", text: $tituloTrecho)
+                case .preco:
+                    TextField("Produto", text: $produto)
+                    TextField("Variante (opcional)", text: $variante)
+                    Picker("Moeda", selection: $moeda) {
+                        Text("BRL (R$)").tag("BRL")
+                        Text("USD ($)").tag("USD")
+                        Text("EUR (€)").tag("EUR")
+                    }
+                    TextField("Avisar abaixo de (ex.: 499,90)", text: $limiteReais)
+                case .tema:
+                    Label(
+                        "Cada verificação usa o seu plano do Claude e cria uma pesquisa sobre o tema.",
+                        systemImage: "sparkles"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                }
+
+                Picker("Frequência", selection: $frequenciaCron) {
+                    Text("A cada 6 horas").tag("0 */6 * * *")
+                    Text("Uma vez por dia (9h)").tag("0 9 * * *")
+                    Text("Uma vez por semana (seg 9h)").tag("0 9 * * 1")
+                }
+                Stepper("Validade: \(diasValidade) dias", value: $diasValidade, in: 1...90)
+            }
+
+            // Req 18.3: prévia clara antes de ativar (Fonte, condição, frequência, validade, destino, custo).
+            Section("Prévia antes de ativar") {
+                LabeledContent("Fonte", value: descricaoFonte)
+                LabeledContent("Condição", value: descricaoCondicao)
+                LabeledContent("Frequência", value: (try? ExpressaoCron(frequenciaCron).descricao) ?? frequenciaCron)
+                LabeledContent("Validade", value: "\(diasValidade) dias (até \(dataFim.formatted(date: .abbreviated, time: .omitted)))")
+                LabeledContent("Destino", value: "Conversa central e notificação do macOS")
+                LabeledContent("Custo", value: opcao == .tema ? "Usa o plano do Claude a cada vez (pesquisa)" : "Zero do plano do Claude (confere em código)")
+            }
+
+            if let erro {
+                Section {
+                    Label(erro, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .textSelection(.enabled)
+                }
+            }
+
+            Section {
+                HStack {
+                    Spacer()
+                    Button("Cancelar", role: .cancel) { fechar() }
+                    Button(salvando ? "Verificando…" : "Ativar") { ativar() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(salvando)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 560)
+        .task {
+            guard feedURL.isEmpty, let endereco = try? EnderecoDaWeb(item.link) else { return }
+            detectandoFeed = true
+            defer { detectandoFeed = false }
+            if let (dados, _) = try? await URLSession.shared.data(from: endereco.url),
+               let html = String(data: dados, encoding: .utf8),
+               let encontrado = LeitorDePaginasWeb.detectarFeed(em: html, base: endereco.url) {
+                feedURL = encontrado.absoluteString
+            }
+        }
+    }
+
+    private var dataFim: Date {
+        Date().addingTimeInterval(Double(diasValidade) * 86_400)
+    }
+
+    private var descricaoFonte: String {
+        switch opcao {
+        case .release: repoGitHub.map { "GitHub (\($0.description))" } ?? item.site
+        case .rss: feedURL.isEmpty ? item.site : feedURL
+        case .pagina, .preco: item.site
+        case .tema: "Pesquisa pública sobre \(item.temas.first ?? item.titulo)"
+        }
+    }
+
+    private var descricaoCondicao: String {
+        switch opcao {
+        case .release: "Nova versão estável publicada"
+        case .rss: "Itens novos no feed RSS/Atom"
+        case .pagina: tituloTrecho.isEmpty ? "Mudança no Trecho escolhido" : "Mudança no Trecho \"\(tituloTrecho)\""
+        case .preco: "Preço de \(produto) abaixo de \(limiteReais.isEmpty ? "—" : limiteReais) \(moeda)"
+        case .tema: "Novidades sobre \(item.temas.joined(separator: ", "))"
+        }
+    }
+
+    private func rotulo(_ op: Opcao) -> String {
+        switch op {
+        case .release: "Última versão estável (GitHub)"
+        case .rss: "Itens novos do site (RSS/Atom)"
+        case .pagina: "Trecho da página"
+        case .preco: "Alerta de preço"
+        case .tema: "Novidades do tema (usa Claude)"
+        }
+    }
+
+    private func ativar() {
+        erro = nil
+        guard let cron = try? ExpressaoCron(frequenciaCron) else {
+            erro = "Frequência inválida."
+            return
+        }
+        salvando = true
+        Task {
+            defer { salvando = false }
+            switch opcao {
+            case .release:
+                guard let repo = repoGitHub else { erro = "Link não é um repositório do GitHub."; return }
+                erro = await painel.criarAcompanhamentoDoFeed(
+                    titulo: "Release \(repo.description)", alvo: .release(repo), criterio: .release, cron: cron, fim: dataFim
+                )
+            case .rss:
+                guard (try? EnderecoDaWeb(feedURL)) != nil else { erro = "Endereço de feed inválido."; return }
+                erro = await painel.criarAcompanhamentoDoFeed(
+                    titulo: "Feed \(item.site)", alvo: .rss(url: feedURL), criterio: .rss, cron: cron, fim: dataFim
+                )
+            case .pagina:
+                let trecho = tituloTrecho.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trecho.isEmpty else { erro = "Informe o título do Trecho da página."; return }
+                erro = await painel.criarAcompanhamentoDoFeed(
+                    titulo: "\(item.site) — \(trecho)", alvo: .pagina(url: item.link, titulo: trecho),
+                    criterio: .pagina(titulo: trecho), cron: cron, fim: dataFim
+                )
+            case .preco:
+                guard let centavos = Self.parseCentavos(limiteReais), centavos > 0 else {
+                    erro = "Informe um valor numérico positivo (ex.: 499,90)."
+                    return
+                }
+                let prod = produto.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !prod.isEmpty else { erro = "Informe o nome do produto."; return }
+                let varLimpa = variante.trimmingCharacters(in: .whitespacesAndNewlines)
+                erro = await painel.criarAcompanhamentoDoFeed(
+                    titulo: "Preço de \(prod)",
+                    alvo: .preco(url: item.link, produto: prod, variante: varLimpa.isEmpty ? nil : varLimpa, moeda: moeda, limiteEmCentavos: centavos),
+                    criterio: .preco(limiteEmCentavos: centavos), cron: cron, fim: dataFim
+                )
+            case .tema:
+                let tema = item.temas.first ?? item.titulo
+                erro = await painel.criarPesquisaDoFeed(
+                    titulo: "Novidades: \(tema)",
+                    objetivo: "Pesquisar novidades públicas relevantes sobre \(item.temas.joined(separator: ", ")) (origem: \(item.titulo)).",
+                    cron: cron, fim: dataFim
+                )
+            }
+            if erro == nil { fechar() }
+        }
+    }
+
+    private static func extrairRepoGitHub(de link: String) -> Repositorio? {
+        guard let url = URL(string: link), url.host?.lowercased() == "github.com" else { return nil }
+        let comps = url.pathComponents.filter { $0 != "/" }
+        guard comps.count >= 2 else { return nil }
+        return Repositorio("\(comps[0])/\(comps[1])")
+    }
+
+    private static func pareceFeed(_ link: String) -> Bool {
+        let lower = link.lowercased()
+        return lower.hasSuffix(".xml") || lower.hasSuffix(".rss") || lower.hasSuffix(".atom") || lower.contains("/feed")
+    }
+
+    private static func parseCentavos(_ bruto: String) -> Int? {
+        let limpo = bruto.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "R$", with: "")
+            .replacingOccurrences(of: "$", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        if limpo.contains(",") {
+            let norm = limpo.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            return Double(norm).map { Int(($0 * 100).rounded()) }
+        }
+        return Double(limpo).map { Int(($0 * 100).rounded()) }
     }
 }
 #endif

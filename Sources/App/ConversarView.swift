@@ -17,6 +17,7 @@ struct ConversarView: View {
             List(selection: naTela) {
                 Label("Feed", systemImage: "newspaper").badge(painel.feed.novos).tag(NaTela.feed)
                 Label("Conversa", systemImage: "bubble.left.and.bubble.right").badge(conversas.naoVistos).tag(NaTela.conversa)
+                Label("Quadro", systemImage: "rectangle.grid.2x2").tag(NaTela.quadro)
             }
             .safeAreaInset(edge: .bottom) {
                 Button { abrirJanela(id: Janela.ajustes) } label: { Label("Ajustes", systemImage: "gearshape") }
@@ -31,7 +32,11 @@ struct ConversarView: View {
                     .keyboardShortcut("n")
             }
         } detail: {
-            if conversas.noFeed { FeedView(painel: painel) } else { conversa }
+            switch conversas.tela {
+            case .feed: FeedView(painel: painel)
+            case .conversa: conversa
+            case .quadro: QuadroView(painel: painel, conversas: conversas)
+            }
         }
         .frame(minWidth: 640, minHeight: 440)
         .confirmationDialog("Apagar este assunto?", isPresented: Binding { apagando != nil } set: { if !$0 { apagando = nil } }, presenting: apagando) { chat in
@@ -54,14 +59,19 @@ struct ConversarView: View {
         }
     }
 
-    private enum NaTela: Hashable { case feed, conversa }
+    private enum NaTela: Hashable { case feed, conversa, quadro }
 
     private var naTela: Binding<NaTela?> {
         Binding {
-            conversas.noFeed ? .feed : .conversa
+            switch conversas.tela {
+            case .feed: .feed
+            case .conversa: .conversa
+            case .quadro: .quadro
+            }
         } set: { escolha in
             switch escolha {
             case .feed: conversas.abrirFeed()
+            case .quadro: conversas.abrirQuadro()
             case .conversa, nil: conversas.abrirConversa()
             }
         }
@@ -88,7 +98,7 @@ struct ConversarView: View {
     }
 
     private func marcarVisiveisSeNaFrente() {
-        guard !conversas.noFeed, estadoDaJanela == .key, !naoVistasNaTela.isEmpty else { return }
+        guard conversas.tela == .conversa, estadoDaJanela == .key, !naoVistasNaTela.isEmpty else { return }
         var porChat: [Chat.ID: Set<Mensagem.ID>] = [:]
         for (msgID, chatID) in naoVistasNaTela {
             porChat[chatID, default: []].insert(msgID)
@@ -463,7 +473,26 @@ private struct MensagemView: View {
                     PropostaView(painel: painel, conversas: conversas, chatID: chat.id, proposta: proposta)
                 }
                 ForEach(mensagem.rotinas ?? []) { cartao in
-                    RotinaNaConversaView(cartao: cartao, chatID: chat.id, conversas: conversas, existe: painel.rotinas.contains { $0.id == cartao.id })
+                    RotinaNaConversaView(
+                        cartao: cartao, chatID: chat.id, conversas: conversas,
+                        limites: painel.limitesDasRotinas,
+                        existe: painel.rotinas.contains { $0.id == cartao.id }
+                    )
+                }
+                ForEach(mensagem.planos ?? []) { cartao in
+                    PlanoNaConversaView(cartao: cartao, chatID: chat.id, conversas: conversas)
+                }
+                ForEach(mensagem.delegacoes ?? []) { cartao in
+                    DelegacaoNaConversaView(cartao: cartao, chatID: chat.id, conversas: conversas)
+                }
+                if let relatorio = mensagem.relatorio {
+                    RelatorioDeEspecialistaView(
+                        relatorio: relatorio,
+                        resolucoes: mensagem.resolucoesDeDivergencia ?? [:],
+                        resolver: { afirmacaoId, escolha in
+                            conversas.resolverDivergencia(afirmacaoId, escolha: escolha, naMensagem: mensagem.id, em: chat.id)
+                        }
+                    )
                 }
                 if !mensagem.fontes.isEmpty { FontesCitadas(fontes: mensagem.fontes) }
                 if let aviso = mensagem.aviso {
@@ -588,27 +617,127 @@ private struct RotinaNaConversaView: View {
     let cartao: CartaoDeRotina
     let chatID: Chat.ID
     let conversas: Conversas
+    let limites: LimitesDasRotinas
     /// Um lembrete some depois de avisar, e você pode tê-lo apagado na aba Rotinas.
     let existe: Bool
 
+    @State private var editando = false
+    @State private var tituloEditado = ""
+    @State private var objetivoEditado = ""
+    @State private var cronEditado = ""
+    @State private var temFimEditado = false
+    @State private var fimEditado = Date().addingTimeInterval(30 * 86_400)
+    @State private var erroDeEdicao: String?
+
     private var horario: String { cartao.rotina.horario(agora: .now) }
     private var tipo: Rotina.Tipo { cartao.rotina.tipo }
+
+    private var validadeTexto: String? {
+        guard let expira = cartao.rotina.expira(limites) else { return nil }
+        return "Vale até " + expira.formatted(Date.FormatStyle(locale: Locale(identifier: "pt_BR")).day().month(.wide).year())
+    }
 
     var body: some View {
         switch cartao.situacao {
         case .aguardando:
             VStack(alignment: .leading, spacing: 8) {
-                Label(tipo == .pesquisa ? "Crio esta pesquisa?" : "Crio este \(tipo.rawValue)?", systemImage: tipo.icone).font(.callout.weight(.medium))
-                Text(cartao.rotina.titulo).textSelection(.enabled)
-                if !cartao.rotina.objetivo.isEmpty { Text(cartao.rotina.objetivo).font(.callout).textSelection(.enabled) }
-                Text(horario.prefix(1).uppercased() + horario.dropFirst()).font(.callout).foregroundStyle(.secondary)
-                if tipo.usaOClaude { Text("Usa o seu plano do Claude a cada vez.").font(.caption).foregroundStyle(.secondary) }
-                if let motivo = cartao.motivo { Text(motivo).font(.caption).foregroundStyle(.secondary) }
-                HStack {
-                    Button("Criar \(tipo.rawValue)") { conversas.confirmar(cartao, em: chatID) }.buttonStyle(.borderedProminent)
-                    Button("Descartar") { conversas.descartar(cartao, em: chatID) }
+                Label(tipo == .pesquisa ? "Crio esta pesquisa?" : "Crio este \(tipo.rawValue)?", systemImage: tipo.icone)
+                    .font(.callout.weight(.medium))
+
+                if cartao.deConteudoDeFora == true {
+                    Label("Sugestão nascida em sessão com conteúdo de fora (e-mail, agenda ou texto suspeito). Só cria se você confirmar.", systemImage: "exclamationmark.shield")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
-                .controlSize(.small)
+
+                if let justificativa = cartao.justificativa {
+                    let fonte = cartao.fonteDaSugestao.map { " · Fonte: \($0)" } ?? ""
+                    Text("Por quê: \(justificativa)\(fonte)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if editando {
+                    VStack(alignment: .leading, spacing: 6) {
+                        TextField("Título", text: $tituloEditado).textFieldStyle(.roundedBorder)
+                        TextField("Texto / objetivo", text: $objetivoEditado, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(2...6)
+                        TextField("Horário (cron de 5 campos)", text: $cronEditado)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.callout.monospaced())
+                        Toggle("Definir data de fim", isOn: $temFimEditado).font(.caption)
+                        if temFimEditado {
+                            DatePicker("Data de fim", selection: $fimEditado, in: Date.now..., displayedComponents: .date)
+                                .font(.caption)
+                        }
+                        if let erroDeEdicao {
+                            Label(erroDeEdicao, systemImage: "exclamationmark.triangle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        HStack {
+                            Button("Salvar edição") {
+                                let fimFinal = temFimEditado ? Calendar.current.dateInterval(of: .day, for: fimEditado)?.end : nil
+                                Task {
+                                    let erro = await conversas.editarCartaoDeRotina(
+                                        cartao, em: chatID,
+                                        titulo: tituloEditado, objetivo: objetivoEditado,
+                                        cron: cronEditado, fim: fimFinal
+                                    )
+                                    erroDeEdicao = erro
+                                    if erro == nil { editando = false }
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button("Cancelar") {
+                                erroDeEdicao = nil
+                                editando = false
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                } else {
+                    Text(cartao.rotina.titulo).font(.callout.weight(.semibold)).textSelection(.enabled)
+                    if !cartao.rotina.objetivo.isEmpty { Text(cartao.rotina.objetivo).font(.callout).textSelection(.enabled) }
+                    Text([horario.prefix(1).uppercased() + horario.dropFirst(), validadeTexto].compactMap(\.self).joined(separator: " · "))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+
+                if tipo == .acompanhamento {
+                    Text(cartao.pedeAnalise == true ? "Custo: confere em código; usa o Claude só quando houver mudança." : "Custo: zero do plano do Claude (confere em código neste Mac).")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let bloqueios = cartao.bloqueios, !bloqueios.isEmpty {
+                        Label("Bloqueios atuais (\(bloqueios.count)): \(bloqueios.joined(separator: ", "))", systemImage: "exclamationmark.octagon")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                    if let pendentes = cartao.pendentes, !pendentes.isEmpty {
+                        Label("Pendentes: \(pendentes.joined(separator: ", "))", systemImage: "clock")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } else if tipo.usaOClaude {
+                    Text("Custo: usa o seu plano do Claude a cada execução.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Custo: zero do plano do Claude (só notifica neste Mac).").font(.caption).foregroundStyle(.secondary)
+                }
+
+                if let motivo = cartao.motivo { Text(motivo).font(.caption).foregroundStyle(.secondary) }
+                if !editando {
+                    HStack {
+                        Button("Criar \(tipo.rawValue)") { conversas.confirmar(cartao, em: chatID) }.buttonStyle(.borderedProminent)
+                        Button("Editar") {
+                            tituloEditado = cartao.rotina.titulo
+                            objetivoEditado = cartao.rotina.objetivo
+                            cronEditado = cartao.rotina.cron.texto
+                            temFimEditado = cartao.rotina.fim != nil
+                            fimEditado = cartao.rotina.fim ?? Date().addingTimeInterval(30 * 86_400)
+                            erroDeEdicao = nil
+                            editando = true
+                        }
+                        Button("Descartar") { conversas.descartar(cartao, em: chatID) }
+                    }
+                    .controlSize(.small)
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -628,6 +757,192 @@ private struct RotinaNaConversaView: View {
             }
             .font(.caption)
             .help(cartao.rotina.objetivo)
+        }
+    }
+}
+
+/// Cartão de plano esperando confirmação explícita (Req 19.2).
+private struct PlanoNaConversaView: View {
+    let cartao: CartaoDePlano
+    let chatID: Chat.ID
+    let conversas: Conversas
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Plano: \(cartao.plano.objetivo)", systemImage: "list.bullet.clipboard")
+                .font(.callout.weight(.semibold))
+            ForEach(Array(cartao.plano.etapas.enumerated()), id: \.element.id) { idx, etapa in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(idx + 1). \(etapa.resultadoEsperado) (\(etapa.repositorio.description))")
+                        .font(.caption.weight(.medium))
+                    let criterios = etapa.criterios.map(\.rawValue).joined(separator: ", ")
+                    let deps = etapa.dependeDe.isEmpty ? "" : " · depende de \(etapa.dependeDe.count) etapa(s)"
+                    Text("Critérios: \(criterios) · até \(etapa.orcamentoDeTentativas) tentativa(s)\(deps)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            switch cartao.situacao {
+            case .aguardando:
+                Text("Nada começou ainda. Ao confirmar, o Condutor inicia as etapas prontas abrindo PRs em rascunho.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Confirmar plano") { conversas.confirmarPlano(cartao, em: chatID) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Descartar") { conversas.descartarPlano(cartao, em: chatID) }
+                }
+                .controlSize(.small)
+            case .criado:
+                Label("Plano confirmado e em andamento (acompanhe no Quadro › Objetivos).", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            case .descartado:
+                Text("Plano descartado.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.indigo.opacity(0.08), in: .rect(cornerRadius: 8))
+    }
+}
+
+/// Cartão de delegação para um especialista com escopo explícito e custo de 2 sessões (Req 25.3).
+private struct DelegacaoNaConversaView: View {
+    let cartao: CartaoDeDelegacao
+    let chatID: Chat.ID
+    let conversas: Conversas
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Delegar para Especialista: \(cartao.especialista)", systemImage: "person.2.badge.gearshape")
+                .font(.callout.weight(.semibold))
+            Text(cartao.pergunta).font(.callout).textSelection(.enabled)
+            Text("Ferramentas (somente leitura): " + cartao.ferramentas.map(\.rotulo).joined(separator: ", "))
+                .font(.caption).foregroundStyle(.secondary)
+            if !cartao.projetos.isEmpty {
+                Text("Projetos no escopo: " + cartao.projetos.map(\.description).joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !cartao.projetosExcluidos.isEmpty {
+                Label("Projetos fora do escopo (ficam de fora de tudo): " + cartao.projetosExcluidos.map(\.description).joined(separator: ", "), systemImage: "hand.raised")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            Text("Custo: \(cartao.custoEmSessoes) sessões do Claude (Pesquisador + Conferente, somente leitura).")
+                .font(.caption).foregroundStyle(.secondary)
+            if let motivo = cartao.motivoDeReconfirmacao {
+                Label(motivo, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            switch cartao.situacao {
+            case .aguardando:
+                HStack {
+                    Button("Confirmar delegação") { conversas.confirmarDelegacao(cartao, em: chatID) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Descartar") { conversas.descartarDelegacao(cartao, em: chatID) }
+                }
+                .controlSize(.small)
+            case .iniciada:
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Executando Pesquisador e Conferente…").font(.caption).foregroundStyle(.secondary)
+                }
+            case .concluida:
+                HStack {
+                    Label("Delegação concluída.", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    if let assunto = cartao.relatorioAssuntoId {
+                        Button("Abrir relatório") { conversas.responder(assunto) }.buttonStyle(.link).font(.caption)
+                    }
+                }
+            case .descartada:
+                Text("Delegação descartada.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.teal.opacity(0.08), in: .rect(cornerRadius: 8))
+    }
+}
+
+/// Divergências de um Relatório de especialista com botão Resolver inline (Req 25.12, 25.13).
+private struct RelatorioDeEspecialistaView: View {
+    let relatorio: Relatorio
+    let resolucoes: [UUID: String]
+    let resolver: (UUID, String) -> Void
+
+    @State private var resolvendo: Divergencia?
+    @State private var notaPersonalizada = ""
+
+    var body: some View {
+        if relatorio.naoConferido == true {
+            Label("O Conferente não respondeu no formato esperado: nada foi conferido.", systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .foregroundStyle(.orange)
+        }
+        if !relatorio.divergencias.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Divergências apontadas pelo Conferente (\(relatorio.divergencias.count))", systemImage: "exclamationmark.bubble")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.orange)
+                ForEach(relatorio.divergencias, id: \.afirmacao) { div in
+                    let afirmacao = relatorio.parecer.afirmacoes.first { $0.id == div.afirmacao }
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let afirmacao {
+                            Text("Afirmação: \(afirmacao.texto)")
+                                .font(.caption.weight(.medium))
+                        }
+                        Text("Ressalva: \(div.motivo)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if let escolha = resolucoes[div.afirmacao] {
+                            Label("Resolvido: \(escolha)", systemImage: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else if resolvendo?.afirmacao == div.afirmacao {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Button("Manter Pesquisador") {
+                                        resolver(div.afirmacao, "Manter parecer do Pesquisador")
+                                        resolvendo = nil
+                                    }
+                                    Button("Aceitar Conferente") {
+                                        resolver(div.afirmacao, "Aceitar ressalva do Conferente")
+                                        resolvendo = nil
+                                    }
+                                }
+                                .controlSize(.small)
+                                HStack {
+                                    TextField("Ou escreva sua decisão…", text: $notaPersonalizada)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.caption)
+                                    Button("Salvar") {
+                                        resolver(div.afirmacao, notaPersonalizada)
+                                        notaPersonalizada = ""
+                                        resolvendo = nil
+                                    }
+                                    .disabled(notaPersonalizada.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    .controlSize(.small)
+                                }
+                            }
+                        } else {
+                            Button("Resolver") {
+                                resolvendo = div
+                                notaPersonalizada = ""
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.orange.opacity(0.08), in: .rect(cornerRadius: 6))
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 8))
         }
     }
 }

@@ -96,6 +96,64 @@ import Testing
         #expect(!b3.conferiu)
     }
 
+    /// Task 17.4 — Vigia guarda data válida, motivo da falha por fonte e último estado dos PRs do agente (Req 23.9, 23.10).
+    @Test func vigiaGuardaEstadoDasFontesEPRsDoAgenteParaOQuadro() async throws {
+        let arquivo = PendenciasFalsas()
+        let livro = Livro(arquivo: arquivo, agora: { [relogio] in relogio.agora })
+        let repo = Repositorio("acme/api")!
+        let prId = UUID()
+        struct FalhaGitHub: Error {}
+
+        var estadoAgente = Estado()
+        estadoAgente.historico = [Registro(
+            id: prId, quando: relogio.agora.addingTimeInterval(-3600),
+            evento: Evento(id: "e1", assunto: "a1", repositorio: repo, tipo: .pedido, titulo: "Corrigir build", detalhe: "", url: "", autorConfiavel: true),
+            situacao: .publicado, detalhe: "ok", pullRequest: PullRequest(numero: 12, url: "https://github.com/acme/api/pull/12", branch: "agente/build")
+        )]
+        let estadoFixo = estadoAgente
+
+        // 1ª passada: GitHub ok, guarda data válida e último estado do PR do agente.
+        let fontesOk = FontesDoVigia(
+            emails: { _ in [] },
+            agenda: { _ in [] },
+            estado: { estadoFixo },
+            prs: { prs in
+                prs.map {
+                    EstadoDoPR(
+                        registro: $0.registro, repositorio: $0.repositorio, numero: $0.numero,
+                        titulo: $0.titulo, url: $0.url, criadoEm: $0.criadoEm,
+                        situacao: .aberto, branch: "agente/build", rascunho: true
+                    )
+                }
+            },
+            revisoes: { [] }
+        )
+        let vigia1 = Vigia(livro: livro, fontes: fontesOk, agora: { [relogio] in relogio.agora }, fuso: { saoPaulo })
+        _ = await vigia1.conferir()
+        let apos1 = try await livro.ler()
+        let dataValida = try #require(apos1.fontesDoVigia?["GitHub"]?.ultimaAtualizacaoValida)
+        #expect(apos1.fontesDoVigia?["GitHub"]?.motivoDaFalha == nil)
+        #expect(apos1.prsDoAgente?.count == 1)
+        #expect(apos1.prsDoAgente?.first?.branch == "agente/build")
+        #expect(apos1.prsDoAgente?.first?.rascunho == true)
+
+        // 2ª passada: GitHub falha — mantém a última data válida e o último estado do PR, mas registra motivoDaFalha.
+        relogio.avancar(3600)
+        let fontesFalha = FontesDoVigia(
+            emails: { _ in [] },
+            agenda: { _ in [] },
+            estado: { estadoFixo },
+            prs: { _ in throw FalhaGitHub() },
+            revisoes: { throw FalhaGitHub() }
+        )
+        let vigia2 = Vigia(livro: livro, fontes: fontesFalha, agora: { [relogio] in relogio.agora }, fuso: { saoPaulo })
+        _ = await vigia2.conferir()
+        let apos2 = try await livro.ler()
+        #expect(apos2.fontesDoVigia?["GitHub"]?.ultimaAtualizacaoValida == dataValida)
+        #expect(apos2.fontesDoVigia?["GitHub"]?.motivoDaFalha != nil)
+        #expect(apos2.prsDoAgente?.count == 1)
+    }
+
     @Test func diarioRegistraCorrigeEsqueceENaoSobrescreveEstragado() async throws {
         let arquivo = DiarioFalso()
         let diario = Diario(arquivo: arquivo, agora: { [relogio] in relogio.agora }, fuso: { saoPaulo })

@@ -15,6 +15,12 @@ public enum JSON: Hashable, Sendable {
 
     var comoTexto: String? { if case .texto(let valor) = self { valor } else { nil } }
     var comoNumero: Double? { if case .numero(let valor) = self { valor } else { nil } }
+    /// O número mais perto dentro da faixa. O modelo pode mandar qualquer um, e converter um absurdo encerraria o app.
+    func comoInteiro(em faixa: ClosedRange<Int>) -> Int? {
+        guard let numero = comoNumero, !numero.isNaN else { return nil }
+        if numero <= Double(faixa.lowerBound) { return faixa.lowerBound }
+        return numero >= Double(faixa.upperBound) ? faixa.upperBound : Int(numero)
+    }
     var comoLogico: Bool? { if case .logico(let valor) = self { valor } else { nil } }
     var comoLista: [JSON] { if case .lista(let valor) = self { valor } else { [] } }
 }

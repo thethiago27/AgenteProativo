@@ -72,17 +72,97 @@ public struct CartaoDeRotina: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// Como foi proposta. O que você mudar depois fica só na aba Rotinas.
-    public let rotina: Rotina
+    public var rotina: Rotina
     /// Por que ela pergunta antes. Nulo quando o revisor viu que você pediu.
     public let motivo: String?
     public var situacao: Situacao
+    /// Dados do Acompanhamento quando `rotina.tipo == .acompanhamento`. Opcionais para abrir conversas antigas.
+    public var alvo: AlvoDeAcompanhamento?
+    public var criterio: Criterio?
+    public var pedeAnalise: Bool?
+    public var bloqueios: [String]?
+    public var pendentes: [String]?
+    /// Metadados de Sugestão de rotina editável (Req 22). Opcionais para abrir conversas antigas.
+    public var justificativa: String?
+    public var fonteDaSugestao: String?
+    public var deConteudoDeFora: Bool?
+    public var padraoChave: String?
 
     public var id: UUID { rotina.id }
 
-    public init(rotina: Rotina, motivo: String?, situacao: Situacao) {
+    public init(
+        rotina: Rotina, motivo: String?, situacao: Situacao,
+        alvo: AlvoDeAcompanhamento? = nil, criterio: Criterio? = nil, pedeAnalise: Bool? = nil,
+        bloqueios: [String]? = nil, pendentes: [String]? = nil,
+        justificativa: String? = nil, fonteDaSugestao: String? = nil,
+        deConteudoDeFora: Bool? = nil, padraoChave: String? = nil
+    ) {
         self.rotina = rotina
         self.motivo = motivo
         self.situacao = situacao
+        self.alvo = alvo
+        self.criterio = criterio
+        self.pedeAnalise = pedeAnalise
+        self.bloqueios = bloqueios
+        self.pendentes = pendentes
+        self.justificativa = justificativa
+        self.fonteDaSugestao = fonteDaSugestao
+        self.deConteudoDeFora = deConteudoDeFora
+        self.padraoChave = padraoChave
+    }
+}
+
+/// Um plano com etapas verificáveis proposto numa conversa. Nada começa até a pessoa confirmar (Req 19.2).
+public struct CartaoDePlano: Codable, Hashable, Identifiable, Sendable {
+    public enum Situacao: String, Codable, Sendable {
+        case aguardando, criado, descartado
+    }
+
+    public var id: UUID { plano.id }
+    public var plano: Plano
+    public var situacao: Situacao
+
+    public init(plano: Plano, situacao: Situacao = .aguardando) {
+        self.plano = plano
+        self.situacao = situacao
+    }
+}
+
+/// Uma delegação para um especialista com escopo explícito e custo de duas sessões (Req 25.3).
+public struct CartaoDeDelegacao: Codable, Hashable, Identifiable, Sendable {
+    public enum Situacao: String, Codable, Sendable {
+        case aguardando, iniciada, concluida, descartada
+    }
+
+    public let id: UUID
+    public let especialista: String
+    public let pergunta: String
+    public var ferramentas: [FerramentaDeLeitura]
+    public var projetos: [Repositorio]
+    public var projetosExcluidos: [Repositorio]
+    public var custoEmSessoes: Int
+    public var exigeProjeto: Bool
+    public var situacao: Situacao
+    public var motivoDeReconfirmacao: String?
+    public var relatorioAssuntoId: UUID?
+
+    public init(
+        id: UUID = UUID(), especialista: String, pergunta: String,
+        ferramentas: [FerramentaDeLeitura], projetos: [Repositorio], projetosExcluidos: [Repositorio],
+        custoEmSessoes: Int = 2, exigeProjeto: Bool = false, situacao: Situacao = .aguardando,
+        motivoDeReconfirmacao: String? = nil, relatorioAssuntoId: UUID? = nil
+    ) {
+        self.id = id
+        self.especialista = especialista
+        self.pergunta = pergunta
+        self.ferramentas = ferramentas
+        self.projetos = projetos
+        self.projetosExcluidos = projetosExcluidos
+        self.custoEmSessoes = custoEmSessoes
+        self.exigeProjeto = exigeProjeto
+        self.situacao = situacao
+        self.motivoDeReconfirmacao = motivoDeReconfirmacao
+        self.relatorioAssuntoId = relatorioAssuntoId
     }
 }
 
@@ -111,6 +191,16 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     public var doFeed: Bool?
     /// Um Aviso do app que ainda não apareceu na tela. Nulo nas outras mensagens e nas conversas de antes.
     public var naoVista: Bool?
+    /// Identificação da Entrega de um Acompanhamento, para evitar duplicação ao reabrir (Req 6.4, 6.5).
+    public var entregaId: UUID?
+    /// Cartões de plano esperando confirmação ou já criados (Req 19.2). Opcional para abrir conversas antigas.
+    public var planos: [CartaoDePlano]?
+    /// Cartões de delegação esperando confirmação ou concluídos (Req 25.3). Opcional para abrir conversas antigas.
+    public var delegacoes: [CartaoDeDelegacao]?
+    /// Relatório estruturado de um Especialista com suas divergências (Req 25.11–25.13).
+    public var relatorio: Relatorio?
+    /// Resoluções escolhidas pela pessoa por ID de afirmação divergente (Req 25.13).
+    public var resolucoesDeDivergencia: [UUID: String]?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id
