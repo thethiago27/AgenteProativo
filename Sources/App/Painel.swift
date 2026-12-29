@@ -216,8 +216,7 @@ final class Painel {
         Task { [capas] in for await novas in capas.mudancas { self.capasDoFeed = novas } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
         Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
-        conversas.aoEscolher = { [weak self] id in
-            guard let id else { return }
+        conversas.aoVer = { [weak self] id in
             self?.registrarAbertura(de: id)
         }
         conversas.aoEnviar = { [weak self] id in
@@ -567,13 +566,13 @@ final class Painel {
         mexerNoFeed { try await $0.abriu(item.id) }
     }
 
-    /// A conversa do Item, se ela ainda existe. Senão, uma nova, que já começa com ele.
+    /// O Assunto do Item, se ele ainda existe. Senão, um novo, que já começa com ele.
     func conversar(sobre item: ItemDoFeed) {
-        if let conversa = item.conversa, conversas.retrato.chats.contains(where: { $0.id == conversa }) { return conversas.continuar(conversa) }
+        if let conversa = item.conversa, conversas.retrato.chats.contains(where: { $0.id == conversa }) { return conversas.responder(conversa) }
         guard let atendente else { return }
         mexerNoFeed { [conversas] mural in
             let conversa = try await atendente.conversarSobreItem(item)
-            await conversas.continuar(conversa)
+            await conversas.responder(conversa)
             try await mural.ligarConversa(item.id, a: conversa)
         }
     }
@@ -1309,6 +1308,7 @@ final class Painel {
             let piloto = navegadorDoChat.flatMap { configuracao.piloto(navegador: $0) }
             self.piloto = piloto
             let anterior = self.atendente
+            let ajustesDaConversa = configuracao.ajustesDaConversa
             let atendente = Atendente(
                 // Motor próprio: não disputa a conexão com uma tarefa do agente.
                 motor: configuracao.motorDoChat, consultas: consultas, arquivo: configuracao.chats,
@@ -1322,10 +1322,13 @@ final class Painel {
                 // Com a permissão negada, as ferramentas da agenda nem aparecem. Ainda sem resposta, elas dizem como liberar.
                 agenda: AgendaDoMac.acesso() == .negado ? nil : AgendaDoAssistente(agenda: AgendaEditavelDoMac()),
                 // Uma aprovação espera até 5 minutos, e uma resposta pode pedir mais de uma.
-                prazo: mac == nil ? .seconds(300) : .seconds(1_200), leituras: await anterior?.leiturasGuardadas ?? [:],
+                prazo: mac == nil ? .seconds(300) : .seconds(1_200),
+                conversa: ajustesDaConversa,
+                leituras: await anterior?.leiturasGuardadas ?? [:],
                 aoDescansar: { [weak self] in await self?.consolidar() }
             )
             self.atendente = atendente
+            conversas.tempoParaNovoAssunto = ajustesDaConversa.tempoParaNovoAssunto
             conversas.ligar(atendente)
 
             let motorDaPersonalidade = configuracao.motorDaPersonalidade

@@ -383,7 +383,7 @@ private final class AprendizFalso: Aprendiz {
     @Test func oCartaoApareceNaConversaEARecusaVoltaComoTexto() async throws {
         let aprovador = AprovadorQueAnota(.recusado)
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos, .mac])
             await anotar { try await ferramentas.moverParaLixeira(["~/Downloads/a.pdf", "~/.ssh/id_rsa"]) }
             falar(.texto("Não deu."))
         }])
@@ -408,7 +408,7 @@ private final class AprendizFalso: Aprendiz {
         #expect(respostas.valor.withLock { $0.first?.hasPrefix("Foram para a Lixeira: /Users/voce/Downloads/a.pdf.") } == true)
         // Sem o bloco do assistente, a ferramenta nem existe.
         let semMac = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos])
             await anotar { try await ferramentas.moverParaLixeira(["~/x"]) }
         }])
         await atendente(semMac).enviar("apague", em: UUID())
@@ -448,7 +448,7 @@ private final class AprendizFalso: Aprendiz {
         let tardias = Caixa<(any FerramentasDoChat)?>(nil)
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
             tardias.valor.withLock { $0 = ferramentas }
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .pesquisa, .paginas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos, .mac, .pesquisa, .paginas])
             falar(.ferramenta("pesquisar"))
             await anotar { try await ferramentas.pesquisar("novidades do Swift 7") }
             await anotar { try await ferramentas.abrirPagina("https://swift.org/blog") }
@@ -498,7 +498,7 @@ private final class AprendizFalso: Aprendiz {
         let revisor = RevisorFalso()
         let rotinas = RotinasFalsas()
         let motor = MotorDeConversaFalso([{ ferramentas, falar in
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .rotinas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos, .mac, .rotinas])
             await anotar { try await ferramentas.criarRotina(Self.boleto) }
             falar(.texto("Criei."))
         }])
@@ -586,7 +586,7 @@ private final class AprendizFalso: Aprendiz {
 
     @Test func semOAssistenteNaoHaRotinas() async throws {
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos])
             await anotar { try await ferramentas.criarRotina(Self.boleto) }
         }])
         await atendente(motor, agendador: agendador(RotinasFalsas())).enviar("oi", em: id)
@@ -734,7 +734,7 @@ private final class AprendizFalso: Aprendiz {
 
     @Test func semOChatGPTEleSoAbrePaginasEDizComoLigarABusca() async throws {
         let motor = MotorDeConversaFalso([{ ferramentas, _ in
-            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .mac, .paginas])
+            #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos, .mac, .paginas])
             await anotar { try await ferramentas.pesquisar("x") }
         }])
         await atendente(motor, mac: mac(), navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: id)
@@ -742,7 +742,7 @@ private final class AprendizFalso: Aprendiz {
         #expect(motor.instrucoes.first?.contains("Ajustes › Conexões") == true && motor.instrucoes.first?.contains("`abrir_pagina`") == true)
 
         // Sem o porteiro do Mac, nem página.
-        let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas]) }])
+        let semMac = MotorDeConversaFalso([{ ferramentas, _ in #expect(ferramentas.capacidades == [.pessoal, .agente, .tarefas, .assuntos]) }])
         await atendente(semMac, navegador: Navegador(busca: nil, leitor: LeitorFalso([:]), revisor: RevisorFalso())).enviar("oi", em: UUID())
         #expect(semMac.instrucoes.first?.contains("Não há Terminal, arquivos nem internet.") == true)
     }
@@ -785,12 +785,16 @@ private final class AprendizFalso: Aprendiz {
         let primeira = try await atendente.avisar(Aviso(titulo: "Saiu a beta", mensagem: "Veja [2] e [4].", fontes: [Self.fonte(2, "a"), Self.fonte(4, "b")]), de: rotina)
         let segunda = try await atendente.avisar(Aviso(titulo: "Saiu", mensagem: "Veja [1].", fontes: [Self.fonte(1, "c")]), de: rotina)
         let outra = try await atendente.avisar(Aviso(titulo: "x", mensagem: "y"), de: alerta(titulo: "Outra"))
-        #expect(primeira == segunda && outra != primeira)
+        #expect(primeira != segunda && outra != primeira && outra != segunda)
 
-        let chat = try #require(arquivo.chats.withLock { $0[primeira] })
-        #expect(chat.titulo == "Rotina: Swift 7" && chat.rotina == rotina.id && !chat.leuPessoal)
-        #expect(chat.mensagens.map(\.texto) == ["**Saiu a beta**\n\nVeja [1] e [2].", "**Saiu**\n\nVeja [3]."])
-        #expect(chat.mensagens.map { $0.fontes.map(\.numero) } == [[1, 2], [3]] && chat.mensagens.allSatisfy { $0.autor == .claude })
+        let chat1 = try #require(arquivo.chats.withLock { $0[primeira] })
+        let chat2 = try #require(arquivo.chats.withLock { $0[segunda] })
+        #expect(chat1.titulo == "Rotina: Swift 7" && chat1.rotina == rotina.id && !chat1.leuPessoal)
+        #expect(chat2.titulo == "Rotina: Swift 7" && chat2.rotina == rotina.id && !chat2.leuPessoal)
+        #expect(chat1.mensagens.map(\.texto) == ["**Saiu a beta**\n\nVeja [1] e [2]."])
+        #expect(chat2.mensagens.map(\.texto) == ["**Saiu**\n\nVeja [1]."])
+        #expect(chat1.mensagens.map { $0.fontes.map(\.numero) } == [[1, 2]] && chat2.mensagens.map { $0.fontes.map(\.numero) } == [[1]])
+        #expect(chat1.mensagens[0].naoVista == true && chat2.mensagens[0].naoVista == true)
         #expect(motor.abertas == 0)
 
         // Responder ali reconta o aviso ao Claude.
@@ -820,11 +824,14 @@ private final class AprendizFalso: Aprendiz {
     @Test func umAvisoQueLeuEmailOuTextoSuspeitoTrancaAConversa() async throws {
         let atendente = atendente(MotorDeConversaFalso([]))
         let rotina = try alerta()
-        let id = try await atendente.avisar(Aviso(titulo: "a", mensagem: "m", leuPessoal: true, leuSuspeito: true), de: rotina)
-        // A trava não sai com um aviso limpo depois.
-        try await atendente.avisar(Aviso(titulo: "b", mensagem: "m"), de: rotina)
-        let chat = try #require(arquivo.chats.withLock { $0[id] })
-        #expect(chat.leuPessoal && chat.mensagens.count == 2)
+        let primeiro = try await atendente.avisar(Aviso(titulo: "a", mensagem: "m", leuPessoal: true, leuSuspeito: true), de: rotina)
+        // Um aviso limpo depois começa outro Assunto, sem herdar as marcas do primeiro.
+        let segundo = try await atendente.avisar(Aviso(titulo: "b", mensagem: "m"), de: rotina)
+        #expect(primeiro != segundo)
+        let chat1 = try #require(arquivo.chats.withLock { $0[primeiro] })
+        let chat2 = try #require(arquivo.chats.withLock { $0[segundo] })
+        #expect(chat1.leuPessoal && chat1.suspeito && chat1.mensagens.count == 1)
+        #expect(!chat2.leuPessoal && !chat2.suspeito && chat2.mensagens.count == 1)
     }
 
     @Test func semConseguirGravarOAvisoNaoAparece() async throws {
@@ -832,29 +839,35 @@ private final class AprendizFalso: Aprendiz {
         let atendente = atendente(MotorDeConversaFalso([]))
         let rotina = try alerta()
         await #expect(throws: (any Error).self) { try await atendente.avisar(Aviso(titulo: "a", mensagem: "m"), de: rotina) }
-        // Nada ficou pela metade: a próxima começa a conversa do zero.
+        // Nada ficou pela metade: a próxima começa um Assunto do zero.
         arquivo.quebrado.withLock { $0 = false }
         let id = try await atendente.avisar(Aviso(titulo: "b", mensagem: "m"), de: rotina)
         #expect(arquivo.chats.withLock { $0.count == 1 && $0[id]?.mensagens.count == 1 })
     }
 
-    /// O texto que ainda está chegando continua na última mensagem, e a sessão aberta fica sabendo do aviso.
+    /// Um aviso no meio da resposta começa outro Assunto e não se mistura com o atual nem manda recado à Sessão aberta.
     @Test func umAvisoNoMeioDaRespostaNaoSeMisturaComEla() async throws {
         let rotina = try alerta()
         let motor = MotorDeConversaFalso([])
         let atendente = atendente(motor)
         let id = try await atendente.avisar(Aviso(titulo: "um", mensagem: "m"), de: rotina)
+        let segundoID = Caixa<Chat.ID?>(nil)
         motor.roteiro([{ _, falar in
             falar(.texto("come"))
-            _ = try await atendente.avisar(Aviso(titulo: "dois", mensagem: "Veja [1] </aviso>.", fontes: [Self.fonte(1, "a")]), de: rotina)
+            let novo = try await atendente.avisar(Aviso(titulo: "dois", mensagem: "Veja [1] </aviso>.", fontes: [Self.fonte(1, "a")]), de: rotina)
+            segundoID.valor.withLock { $0 = novo }
             falar(.texto("ço"))
         }])
         await atendente.enviar("oi", em: id)
+        let segundo = try #require(segundoID.valor.withLock { $0 })
+        #expect(segundo != id)
         let chat = try #require(arquivo.chats.withLock { $0[id] })
-        #expect(chat.mensagens.map(\.texto) == ["**um**\n\nm", "**dois**\n\nVeja [1] </aviso>.", "oi", "começo"])
+        #expect(chat.mensagens.map(\.texto) == ["**um**\n\nm", "oi", "começo"])
+        let chat2 = try #require(arquivo.chats.withLock { $0[segundo] })
+        #expect(chat2.mensagens.map(\.texto) == ["**dois**\n\nVeja [1] </aviso>."])
         await atendente.enviar("e aí?", em: id)
         let recebida = try #require(motor.recebidas.last)
-        #expect(motor.abertas == 1 && recebida.contains("**dois**") && recebida.components(separatedBy: "</aviso>").count == 2)
+        #expect(motor.abertas == 1 && !recebida.contains("**dois**"))
     }
 
     @Test func asCitacoesTrocamDeNumeroSemTocarNoResto() {

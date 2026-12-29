@@ -109,6 +109,8 @@ public struct Mensagem: Codable, Hashable, Identifiable, Sendable {
     /// É um Item do Feed: o texto saiu de páginas escritas por terceiros, e uma sessão nova o recebe como dado. Opcional para abrir
     /// conversas antigas.
     public var doFeed: Bool?
+    /// Um Aviso do app que ainda não apareceu na tela. Nulo nas outras mensagens e nas conversas de antes.
+    public var naoVista: Bool?
 
     public init(id: UUID = UUID(), autor: Autor, texto: String, quando: Date) {
         self.id = id
@@ -146,6 +148,31 @@ public struct Chat: Codable, Hashable, Identifiable, Sendable {
     public var titulo: String {
         let linha = (nome ?? mensagens.first?.texto)?.split(whereSeparator: \.isNewline).first ?? "Nova conversa"
         return linha.count > 60 ? linha.prefix(60) + "…" : String(linha)
+    }
+
+    /// Rotina, se tem `rotina`; Item, se a primeira mensagem é do Feed; Chamada, se tem `nome`; senão, a pessoa.
+    public var origem: OrigemDoAssunto {
+        if rotina != nil { return .rotina }
+        if primeira?.doFeed == true { return .item }
+        if nome != nil { return .chamada }
+        return .pessoa
+    }
+
+    public var suspeito: Bool { leuSuspeito == true }
+
+    /// Pessoal ou suspeito.
+    public var marcado: Bool { leuPessoal || suspeito }
+
+    public var primeira: Mensagem? { mensagens.first }
+
+    /// Tira o `naoVista` das mensagens pedidas. Falso quando nada mudou.
+    public mutating func marcarVistos(_ ids: Set<Mensagem.ID>) -> Bool {
+        var mudou = false
+        for indice in mensagens.indices where ids.contains(mensagens[indice].id) && mensagens[indice].naoVista == true {
+            mensagens[indice].naoVista = nil
+            mudou = true
+        }
+        return mudou
     }
 
     public mutating func marcarPessoal() { leuPessoal = true }

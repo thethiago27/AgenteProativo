@@ -7,51 +7,34 @@ struct ConversarView: View {
     let painel: Painel
     @Bindable var conversas: Conversas
     @State private var apagando: Chat?
+    @State private var naoVistasNaTela: [Mensagem.ID: Chat.ID] = [:]
     @Environment(\.openWindow) private var abrirJanela
+    @Environment(\.controlActiveState) private var estadoDaJanela
     @FocusState private var digitando: Bool
 
     var body: some View {
         NavigationSplitView {
             List(selection: naTela) {
                 Label("Feed", systemImage: "newspaper").badge(painel.feed.novos).tag(NaTela.feed)
-                Section("Conversas") {
-                    ForEach(conversas.retrato.chats) { chat in
-                        HStack(spacing: 10) {
-                            Image(systemName: chat.rotina == nil ? "bubble.left" : "clock.arrow.circlepath")
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(chat.titulo).fontWeight(.medium).lineLimit(1)
-                                if conversas.retrato.respondendo == chat.id {
-                                    Text("Respondendo…").font(.caption)
-                                } else {
-                                    Text(chat.atualizado, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 5)
-                        .contextMenu {
-                            Button("Apagar…", role: .destructive) { apagando = chat }.disabled(conversas.retrato.respondendo == chat.id)
-                        }
-                        .tag(NaTela.conversa(chat.id))
-                    }
-                }
+                Label("Conversa", systemImage: "bubble.left.and.bubble.right").badge(conversas.naoVistos).tag(NaTela.conversa)
             }
-            .onDeleteCommand { apagando = conversas.respondendoAqui || conversas.noFeed ? nil : conversas.chat }
             .safeAreaInset(edge: .bottom) {
                 Button { abrirJanela(id: Janela.ajustes) } label: { Label("Ajustes", systemImage: "gearshape") }
                     .buttonStyle(.borderless)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 238)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 220)
             .toolbar {
-                Button("Nova conversa", systemImage: "square.and.pencil", action: comecar).help("Nova conversa").keyboardShortcut("n")
+                Button("Novo assunto", systemImage: "square.and.pencil", action: novoAssunto)
+                    .help("Novo assunto")
+                    .keyboardShortcut("n")
             }
         } detail: {
             if conversas.noFeed { FeedView(painel: painel) } else { conversa }
         }
         .frame(minWidth: 640, minHeight: 440)
-        .confirmationDialog("Apagar esta conversa?", isPresented: Binding { apagando != nil } set: { if !$0 { apagando = nil } }, presenting: apagando) { chat in
+        .confirmationDialog("Apagar este assunto?", isPresented: Binding { apagando != nil } set: { if !$0 { apagando = nil } }, presenting: apagando) { chat in
             Button("Apagar", role: .destructive) { conversas.apagar(chat.id) }
         } message: { chat in
             Text("\"\(chat.titulo)\" some deste Mac. As tarefas já criadas continuam.")
@@ -59,8 +42,10 @@ struct ConversarView: View {
         .onAppear {
             conversas.janela(aberta: true)
             digitando = true
+            marcarVisiveisSeNaFrente()
         }
         .onDisappear { conversas.janela(aberta: false) }
+        .onChange(of: estadoDaJanela) { marcarVisiveisSeNaFrente() }
         // Depois de a conversa entrar no lugar do Feed: antes disso o campo não existe para receber o cursor.
         .onChange(of: conversas.pedidosDeCampo) { Task { digitando = true } }
         .onOpenURL { url in
@@ -69,112 +54,178 @@ struct ConversarView: View {
         }
     }
 
-    private enum NaTela: Hashable { case feed, conversa(Chat.ID) }
+    private enum NaTela: Hashable { case feed, conversa }
 
-    /// O que está escolhido na barra lateral. Nada é uma conversa que ainda não começou.
     private var naTela: Binding<NaTela?> {
         Binding {
-            conversas.noFeed ? .feed : conversas.escolhida.map(NaTela.conversa)
+            conversas.noFeed ? .feed : .conversa
         } set: { escolha in
             switch escolha {
             case .feed: conversas.abrirFeed()
-            case .conversa(let id): conversas.escolhida = id
-            case nil: conversas.escolhida = nil
+            case .conversa, nil: conversas.abrirConversa()
             }
         }
     }
 
     private var conversa: some View {
         VStack(spacing: 0) {
-            if let chat = conversas.chat, let chamada = painel.chamada(de: chat.id) {
-                faixaDaChamada(chamada)
-            }
-            if conversas.chat?.leuSuspeito == true {
-                faixa("Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.", icone: "exclamationmark.shield")
-            }
             mensagens
             campo
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .navigationTitle(conversas.chat?.titulo ?? "Nova conversa")
+        .navigationTitle("Conversa")
     }
 
-    private func comecar() {
-        conversas.escolhida = nil
+    private func novoAssunto() {
+        conversas.novoAssunto()
         digitando = true
     }
 
-    private func faixa(_ texto: String, icone: String) -> some View {
-        HStack {
-            Label(texto, systemImage: icone).font(.callout)
-            Spacer()
-            Button("Nova conversa", action: comecar).controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.orange.opacity(0.12))
+    private func inserirSugestao(_ texto: String) {
+        if !conversas.rascunho.isEmpty { conversas.rascunho += "\n" }
+        conversas.rascunho += texto
+        digitando = true
     }
 
-    private func faixaDaChamada(_ chamada: Chamada) -> some View {
-        HStack(spacing: 8) {
-            Label("\((chamada.momento ?? .livre).rotulo) — isto ajudou?", systemImage: "lightbulb").font(.callout)
-            Spacer()
-            Button {
-                painel.avaliarChamada(chamada.conversa, util: true)
-            } label: {
-                Label("Útil", systemImage: chamada.avaliacao == true ? "hand.thumbsup.fill" : "hand.thumbsup")
-            }
-            .buttonStyle(.bordered)
-            .tint(chamada.avaliacao == true ? .accentColor : nil)
-            Button {
-                painel.avaliarChamada(chamada.conversa, util: false)
-            } label: {
-                Label("Não ajudou", systemImage: chamada.avaliacao == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-            }
-            .buttonStyle(.bordered)
-            .tint(chamada.avaliacao == false ? .orange : nil)
+    private func marcarVisiveisSeNaFrente() {
+        guard !conversas.noFeed, estadoDaJanela == .key, !naoVistasNaTela.isEmpty else { return }
+        var porChat: [Chat.ID: Set<Mensagem.ID>] = [:]
+        for (msgID, chatID) in naoVistasNaTela {
+            porChat[chatID, default: []].insert(msgID)
         }
-        .controlSize(.small)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.quaternary.opacity(0.35))
+        naoVistasNaTela = [:]
+        for (chatID, ids) in porChat {
+            conversas.viu(ids, em: chatID)
+        }
+    }
+
+    private struct ItemNaLista: Identifiable {
+        let id: String
+        let item: LinhaDoTempo.Item
+    }
+
+    private var itensDaLinha: [ItemNaLista] {
+        let lista = conversas.linha.itens
+        return lista.indices.map { indice in
+            let item = lista[indice]
+            let id: String = switch item {
+            case .anteriores:
+                "anteriores"
+            case .dia(let data):
+                "dia-\(data.timeIntervalSince1970)"
+            case .cabecalho(let chatID):
+                if indice + 1 < lista.count, case .mensagem(_, let msgID) = lista[indice + 1] {
+                    "cab-\(chatID.uuidString)-\(msgID.uuidString)"
+                } else {
+                    "cab-\(chatID.uuidString)-\(indice)"
+                }
+            case .mensagem(_, let msgID):
+                msgID.uuidString
+            }
+            return ItemNaLista(id: id, item: item)
+        }
     }
 
     @ViewBuilder private var mensagens: some View {
-        if let chat = conversas.chat {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
-                    ForEach(chat.mensagens) { mensagem in
-                        MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
-                    }
-                    ForEach(painel.pedidos.filter { $0.conversa == chat.id }) { pedido in
-                        PedidoNaConversaView(
-                            pedido: pedido,
-                            responder: { painel.responder(pedido, $0) },
-                            mostrarChrome: { painel.mostrarChrome(em: chat.id) }
-                        )
-                    }
-                    if conversas.respondendoAqui {
-                        HStack {
-                            ProgressView().controlSize(.small)
-                            Text(atividade).font(.callout).foregroundStyle(.secondary)
+        if conversas.temMensagens {
+            ScrollViewReader { leitor in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        ForEach(itensDaLinha) { entrada in
+                            switch entrada.item {
+                            case .anteriores(let faltam):
+                                HStack {
+                                    Spacer()
+                                    Button("Mostrar anteriores (\(faltam))") { conversas.mostrarAnteriores() }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    Spacer()
+                                }
+                                .padding(.vertical, 4)
+
+                            case .dia(let data):
+                                SeparadorDeDia(dia: data)
+
+                            case .cabecalho(let chatID):
+                                if let chat = conversas.chat(chatID) {
+                                    CabecalhoDoAssunto(
+                                        chat: chat,
+                                        chamada: painel.chamada(de: chat.id),
+                                        respondendo: conversas.retrato.respondendo == chat.id,
+                                        responder: {
+                                            conversas.responder(chat.id, rolar: false)
+                                            digitando = true
+                                        },
+                                        avaliar: { util in painel.avaliarChamada(chat.id, util: util) },
+                                        apagar: { apagando = chat }
+                                    )
+                                }
+
+                            case .mensagem(let chatID, let msgID):
+                                if let chat = conversas.chat(chatID), let mensagem = chat.mensagens.first(where: { $0.id == msgID }) {
+                                    MensagemView(painel: painel, conversas: conversas, chat: chat, mensagem: mensagem)
+                                        .onAppear {
+                                            if mensagem.naoVista == true {
+                                                naoVistasNaTela[mensagem.id] = chat.id
+                                                marcarVisiveisSeNaFrente()
+                                            }
+                                        }
+                                        .onDisappear {
+                                            naoVistasNaTela.removeValue(forKey: mensagem.id)
+                                        }
+                                }
+                            }
                         }
+
+                        ForEach(painel.pedidos.filter { $0.conversa != nil }) { pedido in
+                            PedidoNaConversaView(
+                                pedido: pedido,
+                                responder: { painel.responder(pedido, $0) },
+                                mostrarChrome: { if let id = pedido.conversa { painel.mostrarChrome(em: id) } }
+                            )
+                        }
+
+                        if conversas.respondendo {
+                            HStack {
+                                ProgressView().controlSize(.small)
+                                Text(atividade).font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Color.clear.frame(height: 1).id("fim-da-conversa")
+                    }
+                    .padding(22)
+                    .frame(maxWidth: 780, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: conversas.ancora, initial: true) { _, ancora in
+                    rolarAteAncora(ancora, com: leitor)
+                }
+                .onChange(of: conversas.linha) { _, _ in
+                    rolarAteAncora(conversas.ancora, com: leitor)
+                }
+                .onChange(of: conversas.retrato.respondendo) { _, respondendo in
+                    if respondendo != nil {
+                        Task { @MainActor in leitor.scrollTo("fim-da-conversa", anchor: .bottom) }
                     }
                 }
-                .padding(22)
-                .frame(maxWidth: 780, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
-            .defaultScrollAnchor(.bottom)
-            // Cada conversa começa do fim, e não de onde a outra estava.
-            .id(chat.id)
         } else {
-            InicioDaConversa { sugestao in
-                if !conversas.rascunho.isEmpty { conversas.rascunho += "\n" }
-                conversas.rascunho += sugestao
-                digitando = true
-            }
-            .frame(maxHeight: .infinity)
+            InicioDaConversa(sugerir: inserirSugestao)
+                .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func rolarAteAncora(_ ancora: Mensagem.ID?, com leitor: ScrollViewProxy) {
+        guard let ancora else { return }
+        guard conversas.linha.itens.contains(where: {
+            if case .mensagem(_, let id) = $0 { return id == ancora }
+            return false
+        }) else { return }
+        Task { @MainActor in
+            leitor.scrollTo(ancora.uuidString, anchor: .top)
+            conversas.limparAncora()
         }
     }
 
@@ -195,49 +246,199 @@ struct ConversarView: View {
     }
 
     private var campo: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let preparo = painel.preparo {
-                HStack { ProgressView().controlSize(.small); Text(preparo).font(.callout).foregroundStyle(.secondary) }
-            } else if let erro = conversas.retrato.erro ?? (conversas.pronto ? nil : painel.erro) {
-                Label(erro, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
-            }
-            HStack(alignment: .bottom) {
-                TextField("Escreva uma mensagem", text: $conversas.rascunho, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .padding(.vertical, 7)
-                    .lineLimit(1...8)
-                    .focused($digitando)
-                    .onSubmit { conversas.enviar() }
-                if conversas.respondendoAqui {
-                    Button("Parar", systemImage: "stop.fill") { conversas.parar() }
-                        .keyboardShortcut(.cancelAction)
-                        .help("Parar resposta")
-                } else {
-                    Button("Enviar", systemImage: "arrow.up") { conversas.enviar() }
-                        .disabled(!conversas.podeEnviar)
-                        .help(conversas.respondendo ? "Outra conversa está recebendo uma resposta" : "Enter envia, Option+Enter pula linha")
+        TimelineView(.everyMinute) { tempo in
+            let assuntoDestino = conversas.assuntoDoDestino(em: tempo.date)
+            VStack(alignment: .leading, spacing: 8) {
+                if let preparo = painel.preparo {
+                    HStack { ProgressView().controlSize(.small); Text(preparo).font(.callout).foregroundStyle(.secondary) }
+                } else if let erro = conversas.retrato.erro ?? (conversas.pronto ? nil : painel.erro) {
+                    Label(erro, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
                 }
+
+                if conversas.temMensagens, assuntoDestino == nil, conversas.rascunho.isEmpty {
+                    SugestoesCompactas(sugerir: inserirSugestao)
+                }
+
+                barraDoDestino(assuntoDestino)
+
+                HStack(alignment: .bottom) {
+                    TextField("Escreva uma mensagem", text: $conversas.rascunho, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 15))
+                        .padding(.vertical, 7)
+                        .lineLimit(1...8)
+                        .focused($digitando)
+                        .onSubmit { conversas.enviar() }
+                    if conversas.respondendo {
+                        Button("Parar", systemImage: "stop.fill") { conversas.parar() }
+                            .keyboardShortcut(.cancelAction)
+                            .help("Parar resposta")
+                    } else {
+                        Button("Enviar", systemImage: "arrow.up") { conversas.enviar() }
+                            .disabled(!conversas.podeEnviar)
+                            .help("Enter envia, Option+Enter pula linha")
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .tint(conversas.respondendo ? .red : .indigo)
+                .padding(.leading, 16)
+                .padding(.trailing, 9)
+                .padding(.vertical, 9)
+                .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 22))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22)
+                        .strokeBorder(digitando ? Color.indigo.opacity(0.55) : Color.secondary.opacity(0.22))
+                }
+                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            .tint(conversas.respondendoAqui ? .red : .indigo)
-            .padding(.leading, 16)
-            .padding(.trailing, 9)
-            .padding(.vertical, 9)
-            .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 22))
-            .overlay {
-                RoundedRectangle(cornerRadius: 22)
-                    .strokeBorder(digitando ? Color.indigo.opacity(0.55) : Color.secondary.opacity(0.22))
-            }
-            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 18)
+            .frame(maxWidth: 780)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-        .frame(maxWidth: 780)
+    }
+
+    private func barraDoDestino(_ assuntoDestino: Chat?) -> some View {
+        HStack(spacing: 6) {
+            if let assuntoDestino {
+                Image(systemName: assuntoDestino.origem.icone).foregroundStyle(.secondary)
+                Text("Continuando: \(assuntoDestino.titulo)")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                Image(systemName: "square.and.pencil").foregroundStyle(.secondary)
+                Text("Novo assunto")
+            }
+            if conversas.destino != .automatico {
+                Button {
+                    conversas.limparDestino()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Voltar ao destino automático")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+    }
+}
+
+private extension OrigemDoAssunto {
+    var icone: String {
+        switch self {
+        case .pessoa: "bubble.left"
+        case .chamada: "lightbulb"
+        case .rotina: "clock.arrow.circlepath"
+        case .item: "newspaper"
+        }
+    }
+}
+
+private struct SeparadorDeDia: View {
+    let dia: Date
+
+    var body: some View {
+        TimelineView(.everyMinute) { tempo in
+            HStack(spacing: 12) {
+                VStack { Divider() }
+                Text(rotulo(em: tempo.date))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                VStack { Divider() }
+            }
+            .padding(.vertical, 6)
+            .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func rotulo(em agora: Date) -> String {
+        let calendario = Calendar.current
+        if calendario.isDate(dia, inSameDayAs: agora) { return "Hoje" }
+        if let ontem = calendario.date(byAdding: .day, value: -1, to: agora), calendario.isDate(dia, inSameDayAs: ontem) { return "Ontem" }
+        var formato = Date.FormatStyle(locale: Locale(identifier: "pt_BR")).weekday(.wide).day().month(.wide)
+        if calendario.component(.year, from: dia) != calendario.component(.year, from: agora) { formato = formato.year() }
+        let texto = dia.formatted(formato)
+        return texto.prefix(1).uppercased() + texto.dropFirst()
+    }
+}
+
+private struct CabecalhoDoAssunto: View {
+    let chat: Chat
+    let chamada: Chamada?
+    let respondendo: Bool
+    let responder: () -> Void
+    let avaliar: (Bool) -> Void
+    let apagar: () -> Void
+
+    private var dataInicial: Date { chat.primeira?.quando ?? chat.criado }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label(chat.origem.rotulo, systemImage: chat.origem.icone)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("·").foregroundStyle(.tertiary)
+                Text(chat.titulo)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text("·").foregroundStyle(.tertiary)
+                Text(dataInicial.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Spacer()
+                if let chamada {
+                    Button {
+                        avaliar(true)
+                    } label: {
+                        Label("Útil", systemImage: chamada.avaliacao == true ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(chamada.avaliacao == true ? .accentColor : nil)
+                    .controlSize(.small)
+
+                    Button {
+                        avaliar(false)
+                    } label: {
+                        Label("Não ajudou", systemImage: chamada.avaliacao == false ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(chamada.avaliacao == false ? .orange : nil)
+                    .controlSize(.small)
+                }
+                Button("Responder", systemImage: "arrowshape.turn.up.left", action: responder)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            if chat.suspeito {
+                Label(
+                    "Um texto da internet parecia dar ordens ao Claude, que foi avisado para não seguir.",
+                    systemImage: "exclamationmark.shield"
+                )
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.12), in: .rect(cornerRadius: 8))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
+        .contextMenu {
+            Button("Apagar assunto…", role: .destructive, action: apagar).disabled(respondendo)
+        }
     }
 }
 
@@ -259,20 +460,20 @@ private struct MensagemView: View {
                 }
                 if !mensagem.texto.isEmpty { TextoDoClaude(texto: mensagem.texto) }
                 ForEach(mensagem.propostas) { proposta in
-                    PropostaView(painel: painel, conversas: conversas, proposta: proposta)
+                    PropostaView(painel: painel, conversas: conversas, chatID: chat.id, proposta: proposta)
                 }
                 ForEach(mensagem.rotinas ?? []) { cartao in
-                    RotinaNaConversaView(cartao: cartao, conversas: conversas, existe: painel.rotinas.contains { $0.id == cartao.id })
+                    RotinaNaConversaView(cartao: cartao, chatID: chat.id, conversas: conversas, existe: painel.rotinas.contains { $0.id == cartao.id })
                 }
                 if !mensagem.fontes.isEmpty { FontesCitadas(fontes: mensagem.fontes) }
                 if let aviso = mensagem.aviso {
                     Label(aviso, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 ForEach(mensagem.anotacoes ?? []) { anotacao in
-                    AnotacaoView(anotacao: anotacao) { conversas.desfazer(anotacao) }
+                    AnotacaoView(anotacao: anotacao) { conversas.desfazer(anotacao, em: chat.id) }
                 }
                 ForEach(mensagem.pendencias ?? []) { mudanca in
-                    MudancaNaPendenciaView(mudanca: mudanca) { conversas.desfazer(mudanca) }
+                    MudancaNaPendenciaView(mudanca: mudanca) { conversas.desfazer(mudanca, em: chat.id) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,6 +586,7 @@ private struct MudancaNaPendenciaView: View {
 /// Se você pediu, a rotina já foi criada e dá para desfazer. Se a ideia foi dele, nada acontece até você confirmar.
 private struct RotinaNaConversaView: View {
     let cartao: CartaoDeRotina
+    let chatID: Chat.ID
     let conversas: Conversas
     /// Um lembrete some depois de avisar, e você pode tê-lo apagado na aba Rotinas.
     let existe: Bool
@@ -403,8 +605,8 @@ private struct RotinaNaConversaView: View {
                 if tipo.usaOClaude { Text("Usa o seu plano do Claude a cada vez.").font(.caption).foregroundStyle(.secondary) }
                 if let motivo = cartao.motivo { Text(motivo).font(.caption).foregroundStyle(.secondary) }
                 HStack {
-                    Button("Criar \(tipo.rawValue)") { conversas.confirmar(cartao) }.buttonStyle(.borderedProminent)
-                    Button("Descartar") { conversas.descartar(cartao) }
+                    Button("Criar \(tipo.rawValue)") { conversas.confirmar(cartao, em: chatID) }.buttonStyle(.borderedProminent)
+                    Button("Descartar") { conversas.descartar(cartao, em: chatID) }
                 }
                 .controlSize(.small)
             }
@@ -421,7 +623,7 @@ private struct RotinaNaConversaView: View {
                     Text(cartao.situacao == .desfeita ? "· Desfeito" : "· Descartado").foregroundStyle(.tertiary)
                 } else if existe {
                     Text("·").foregroundStyle(.secondary)
-                    Button("Desfazer") { conversas.desfazer(cartao) }.buttonStyle(.link)
+                    Button("Desfazer") { conversas.desfazer(cartao, em: chatID) }.buttonStyle(.link)
                 }
             }
             .font(.caption)
@@ -458,13 +660,15 @@ private struct FontesCitadas: View {
 private struct PropostaView: View {
     let painel: Painel
     let conversas: Conversas
+    let chatID: Chat.ID
     let proposta: Proposta
     @State private var titulo: String
     @State private var instrucoes: String
 
-    init(painel: Painel, conversas: Conversas, proposta: Proposta) {
+    init(painel: Painel, conversas: Conversas, chatID: Chat.ID, proposta: Proposta) {
         self.painel = painel
         self.conversas = conversas
+        self.chatID = chatID
         self.proposta = proposta
         titulo = proposta.titulo
         instrucoes = proposta.instrucoes
@@ -494,8 +698,8 @@ private struct PropostaView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         HStack {
-            Button("Criar tarefa") { conversas.confirmar(proposta, titulo: titulo, instrucoes: instrucoes) }.buttonStyle(.borderedProminent)
-            Button("Descartar") { conversas.descartar(proposta) }
+            Button("Criar tarefa") { conversas.confirmar(proposta, em: chatID, titulo: titulo, instrucoes: instrucoes) }.buttonStyle(.borderedProminent)
+            Button("Descartar") { conversas.descartar(proposta, em: chatID) }
         }
         .controlSize(.small)
     }

@@ -80,6 +80,7 @@ struct Gerador {
         "<alma>", "</alma>", "<perfil>", "</perfil>", "<memoria>", "</memoria>",
         "<evento>", "</evento>", "<conversa>", "</conversa>", "<web>", "</web>",
         "<ALMA>", "</ALMA>", "<Perfil >", "</perfil >", "<trechos>", "</trechos>",
+        "<assunto>", "</assunto>", "<assuntos>", "</assuntos>", "<ASSUNTOS>", "</ASSUNTOS>",
     ]
 
     private static let secoesExtras = ["Notas livres", "Ideias", "Referências", "Viagens", "Saúde"]
@@ -1099,5 +1100,117 @@ extension Gerador {
         case 3: link.replacingOccurrences(of: "https://", with: "")
         default: link
         }
+    }
+}
+
+// MARK: Conversa central
+
+extension Gerador {
+    private static let fusosVariados = [
+        "UTC", "America/Sao_Paulo", "America/Cuiaba", "America/New_York", "America/Los_Angeles",
+        "Europe/London", "Asia/Tokyo", "Pacific/Auckland",
+    ]
+
+    mutating func fusoVariado() -> TimeZone {
+        TimeZone(identifier: escolher(Self.fusosVariados)) ?? .gmt
+    }
+
+    /// De 0 a 12 Assuntos com 0 a 30 mensagens cada, das duas autorias, horas às vezes fora de ordem dentro do Assunto,
+    /// dias variados, as quatro Origens, marcas pessoal e suspeita, títulos únicos e textos com marcas de bloco.
+    mutating func assuntos(
+        agora: Date = Date(timeIntervalSince1970: 1_800_000_000),
+        quantidade: ClosedRange<Int> = 0...12,
+        mensagensPorAssunto: ClosedRange<Int> = 0...30
+    ) -> [Chat] {
+        let total = inteiro(em: quantidade)
+        var lista: [Chat] = []
+        for indice in 0..<total {
+            let origemEscolhida = escolher([OrigemDoAssunto.pessoa, .chamada, .rotina, .item])
+            let criado = agora.addingTimeInterval(-TimeInterval(inteiro(em: 0...(15 * 86_400))))
+            let rotinaID: Rotina.ID? = origemEscolhida == .rotina ? uuidDaSemente() : nil
+            var chat = Chat(id: uuidDaSemente(), criado: criado, rotina: rotinaID)
+
+            let marcador = "T\(indice)_\(inteiro(em: 10_000...99_999))"
+            let tituloBase = "\(marcador) \(frase(palavras: 2...4, comMarca: logico(chance: 0.35)))"
+            switch origemEscolhida {
+            case .rotina: chat.nome = "Rotina: \(tituloBase)"
+            case .chamada, .item: chat.nome = tituloBase
+            case .pessoa: chat.nome = nil
+            }
+
+            if logico(chance: 0.3) { chat.marcarPessoal() }
+            if logico(chance: 0.25) { chat.marcarSuspeito() }
+
+            let qtdMensagens = inteiro(em: mensagensPorAssunto)
+            var instanteAtual = criado
+            for m in 0..<qtdMensagens {
+                if m > 0 {
+                    if logico(chance: 0.2) {
+                        // Hora fora de ordem dentro do Assunto (como um aviso inserido antes da pergunta).
+                        instanteAtual = instanteAtual.addingTimeInterval(-TimeInterval(inteiro(em: 10...7_200)))
+                    } else {
+                        let salto = logico(chance: 0.2) ? inteiro(em: 3_600...(2 * 86_400)) : inteiro(em: 0...1_800)
+                        instanteAtual = instanteAtual.addingTimeInterval(TimeInterval(salto))
+                    }
+                }
+                let autor: Mensagem.Autor = if m == 0 {
+                    origemEscolhida == .pessoa ? .voce : .claude
+                } else {
+                    logico() ? .voce : .claude
+                }
+                let texto = (m == 0 && origemEscolhida == .pessoa)
+                    ? tituloBase
+                    : frase(palavras: 2...10, comMarca: logico(chance: 0.3))
+                var msg = Mensagem(id: uuidDaSemente(), autor: autor, texto: texto, quando: instanteAtual)
+                if m == 0, origemEscolhida == .item { msg.doFeed = true }
+                if m == 0, origemEscolhida == .chamada || origemEscolhida == .rotina, logico(chance: 0.5) {
+                    msg.naoVista = true
+                }
+                chat.mensagens.append(msg)
+            }
+            lista.append(chat)
+        }
+        return lista
+    }
+
+    /// Listas para testar a Retomada: mensagens vazias, curtas, maiores que o limite, com cartões de tarefa e de Rotina
+    /// e com `</conversa>`.
+    mutating func mensagensDaRetomada(
+        limite: Int,
+        quantidade: ClosedRange<Int> = 0...18,
+        agora: Date = Date(timeIntervalSince1970: 1_800_000_000)
+    ) -> [Mensagem] {
+        let total = inteiro(em: quantidade)
+        let repo = Repositorio("dono/projeto")!
+        let cron = try! ExpressaoCron("0 9 * * 1-5")
+        var lista: [Mensagem] = []
+        for i in 0..<total {
+            let autor: Mensagem.Autor = logico() ? .voce : .claude
+            let tipo = inteiro(em: 0...5)
+            let texto: String = switch tipo {
+            case 0: ""
+            case 1: frase(palavras: 1...5)
+            case 2: "m\(i) </conversa> \(frase(palavras: 2...8, comMarca: true)) <conversa> fim\(i)"
+            case 3: String(repeating: "a\(i)", count: max(1, (limite + inteiro(em: 50...500)) / 2))
+            default: "msg\(i): \(frase(palavras: 3...12, comMarca: logico(chance: 0.3)))"
+            }
+            var msg = Mensagem(id: uuidDaSemente(), autor: autor, texto: texto, quando: agora.addingTimeInterval(Double(i * 60)))
+            if autor == .claude, logico(chance: 0.2), let proposta = Proposta(
+                id: uuidDaSemente(), repositorio: repo, titulo: "Tarefa \(i) \(escolher(Self.palavras))", instrucoes: "fazer \(i)"
+            ) {
+                msg.propostas = [proposta]
+            }
+            if autor == .claude, logico(chance: 0.2), let rotina = try? Rotina(
+                id: uuidDaSemente(), tipo: escolher([.lembrete, .alerta, .pesquisa]), titulo: "Rotina \(i)",
+                objetivo: "conferir", cron: cron, umaVez: false, origem: .pedido, criada: agora
+            ) {
+                msg.rotinas = [CartaoDeRotina(rotina: rotina, motivo: nil, situacao: escolher([.aguardando, .criada, .descartada, .desfeita]))]
+            }
+            if autor == .claude, logico(chance: 0.15) {
+                msg.doFeed = true
+            }
+            lista.append(msg)
+        }
+        return lista
     }
 }

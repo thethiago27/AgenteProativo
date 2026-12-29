@@ -32,7 +32,7 @@ http.createServer((pedido, resposta) => {
       : { type: 'text', text: fala?.texto ?? 'Resumo final.' }
     const mensagem = {
       id: `msg_${volta}`, type: 'message', role: 'assistant', model: dados.model, content: [],
-      stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 },
+      stop_reason: null, stop_sequence: null, usage: { input_tokens: fala?.uso ?? 1, output_tokens: 1 },
     }
     const fim = passo ? 'tool_use' : 'end_turn'
     if (!dados.stream) {

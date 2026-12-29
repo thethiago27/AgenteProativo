@@ -103,6 +103,18 @@ public struct Alcance: Sendable {
     }
 }
 
+/// O tamanho do contexto que o adaptador informou num `usage_update`.
+public struct UsoDoContexto: Hashable, Sendable {
+    public let usados: Int
+    /// O `size` do `usage_update`, quando veio.
+    public let tamanho: Int?
+
+    public init(usados: Int, tamanho: Int? = nil) {
+        self.usados = usados
+        self.tamanho = tamanho
+    }
+}
+
 /// Uma conversa de várias mensagens. O modelo só alcança as ferramentas entregues ao abrir.
 public protocol MotorDeConversa: Sendable {
     /// Devolve o id da sessão, que vale até `fechar` ou `encerrar`. Sem `alcance`, só as ferramentas do app.
@@ -113,6 +125,12 @@ public protocol MotorDeConversa: Sendable {
     func fechar(_ sessao: String) async
     /// Solta o processo. Todas as sessões se perdem.
     func encerrar() async
+    /// O último `usage_update` da Sessão. Nulo quando o Adaptador não mandou nenhum.
+    func contexto(_ sessao: String) async -> UsoDoContexto?
+}
+
+extension MotorDeConversa {
+    public func contexto(_ sessao: String) async -> UsoDoContexto? { nil }
 }
 
 /// O pedido que o Claude manda para `mudar_pendencia`.
@@ -186,6 +204,10 @@ public protocol FerramentasDoChat: Sendable {
     func nadaNovo(_ motivo: String) async throws -> String
     /// Só com `.feed`.
     func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String
+    /// Só com `.assuntos`.
+    func verAssunto(_ codigo: String) async throws -> String
+    /// Quantos caracteres a ferramenta acabou de devolver ao Claude, para a Estimativa. Sem efeito por padrão.
+    func entregou(_ caracteres: Int) async
 }
 
 public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
@@ -215,6 +237,8 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case avisos
     /// Pôr Itens no Feed ou terminar sem nada. Só numa Curadoria, que não tem `.pessoal` nem `.agente`.
     case feed
+    /// Ler outro Assunto da Conversa central pelo código do Índice de assuntos. Só nas Sessões dos Assuntos.
+    case assuntos
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -241,6 +265,8 @@ extension FerramentasDoChat {
     public func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String { try await avisar(titulo, mensagem) }
     public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
     public func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String { throw FerramentaIndisponivel() }
+    public func verAssunto(_ codigo: String) async throws -> String { throw FerramentaIndisponivel() }
+    public func entregou(_ caracteres: Int) async {}
 }
 
 public struct Parecer: Hashable, Sendable {

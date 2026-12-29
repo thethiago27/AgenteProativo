@@ -215,4 +215,28 @@ import Testing
         // Um erro no Feed não para o resto do assistente.
         #expect(try errado.ajustesDosMomentos() == AjustesDosMomentos())
     }
+
+    /// Req 11.1–11.3: bloco `conversa` opcional no `config.json`, com limites aplicados e erro para tipo inválido.
+    @Test func conversaLeELimitaOsAjustesERecusaTipoErrado() throws {
+        #expect(try configuracao().ajustesDaConversa == .padrao)
+
+        let custom = try configuracao(#","conversa":{"novoAssuntoEmMinutos":90,"caracteresAoRetomar":8000,"tokensPorSessao":45000}"#)
+        #expect(custom.ajustesDaConversa == AjustesDaConversa(novoAssuntoEmMinutos: 90, caracteresAoRetomar: 8_000, tokensPorSessao: 45_000))
+
+        let abaixo = try configuracao(#","conversa":{"novoAssuntoEmMinutos":1,"caracteresAoRetomar":100,"tokensPorSessao":1000}"#)
+        #expect(abaixo.ajustesDaConversa.tempoParaNovoAssunto == 10 * 60)
+        #expect(abaixo.ajustesDaConversa.limiteDaRetomada == 2_000)
+        #expect(abaixo.ajustesDaConversa.tetoDaSessao == 20_000)
+
+        let acima = try configuracao(#","conversa":{"novoAssuntoEmMinutos":9999,"caracteresAoRetomar":99999,"tokensPorSessao":999999}"#)
+        #expect(acima.ajustesDaConversa.tempoParaNovoAssunto == 1_440 * 60)
+        #expect(acima.ajustesDaConversa.limiteDaRetomada == 24_000)
+        #expect(acima.ajustesDaConversa.tetoDaSessao == 150_000)
+
+        try naPasta { arquivo in
+            try Data(#"{"conversa":{"tokensPorSessao":"muitos"}}"#.utf8).write(to: arquivo)
+            let erro = #expect(throws: ConfiguracaoInvalida.self) { try Configuracao.carregar(de: arquivo) }
+            #expect(erro?.motivo.contains("conversa") == true)
+        }
+    }
 }

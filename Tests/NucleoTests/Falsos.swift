@@ -296,6 +296,8 @@ final class MotorDeConversaFalso: MotorDeConversa {
         var roteiro: [Passo] = []
         var recebidas: [String] = []
         var sessoes: [String: any FerramentasDoChat] = [:]
+        var contextos: [String: UsoDoContexto] = [:]
+        var fechadas: [String] = []
         var abertas = 0
         /// O prompt de sistema de cada sessão aberta.
         var instrucoes: [String] = []
@@ -310,10 +312,20 @@ final class MotorDeConversaFalso: MotorDeConversa {
 
     var recebidas: [String] { registro.withLock { $0.recebidas } }
     var abertas: Int { registro.withLock { $0.abertas } }
+    var fechadas: [String] { registro.withLock { $0.fechadas } }
     var instrucoes: [String] { registro.withLock { $0.instrucoes } }
     /// O que a última sessão aberta alcança no Mac.
     var alcance: Alcance? { registro.withLock { $0.alcances.last ?? nil } }
     func roteiro(_ passos: [Passo]) { registro.withLock { $0.roteiro = passos } }
+    func definirContexto(_ usados: Int?, tamanho: Int? = nil, em sessao: String) {
+        registro.withLock { $0.contextos[sessao] = usados.map { UsoDoContexto(usados: $0, tamanho: tamanho) } }
+    }
+    func definirContextoAtual(_ usados: Int?, tamanho: Int? = nil) {
+        registro.withLock {
+            let sessao = "s\($0.abertas)"
+            $0.contextos[sessao] = usados.map { UsoDoContexto(usados: $0, tamanho: tamanho) }
+        }
+    }
 
     var encerradas: Int { registro.withLock { $0.encerradas } }
     func recusar(_ erro: (any Error)?) { registro.withLock { $0.aoAbrir = erro } }
@@ -336,10 +348,20 @@ final class MotorDeConversaFalso: MotorDeConversa {
         }
         try await passo(ferramentas, aoReceber)
     }
-    func fechar(_ sessao: String) async { registro.withLock { $0.sessoes[sessao] = nil } }
+    func contexto(_ sessao: String) async -> UsoDoContexto? {
+        registro.withLock { $0.contextos[sessao] }
+    }
+    func fechar(_ sessao: String) async {
+        registro.withLock {
+            $0.sessoes[sessao] = nil
+            $0.contextos[sessao] = nil
+            $0.fechadas.append(sessao)
+        }
+    }
     func encerrar() async {
         registro.withLock {
             $0.sessoes = [:]
+            $0.contextos = [:]
             $0.encerradas += 1
         }
     }

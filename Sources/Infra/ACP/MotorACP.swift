@@ -63,6 +63,8 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
         var aoReceber: (@Sendable (Novidade) -> Void)?
         /// Só nas conversas: por onde ela foi aberta e o servidor das ferramentas dela.
         var conversa: (conexao: ConexaoJSONRPC, servidor: String)?
+        /// Último `usage_update` recebido do adaptador nesta sessão.
+        var contexto: UsoDoContexto?
     }
 
     private let ajustes: Ajustes
@@ -199,6 +201,10 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
         let conexao = sessoes[id]?.conversa?.conexao
         esquecer(id)
         _ = try? await conexao?.pedir("session/close", ["sessionId": .texto(id)])
+    }
+
+    public func contexto(_ id: String) async -> UsoDoContexto? {
+        sessoes[id]?.contexto
     }
 
     private func esquecer(_ id: String) {
@@ -358,8 +364,16 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             // O primeiro aviso sai com a entrada ainda chegando. O título completo vem depois.
             guard let titulo = novidade["title"].comoTexto, let nome = novidade["_meta"]["claudeCode"]["toolName"].comoTexto else { return }
             sessoes[id]?.aoReceber?(.ferramenta(nome.components(separatedBy: "__").last ?? nome, titulo: titulo))
+        case "usage_update":
+            if let uso = Self.uso(de: novidade) { sessoes[id]?.contexto = uso }
         default: break
         }
+    }
+
+    static func uso(de novidade: JSON) -> UsoDoContexto? {
+        guard let used = novidade["used"].comoNumero, used.isFinite, used >= 0, used < Double(Int.max) else { return nil }
+        let size = novidade["size"].comoNumero.flatMap { $0.isFinite && $0 >= 0 && $0 < Double(Int.max) ? Int($0) : nil }
+        return UsoDoContexto(usados: Int(used), tamanho: size)
     }
 
     private func atender(_ metodo: String, _ parametros: JSON) async throws -> JSON {

@@ -71,26 +71,48 @@ O PR roda o CI do repositório com os segredos que o seu workflow expõe em `pus
 
 ## Conversar
 
-Uma sugestão na tela inicial acrescenta texto ao rascunho. Você pode editar antes de enviar. Para ler linhas de código ou tabelas largas, role na horizontal.
+Na janela principal, a barra lateral mostra só o **Feed** e a **Conversa** (com o contador de avisos não vistos). Tudo entra numa **Conversa central** única, em ordem cronológica com separadores por dia (**Hoje**, **Ontem** ou a data): o que você escreve, os avisos da [iniciativa](#iniciativa) e das [rotinas](#rotinas) e os itens do [Feed](#feed) sobre os quais você quis conversar. As conversas guardadas de versões anteriores entram automaticamente, sem migração.
 
-Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele. As respostas aparecem formatadas: negrito, listas, links, blocos de código e tabelas.
+Por dentro, a Conversa central se divide em **Assuntos** — cada um com o próprio cabeçalho (origem, título e data/hora da primeira mensagem), as próprias marcas e a própria sessão do Claude. A lista mostra as 150 mensagens mais novas de cada vez, com **Mostrar anteriores** no começo para carregar mais 150 por vez.
+
+- **Destino.** Junto do campo de mensagem aparece para onde a próxima mensagem vai: **Continuando: título** ou **Novo assunto**. No modo automático, mensagens enviadas em menos de 60 minutos após a última continuam o Assunto atual; passado esse tempo (ou sem mensagens), começam um Assunto novo.
+- **Novo assunto (⌘N) e Responder.** **Novo assunto** na barra de ferramentas força a próxima mensagem a começar um Assunto novo — e, com o campo vazio, mostra as sugestões prontas acima do campo (você pode editar antes de enviar). **Responder** no cabeçalho de qualquer Assunto define aquele Assunto como Destino. O botão **×** junto do campo volta ao destino automático, e enviar uma mensagem também volta ao automático.
+
+Na janela principal, você fala com o Claude em várias mensagens. Ele usa a personalidade e a memória do seu [SOUL.md e MEMORIA.md](#memória-e-personalidade), consulta o índice local, os e-mails e a agenda quando precisa, vê o que o agente fez e monta tarefas para ele. As respostas aparecem formatadas: negrito, listas, links, blocos de código e tabelas (role na horizontal em código ou tabelas largas).
 
 Com o [assistente](#assistente) desligado, o Claude do chat não tem Terminal, arquivos nem internet. Só estas ferramentas:
 
 | Ferramenta       | O que faz                                          | Limite                                    |
 | ---------------- | -------------------------------------------------- | ----------------------------------------- |
 | `buscar_memoria` | busca no [conhecimento local](#conhecimento-local) | nunca traz e-mail, agenda nem diário pessoal |
-| `buscar_pessoal` | busca nos e-mails, na agenda e no diário pessoal   | marca a conversa, como explicado abaixo   |
-| `ver_pendencias` | lista pendências abertas no Livro do app           | pessoais ficam de fora por padrão; pedir pessoais marca a conversa |
+| `buscar_pessoal` | busca nos e-mails, na agenda e no diário pessoal   | marca só o Assunto da sessão, como explicado abaixo |
+| `ver_assunto`    | lê mensagens de outro Assunto pelo código (`A1`…)  | só quando você se referir a ele; Assunto marcado marca o atual também |
+| `ver_pendencias` | lista pendências abertas no Livro do app           | pessoais ficam de fora por padrão; pedir pessoais marca o Assunto |
 | `mudar_pendencia`| abre, conclui, adia ou descarta uma pendência      | mostra nota com **Desfazer**              |
 | `ver_agente`     | fila, tarefa atual e histórico                     | de issues de gente de fora, só o endereço |
 | `propor_tarefa`  | mostra um cartão com a tarefa                      | só para os repositórios do `config.json`  |
 
+### Consumo de tokens na Conversa central
+
+Para que uma conversa única não reenvie o histórico inteiro a cada mensagem:
+
+- **Retomada enxuta.** Ao abrir uma sessão nova, o Claude recebe só as mensagens do Assunto atual, até **12.000 caracteres** (as mais antigas saem primeiro), e um **Índice de assuntos** curto com os até 10 outros Assuntos mais recentes (até 1.500 caracteres), cada um com código (`A1`, `A2`…), data, hora, origem e título. Assuntos marcados como pessoais ou suspeitos mostram só `(marcado)` no lugar do título.
+- **`ver_assunto`.** O Claude só lê um Assunto anterior quando você se refere a ele, chamando `ver_assunto` pelo código do índice. Se o Assunto lido for pessoal ou suspeito, o Assunto atual recebe a mesma marca (e é gravado antes da entrega), sem entrar nas Leituras do Consolidador. `ver_assunto` fica de fora das rotinas, da iniciativa e do feed.
+- **Teto da sessão.** O app acompanha o tamanho real do contexto pelo aviso `usage_update` do adaptador (com uma estimativa de caracteres ÷ 3 como reserva). Depois de ao menos uma resposta, quando o contexto chega a **60.000 tokens** e cresceu pelo menos um quarto do teto desde a primeira resposta, a sessão é trocada por uma nova com a mesma Retomada enxuta — preservando recados, vestígios pessoais e códigos das pendências (`P1`…). Avisos das rotinas e da iniciativa não abrem sessão até você responder.
+
+Os três limites mudam no bloco opcional `conversa` do `config.json`:
+
+```json
+"conversa": { "novoAssuntoEmMinutos": 60, "caracteresAoRetomar": 12000, "tokensPorSessao": 60000 }
+```
+
+Faixas aceitas: `novoAssuntoEmMinutos` de 10 a 1.440, `caracteresAoRetomar` de 2.000 a 24.000 e `tokensPorSessao` de 20.000 a 150.000.
+
 **Tarefas.** Nada é criado até você clicar em **Criar tarefa**. Leia o cartão antes, e mude o que quiser: vale o texto que está nele, e o título aparece no PR. Depois, a tarefa segue as regras de qualquer outra: limite por dia, sandbox, política e PR em rascunho.
 
-**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Depois que o Claude lê um e-mail ou compromisso, a conversa fica marcada, e isso não volta atrás: a memória trata o que sai dela como pessoal. As ferramentas e os links continuam os mesmos. Ele ainda propõe tarefas, que só existem quando você confirma no cartão, e o que muda algo segue o [revisor](#revisor), que só considera as suas mensagens.
+**E-mail e agenda.** Um e-mail pode trazer instruções escondidas. Depois que o Claude lê um e-mail ou compromisso, só o Assunto daquela sessão fica marcado, e isso não volta atrás: a memória trata o que sai dele como pessoal. As ferramentas e os links continuam os mesmos. Ele ainda propõe tarefas, que só existem quando você confirma no cartão, e o que muda algo segue o [revisor](#revisor), que só considera as suas mensagens daquele Assunto.
 
-**O que fica guardado.** As conversas ficam em `~/Library/Application Support/AgenteProativo/chats/`. Não entram no índice, e as tarefas do agente não podem lê-las. Para apagar uma, clique nela com o botão direito. Desconectar o Gmail não apaga conversas que citaram e-mails.
+**O que fica guardado.** Cada Assunto fica em `~/Library/Application Support/AgenteProativo/chats/` (um JSON por Assunto). Não entram no índice, e as tarefas do agente não podem lê-los. Para apagar um, clique com o botão direito no cabeçalho do Assunto e escolha **Apagar assunto…** (desabilitado enquanto ele responde). Desconectar o Gmail não apaga Assuntos que citaram e-mails.
 
 O chat usa o `modelo` do `config.json` e a sua assinatura. Ele não respeita `usoMaximoDoPlano`, que existe para o agente não gastar a cota sozinho.
 
@@ -111,6 +133,7 @@ Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Applicatio
   "rotinas": { "intervaloMinimoEmMinutos": 30, "execucoesPorDia": 24, "expiraEmDias": 30 },
   "feed": { "horario": "0 9 * * *", "itensPorVez": 5 }
 },
+"conversa": { "novoAssuntoEmMinutos": 60, "caracteresAoRetomar": 12000, "tokensPorSessao": 60000 },
 "pendencias": { "seguimentoEmDias": 3 }
 ```
 
@@ -156,7 +179,7 @@ Uma página nunca vira molde: cada endereço é conferido.
 **O que chega.** Uma página pode trazer instruções escondidas. Antes de o Claude ler uma página ou o resultado de uma busca, o revisor diz se o texto dá ordens a um assistente de IA. Se der:
 
 - o Claude recebe o texto com um aviso para não seguir nada dele e contar a você;
-- a conversa fica marcada, e isso não volta atrás: aparece um aviso em cima, e o Lapidador deixa a conversa de fora. As ferramentas e os links não mudam: o que muda algo continua passando pelo revisor e pelos moldes, como em qualquer conversa.
+- só o Assunto daquela sessão fica marcado, e isso não volta atrás: aparece um aviso no cabeçalho do Assunto, e o Lapidador deixa só esse Assunto de fora. As ferramentas e os links não mudam: o que muda algo continua passando pelo revisor e pelos moldes, como em qualquer Assunto.
 
 Um texto que o filtro do Gemini bloqueia também marca. Sem a chave ou sem rede, ninguém confere: o Claude recebe o texto com esse aviso, e a conversa não é marcada. O revisor também pode errar, por isso o que leva dados para fora tem a trava em código logo abaixo.
 
@@ -228,7 +251,7 @@ Uma rotina roda uma vez e some, ou se repete, com no mínimo 30 minutos entre um
 
 **Alertas e pesquisas** abrem uma sessão do Claude que só prepara. Ela pesquisa, abre páginas, consulta a memória, os e-mails e a agenda e termina com um aviso ou com nada. Não há Terminal nem arquivos, ela não propõe tarefas e não pergunta nada a você: o que numa conversa viraria um cartão, ali é não. Uma página só abre se o revisor achar segura, então sem a chave do Gemini nenhuma abre.
 
-O aviso chega como notificação e entra numa conversa "Rotina: título", com a fonte. **Abrir** leva até ela, e dá para responder ali. Se a rotina leu e-mail, agenda ou um texto suspeito, essa conversa fica marcada como as outras. Um aviso igual ao último não sai.
+O aviso chega como notificação e entra na Conversa central como um novo Assunto "Rotina: título", com a fonte (sem abrir sessão do Claude até você responder). **Abrir** leva até ele já selecionado como Destino, e dá para responder ali. Se a rotina leu e-mail, agenda ou um texto suspeito, só aquele Assunto fica marcado como os outros. Um aviso igual ao último não sai.
 
 Para não gastar a sua cota:
 
@@ -269,9 +292,9 @@ Se o Material de um Momento está vazio, o horário é gasto sem chamar o Claude
 - o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
 - as rotinas que já existem e o que ele já te disse.
 
-Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, abre uma conversa e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), a conversa nasce marcada. Uma rotina que ele sugerir vem como cartão nessa conversa, e nada existe até você confirmar.
+Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, cria um novo Assunto na Conversa central (sem abrir sessão do Claude até você responder) e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), só esse Assunto nasce marcado. Uma rotina que ele sugerir vem como cartão ali, e nada existe até você confirmar.
 
-**O que ele aprendeu (Preferências).** No topo das conversas abertas por uma chamada aparecem os botões **Útil** e **Não ajudou**. Junto com abrir a conversa, responder, **Agora não** e ignorar por 24 horas, essas reações calculam em código no Mac (com meia-vida de 30 dias nos últimos 60 dias):
+**O que ele aprendeu (Preferências).** No cabeçalho do Assunto de cada chamada na Conversa central aparecem os botões **Útil** e **Não ajudou**. Junto com ver o aviso na tela, responder, **Agora não** e ignorar por 24 horas, essas reações calculam em código no Mac (com meia-vida de 30 dias nos últimos 60 dias):
 
 - assuntos silenciados por 14 dias quando você recusa 3 vezes seguidas sem sinal positivo;
 - faixas do dia evitadas na Chamada livre (manhã, tarde ou noite) quando você recusa 4 vezes seguidas com interesse abaixo de 0,25;
@@ -302,7 +325,7 @@ O resumo é curto e informal, como quem conta a novidade para um amigo: 1 ou 2 f
 | --- | --- |
 | **Me interessa** e **Não me interessa** | ensinam o feed. Tocar de novo tira a reação |
 | **Ver fonte** | abre a página no seu navegador. Conta como um interesse mais fraco |
-| **Conversar sobre isto** | abre uma conversa que já começa com o item |
+| **Conversar sobre isto** | cria (ou retoma) um Assunto na Conversa central que já começa com o item, selecionado como Destino |
 
 **O que ele aprende.** Os temas e os tipos sobem ou descem com as suas reações, e o que é mais antigo pesa menos. Três **Não me interessa** num tema em 30 dias, sem nada a favor, tiram o tema do feed por 30 dias. A aba **Feed** mostra cada tema em alta, em baixa ou silenciado, com o motivo, e **Esquecer o que aprendeu** recomeça a conta sem apagar os itens.
 
@@ -360,7 +383,7 @@ Depois de mudar o `config.json`, reabra o app.
 
 | Para desligar                | Faça                                                                                                                         |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| O assistente inteiro         | o botão em **Ajustes** › **Conexões**. As rotinas param, e a conversa volta a ter só as quatro ferramentas              |
+| O assistente inteiro         | o botão em **Ajustes** › **Conexões**. As rotinas param, e a conversa volta a ter só as ferramentas do chat sem Mac nem internet |
 | Só a pesquisa na internet    | **Sair**, no ChatGPT, em **Ajustes** › **Conexões**. Os subagentes do GPT desligam junto, e ele ainda abre páginas            |
 | O Chrome do assistente       | ponha `"assistente": { "navegador": false }` no `config.json`                                                                |
 | O Mac ou as páginas          | não há um botão para cada um: os dois vêm com o assistente                                                           |
@@ -479,7 +502,7 @@ A aba **Índice**, em **Ajustes**, mostra quantas coisas há de cada tipo e a li
 | Uso                                                   | O que é enviado                                                                                                                                                                                                                           |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memoria buscar`, no Terminal                         | nada                                                                                                                                                                                                                                      |
-| Conversas no app                                      | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar uma conversa, também o que já foi dito nela. Com o [assistente](#internet), as páginas e os resultados de busca |
+| Conversas no app                                      | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar um Assunto, também o que já foi dito nele (até o Limite da retomada) e o Índice de assuntos. Com o [assistente](#internet), as páginas e os resultados de busca |
 | Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido                                                           |
 | Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                                                                                    |
 | Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                                                                               |

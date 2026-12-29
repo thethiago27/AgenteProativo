@@ -130,7 +130,7 @@ struct ConversaACPTests {
             for pedido in diario {
                 // O marcador é do Claude Code e não faz nada: só reserva o lugar da busca de ferramentas.
                 let oferecidas = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"])
-                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__buscar_pessoal", "mcp__chat__ver_agente", "mcp__chat__propor_tarefa"]))
+                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__buscar_pessoal", "mcp__chat__ver_agente", "mcp__chat__propor_tarefa", "mcp__chat__ver_assunto"]))
                 #expect(pedido["sistema"].comoTexto?.contains("Você é o assistente do Agente Proativo") == true)
             }
             #expect(diario[1]["devolvidos"].comoTexto?.contains("use o wrangler") == true)
@@ -383,6 +383,24 @@ struct ConversaACPTests {
             #expect(chat.mensagens.compactMap(\.aviso) == [])
             #expect(chat.mensagens.last?.texto == "r\(quantas)")
             #expect(cena.diario.last?["mensagens"].comoTexto?.contains("<conversa>") == false)
+        }
+    }
+
+    /// Req 7.1: o `MotorACP` guarda o `used` do `usage_update` que o adaptador manda.
+    @Test func oMotorGuardaOContextoDoUsageUpdate() async throws {
+        struct FerramentasSimples: FerramentasDoChat {
+            func buscarMemoria(_ pergunta: String, projeto: String?, limite: Int?) async throws -> String { "nada" }
+            func buscarPessoal(_ pergunta: String, periodo: DateInterval?, limite: Int?) async throws -> String { "nada" }
+            func verAgente() async throws -> String { "ok" }
+        }
+        try await comCena([["texto": "Oi.", "uso": 12_345] as [String: Any]]) { cena in
+            let sessao = try await cena.motor.abrir(
+                instrucoes: "Você ajuda.", pasta: cena.casa.appendingPathComponent("chat"),
+                ferramentas: FerramentasSimples(), alcance: nil
+            )
+            try await cena.motor.dizer("olá", em: sessao) { _ in }
+            let contexto = try #require(await cena.motor.contexto(sessao))
+            #expect(contexto.usados >= 12_345)
         }
     }
 }

@@ -318,11 +318,16 @@ public struct DocumentoMarkdown: Hashable, Sendable {
 
     // MARK: Para o prompt
 
-    private static let marcasDeBloco = #"(?i)<\s*/?\s*(evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed)\b[^>]*>"#
+    private static let marcasDeBloco = #"(?i)<\s*/?\s*(evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed|assuntos?)\b[^>]*>"#
 
     /// Tira as marcas dos blocos, para o conteúdo não conseguir sair de dentro deles.
     public static func removerMarcasDeBloco(_ texto: String) -> String {
-        texto.replacingOccurrences(of: marcasDeBloco, with: "", options: .regularExpression)
+        var atual = texto
+        while true {
+            let novo = atual.replacingOccurrences(of: marcasDeBloco, with: "", options: .regularExpression)
+            if novo == atual { return atual }
+            atual = novo
+        }
     }
 
     /// Tira os comentários HTML, inclusive um que ficou aberto.

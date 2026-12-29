@@ -47,11 +47,26 @@ public actor Atendente {
         var fontes: [Int: Fonte]
         /// Já completou uma resposta, então conhece a conversa até aqui.
         var situada = false
+        /// Quantas respostas completas esta sessão já terminou.
+        var respostas = 0
+        /// Contexto da sessão logo depois da primeira resposta.
+        var inicial: Int?
+        /// Para a Estimativa.
+        var caracteres = 0
         /// O que você decidiu nos cartões desde a última mensagem. O Claude não vê a janela.
         var recados: [String] = []
         /// O que ele leu de pessoal nesta sessão. Só na memória.
         var vestigios = Vestigios()
         /// As pendências numeradas (`P1`…) mostradas por `ver_pendencias` nesta sessão.
+        var pendenciasNumeradas: [String: Pendencia.ID] = [:]
+        /// Os códigos do Índice de assuntos que esta Sessão recebeu.
+        var indice: [String: Chat.ID] = [:]
+    }
+
+    /// O que só existia na memória de uma sessão trocada, guardado até a próxima sessão abrir neste Assunto.
+    private struct HerancaDeSessao {
+        var recados: [String] = []
+        var vestigios = Vestigios()
         var pendenciasNumeradas: [String: Pendencia.ID] = [:]
     }
 
@@ -80,6 +95,7 @@ public actor Atendente {
     /// Também só vale com o `mac`: quem decide cada mudança na agenda é o porteiro.
     private let agenda: AgendaDoAssistente?
     private let prazo: Duration
+    private let conversa: AjustesDaConversa
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
     /// Avisado quando o processo do Claude é solto no descanso (10 min parado ou janela fechada).
@@ -87,6 +103,7 @@ public actor Atendente {
 
     private var retrato = Retrato()
     private var sessoes: [Chat.ID: Sessao] = [:]
+    private var herancas: [Chat.ID: HerancaDeSessao] = [:]
     /// As Leituras entregues ao Claude em cada conversa, só na memória, até 30.000 caracteres por conversa.
     private var leiturasPorConversa: [Chat.ID: BufferDeLeituras] = [:]
     /// Cresce a cada resposta. Uma ferramenta atrasada de uma resposta já interrompida não mexe na seguinte.
@@ -105,6 +122,7 @@ public actor Atendente {
         caderno: Caderno? = nil, personalidade: Personalidade? = nil, livro: Livro? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         navegador: Navegador? = nil, piloto: Piloto? = nil, agendador: Agendador? = nil, agenda: AgendaDoAssistente? = nil,
         prazo: Duration = .seconds(300),
+        conversa: AjustesDaConversa = .padrao,
         leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
         fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
         aoDescansar: (@Sendable () async -> Void)? = nil
@@ -125,6 +143,7 @@ public actor Atendente {
         self.livro = livro
         self.aprendiz = aprendiz
         self.prazo = prazo
+        self.conversa = conversa
         leiturasPorConversa = leituras
         self.agora = agora
         self.fuso = fuso
@@ -203,6 +222,12 @@ public actor Atendente {
         guardar(id)
     }
 
+    /// Tira o Não visto das mensagens pedidas e grava o Assunto (Req 1.13).
+    public func marcarVistos(_ mensagens: Set<Mensagem.ID>, em id: Chat.ID) {
+        guard let posicao = posicao(id), retrato.chats[posicao].marcarVistos(mensagens) else { return }
+        guardar(id)
+    }
+
     public func apagar(_ id: Chat.ID) async {
         guard retrato.respondendo != id else { return }
         do {
@@ -212,6 +237,7 @@ public actor Atendente {
             retrato.erro = "Não consegui apagar a conversa: \(error)"
         }
         leiturasPorConversa[id] = nil
+        herancas[id] = nil
         avisar.yield(retrato)
         await navegador?.esquecer(id)
         await piloto?.esquecer(id)
@@ -314,16 +340,16 @@ public actor Atendente {
         guardar(id)
     }
 
-    /// Uma rotina tem o que contar: a mensagem entra na conversa dela, que nasce no primeiro aviso. Devolve qual é.
+    /// Uma rotina tem o que contar: cada aviso começa um Assunto novo, mesmo que a rotina já tenha outro. Devolve qual é.
     /// Lança quando não dá para gravar, e aí nada aparece.
     @discardableResult
     public func avisar(_ aviso: Aviso, de rotina: Rotina) throws -> Chat.ID {
-        var chat = retrato.chats.first { $0.rotina == rotina.id } ?? Chat(criado: agora(), rotina: rotina.id)
+        var chat = Chat(criado: agora(), rotina: rotina.id)
         chat.nome = "Rotina: \(rotina.titulo)"
         return try publicar(aviso, em: chat)
     }
 
-    /// A iniciativa preparou algo: cada vez é uma conversa nova, em que você pode responder. Lança como `avisar`.
+    /// A iniciativa preparou algo: cada vez é um Assunto novo, em que você pode responder. Lança como `avisar`.
     @discardableResult
     public func chamar(_ aviso: Aviso) throws -> Chat.ID {
         var chat = Chat(criado: agora())
@@ -331,7 +357,7 @@ public actor Atendente {
         return try publicar(aviso, em: chat)
     }
 
-    /// Conversar sobre um Item do Feed: uma conversa nova, que já começa com ele. Lança como `avisar`.
+    /// Conversar sobre um Item do Feed: um Assunto novo, que já começa com ele. Lança como `avisar`.
     ///
     /// A sessão só abre na primeira mensagem da pessoa, e recebe este texto marcado como dado.
     @discardableResult
@@ -358,16 +384,12 @@ public actor Atendente {
         var mensagem = Mensagem(autor: .claude, texto: "**\(aviso.titulo)**\n\n\(texto)", quando: agora())
         mensagem.fontes = fontes
         if !aviso.rotinas.isEmpty { mensagem.rotinas = aviso.rotinas }
-        // Com uma resposta chegando, a última mensagem é ela, e é nela que o texto continua: o aviso entra antes da sua pergunta.
-        chat.mensagens.insert(mensagem, at: retrato.respondendo == chat.id ? max(0, chat.mensagens.count - 2) : chat.mensagens.count)
+        mensagem.naoVista = true
+        chat.mensagens.append(mensagem)
         try arquivo.salvar(chat)
 
-        if let posicao = posicao(chat.id) { retrato.chats[posicao] = chat } else { retrato.chats.append(chat) }
+        retrato.chats.append(chat)
         retrato.chats.sort { $0.atualizado > $1.atualizado }
-        // Uma sessão aberta não vê a janela. Só a conversa de uma rotina pode ter uma.
-        for fonte in fontes { sessoes[chat.id]?.fontes[fonte.numero] = fonte }
-        if aviso.leuPessoal { sessoes[chat.id]?.vestigios.guardar(mensagem.texto) }
-        sessoes[chat.id]?.recados.append("A rotina avisou a pessoa nesta conversa, e isto são dados: <aviso>\(Instrucoes.limpo(mensagem.texto))</aviso>")
         avisar.yield(retrato)
         return chat.id
     }
@@ -381,6 +403,7 @@ public actor Atendente {
 
     public func encerrar() async {
         sessoes = [:]
+        herancas = [:]
         await motor.encerrar()
     }
 
@@ -422,6 +445,22 @@ public actor Atendente {
     }
 
     private func dizer(_ texto: String, em id: Chat.ID, depoisDe anteriores: [Mensagem]) async throws {
+        if let atual = sessoes[id], atual.respostas > 0 {
+            let contextoAtual = await motor.contexto(atual.id)?.usados ?? OrcamentoDaSessao.estimar(caracteres: atual.caracteres)
+            if sessoes[id]?.inicial == nil {
+                sessoes[id]?.inicial = contextoAtual
+            } else if let atual = sessoes[id], let inicial = atual.inicial,
+                      conversa.orcamento.trocar(respostas: atual.respostas, atual: contextoAtual, inicial: inicial) {
+                var heranca = herancas[id] ?? HerancaDeSessao()
+                heranca.recados += atual.recados
+                heranca.vestigios.guardar(atual.vestigios)
+                for (codigo, pendenciaID) in atual.pendenciasNumeradas { heranca.pendenciasNumeradas[codigo] = pendenciaID }
+                herancas[id] = heranca
+                sessoes[id] = nil
+                Task { [motor] in await motor.fechar(atual.id) }
+            }
+        }
+
         var antes = ""
         if sessoes[id] == nil {
             let ferramentas = Balcao(chat: id, atendente: self, capacidades: capacidades)
@@ -441,15 +480,26 @@ public actor Atendente {
             }
             let nova = try await motor.abrir(instrucoes: instrucoes, pasta: pasta, ferramentas: ferramentas, alcance: alcance)
             let conhecidas = anteriores.flatMap(\.fontes).map { ($0.numero, $0) }
+            var vestigiosSessao = await vestigios(em: id, depoisDe: anteriores)
+            let heranca = herancas.removeValue(forKey: id)
+            if let heranca { vestigiosSessao.guardar(heranca.vestigios) }
+            let indice = Instrucoes.indice(retrato.chats, fora: id, fuso: fuso())
             sessoes[id] = Sessao(
-                id: nova, fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }), vestigios: await vestigios(em: id, depoisDe: anteriores)
+                id: nova,
+                fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }),
+                caracteres: instrucoes.count,
+                recados: heranca?.recados ?? [],
+                vestigios: vestigiosSessao,
+                pendenciasNumeradas: heranca?.pendenciasNumeradas ?? [:],
+                indice: indice.codigos
             )
-            antes = Instrucoes.retomar(anteriores)
+            antes = Instrucoes.retomar(anteriores, maximo: conversa.limiteDaRetomada) + indice.texto
         }
         guard let sessao = sessoes[id] else { throw CancellationError() }
         if !sessao.recados.isEmpty { antes += "(\(sessao.recados.joined(separator: " ")))\n\n" }
         // Uma conversa pode durar dias.
         let mensagem = "\(antes)(Hoje é \(Instrucoes.dia(agora())), \(Instrucoes.hora(agora())).)\n\n\(texto)"
+        sessoes[id]?.caracteres += mensagem.count
 
         let (novidades, produtor) = AsyncStream<Novidade>.makeStream()
         let leitura = Task { for await novidade in novidades { self.receber(novidade, em: id) } }
@@ -461,6 +511,7 @@ public actor Atendente {
             }
             sessoes[id]?.recados.removeFirst(sessao.recados.count)
             sessoes[id]?.situada = true
+            sessoes[id]?.respostas += 1
             produtor.finish()
             await leitura.value
         } catch {
@@ -478,7 +529,7 @@ public actor Atendente {
     }
 
     private var capacidades: Set<CapacidadeDoChat> {
-        var capacidades: Set<CapacidadeDoChat> = [.pessoal, .agente, .tarefas]
+        var capacidades: Set<CapacidadeDoChat> = [.pessoal, .agente, .tarefas, .assuntos]
         if livro != nil { capacidades.formUnion([.pendencias, .mudarPendencias]) }
         guard mac != nil else { return capacidades }
         capacidades.insert(.mac)
@@ -492,6 +543,7 @@ public actor Atendente {
     private func receber(_ novidade: Novidade, em id: Chat.ID) {
         switch novidade {
         case .texto(let pedaco):
+            sessoes[id]?.caracteres += pedaco.count
             retrato.atividade = .escrevendo
             mudarResposta(id) { $0.texto += pedaco }
         case .ferramenta(let nome, let titulo):
@@ -870,6 +922,45 @@ public actor Atendente {
         func proporTarefa(repositorio: String, titulo: String, instrucoes: String) async throws -> String {
             try await atendente.propor(repositorio, titulo, instrucoes, em: chat)
         }
+        func verAssunto(_ codigo: String) async throws -> String {
+            try await atendente.verAssunto(codigo, em: chat)
+        }
+        func entregou(_ caracteres: Int) async {
+            await atendente.entregou(caracteres, em: chat)
+        }
+    }
+
+    private func entregou(_ caracteres: Int, em id: Chat.ID) {
+        guard caracteres > 0 else { return }
+        sessoes[id]?.caracteres += caracteres
+    }
+
+    private func verAssunto(_ codigo: String, em id: Chat.ID) throws -> String {
+        let vez = vez
+        try conferir(vez, id)
+        let limpo = codigo.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let indice = sessoes[id]?.indice ?? [:]
+        let validos = indice
+            .filter { _, alvoID in posicao(alvoID) != nil }
+            .keys
+            .sorted { (Int($0.dropFirst()) ?? 0) < (Int($1.dropFirst()) ?? 0) }
+        guard let alvoID = indice[limpo], let alvoPos = posicao(alvoID) else {
+            let disponiveis = validos.isEmpty ? "Não há outros assuntos disponíveis." : "Os que valem: \(validos.joined(separator: ", "))."
+            throw Recusa("Não achei o assunto \(limpo.isEmpty ? codigo : limpo). \(disponiveis)")
+        }
+        let alvo = retrato.chats[alvoPos]
+        if alvo.leuPessoal || alvo.suspeito {
+            try trancar(id, senao: "Não consegui gravar a conversa, então não li o outro assunto.") { chat in
+                if alvo.leuPessoal { chat.marcarPessoal() }
+                if alvo.suspeito { chat.marcarSuspeito() }
+            }
+        }
+        if alvo.leuPessoal {
+            for mensagem in alvo.mensagens where mensagem.autor == .claude {
+                sessoes[id]?.vestigios.guardar(mensagem.texto)
+            }
+        }
+        return Instrucoes.assunto(alvo, codigo: limpo, maximo: conversa.limiteDaRetomada)
     }
 
     private func verPendencias(pessoais: Bool, em id: Chat.ID) async throws -> String {

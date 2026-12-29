@@ -122,6 +122,19 @@ public struct Configuracao: Sendable {
         }
     }
 
+    /// Ajustes opcionais da Conversa central.
+    public struct AjustesDaConversaNoArquivo: Codable, Hashable, Sendable {
+        public var novoAssuntoEmMinutos: Int?
+        public var caracteresAoRetomar: Int?
+        public var tokensPorSessao: Int?
+
+        public init(novoAssuntoEmMinutos: Int? = nil, caracteresAoRetomar: Int? = nil, tokensPorSessao: Int? = nil) {
+            self.novoAssuntoEmMinutos = novoAssuntoEmMinutos
+            self.caracteresAoRetomar = caracteresAoRetomar
+            self.tokensPorSessao = tokensPorSessao
+        }
+    }
+
     public var repositorios: [Repositorio] = []
     /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
     public var adaptador: Adaptador?
@@ -140,6 +153,8 @@ public struct Configuracao: Sendable {
     public var personalidade: AjustesDaPersonalidade?
     /// Sem este bloco, um e-mail sem resposta vira seguimento depois de 3 dias úteis.
     public var pendencias: AjustesDePendencias?
+    /// Ajustes da Conversa central (tempo para novo assunto, retomada e teto da sessão).
+    public var conversa: AjustesDaConversaNoArquivo?
     /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
     var executavelDoCodex: String?
 
@@ -415,6 +430,14 @@ public struct Configuracao: Sendable {
 
     public var seguimentoEmDias: Int { max(1, pendencias?.seguimentoEmDias ?? 3) }
 
+    public var ajustesDaConversa: AjustesDaConversa {
+        AjustesDaConversa(
+            novoAssuntoEmMinutos: conversa?.novoAssuntoEmMinutos,
+            caracteresAoRetomar: conversa?.caracteresAoRetomar,
+            tokensPorSessao: conversa?.tokensPorSessao
+        )
+    }
+
     /// Nulo quando falta o `acessoAoMac`. Lança quando um cron dos Momentos no `config.json` é inválido.
     public func ajustesDosMomentos() throws -> AjustesDosMomentos? {
         guard let assistente, sandbox else { return nil }
@@ -479,7 +502,7 @@ public struct Configuracao: Sendable {
 extension Configuracao: Decodable {
     private enum CodingKeys: String, CodingKey {
         case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente,
-             personalidade, pendencias
+             personalidade, pendencias, conversa
     }
 
     /// O que faltar no arquivo fica como veio de fábrica.
@@ -498,6 +521,7 @@ extension Configuracao: Decodable {
         conhecimento = try campos.decodeIfPresent(AjustesDoConhecimento.self, forKey: .conhecimento)
         personalidade = try campos.decodeIfPresent(AjustesDaPersonalidade.self, forKey: .personalidade)
         pendencias = try campos.decodeIfPresent(AjustesDePendencias.self, forKey: .pendencias)
+        conversa = try campos.decodeIfPresent(AjustesDaConversaNoArquivo.self, forKey: .conversa)
         let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
         executavelDoCodex = equipe?.codex
         subagentes = equipe?.ligado == false ? nil : equipe

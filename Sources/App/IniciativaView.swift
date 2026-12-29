@@ -157,7 +157,7 @@ struct IniciativaView: View {
             Spacer()
             if painel.conversas.retrato.chats.contains(where: { $0.id == chamada.conversa }) {
                 Button("Abrir") {
-                    painel.conversas.escolhida = chamada.conversa
+                    painel.conversas.responder(chamada.conversa)
                     abrirJanela(id: Janela.principal)
                 }
             }

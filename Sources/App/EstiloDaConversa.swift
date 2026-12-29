@@ -1,6 +1,20 @@
 #if os(macOS)
 import SwiftUI
 
+struct SugestaoDaConversa: Identifiable {
+    let icone: String
+    let cor: Color
+    let texto: String
+
+    var id: String { texto }
+
+    static let todas: [SugestaoDaConversa] = [
+        SugestaoDaConversa(icone: "calendar", cor: .indigo, texto: "Como está minha agenda hoje?"),
+        SugestaoDaConversa(icone: "envelope", cor: .teal, texto: "Quais e-mails precisam de resposta?"),
+        SugestaoDaConversa(icone: "checklist", cor: .orange, texto: "Organize minhas pendências por prioridade."),
+    ]
+}
+
 struct MarcaDaConversa: View {
     var tamanho: CGFloat = 26
 
@@ -26,11 +40,10 @@ struct InicioDaConversa: View {
                     .font(.system(.largeTitle, design: .rounded, weight: .semibold))
                     .multilineTextAlignment(.center)
                 VStack(spacing: 0) {
-                    sugestao("calendar", .indigo, "Como está minha agenda hoje?")
-                    Divider().padding(.leading, 46)
-                    sugestao("envelope", .teal, "Quais e-mails precisam de resposta?")
-                    Divider().padding(.leading, 46)
-                    sugestao("checklist", .orange, "Organize minhas pendências por prioridade.")
+                    ForEach(Array(SugestaoDaConversa.todas.enumerated()), id: \.element.id) { indice, item in
+                        if indice > 0 { Divider().padding(.leading, 46) }
+                        sugestao(item)
+                    }
                 }
                 .background(.background, in: .rect(cornerRadius: 16))
                 .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary) }
@@ -45,11 +58,11 @@ struct InicioDaConversa: View {
         .defaultScrollAnchor(.center, for: .alignment)
     }
 
-    private func sugestao(_ icone: String, _ cor: Color, _ texto: String) -> some View {
-        Button { sugerir(texto) } label: {
+    private func sugestao(_ item: SugestaoDaConversa) -> some View {
+        Button { sugerir(item.texto) } label: {
             HStack(spacing: 10) {
-                Image(systemName: icone).foregroundStyle(cor).frame(width: 22)
-                Text(texto).multilineTextAlignment(.leading)
+                Image(systemName: item.icone).foregroundStyle(item.cor).frame(width: 22)
+                Text(item.texto).multilineTextAlignment(.leading)
                 Spacer()
                 Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(.secondary)
             }
@@ -58,6 +71,33 @@ struct InicioDaConversa: View {
         }
         .buttonStyle(.plain)
         .help("Inserir no rascunho")
+    }
+}
+
+/// Fileira compacta das Sugestões, exibida acima do campo quando o Destino é Novo assunto e o campo está vazio.
+struct SugestoesCompactas: View {
+    let sugerir: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(SugestaoDaConversa.todas) { item in
+                    Button { sugerir(item.texto) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.icone).foregroundStyle(item.cor)
+                            Text(item.texto).lineLimit(1)
+                        }
+                        .font(.callout)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.background, in: Capsule())
+                        .overlay { Capsule().strokeBorder(.quaternary) }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Inserir no rascunho")
+                }
+            }
+        }
     }
 }
 

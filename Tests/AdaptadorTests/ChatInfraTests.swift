@@ -8,6 +8,7 @@ import Testing
 @Suite struct ChatInfraTests {
     private final class Ferramentas: FerramentasDoChat {
         let chamadas = Mutex<[String]>([])
+        let entregues = Mutex<[Int]>([])
         private func anotar(_ chamada: String) -> String {
             chamadas.withLock { $0.append(chamada) }
             return "ok"
@@ -38,6 +39,8 @@ import Testing
             anotar("mudar \(pedido.acao.rawValue)|\(pedido.id ?? "-")|\(pedido.tipo?.rawValue ?? "-")|\(pedido.titulo ?? "-")|\(pedido.pessoas.joined(separator: ","))|\(pedido.prazo == nil ? "-" : "prazo")|\(pedido.ate == nil ? "-" : "ate")")
         }
         func nadaNovo(_ motivo: String) async throws -> String { anotar("nada \(motivo)") }
+        func verAssunto(_ codigo: String) async throws -> String { anotar("ver_assunto \(codigo)") }
+        func entregou(_ caracteres: Int) async { entregues.withLock { $0.append(caracteres) } }
     }
 
     private func comPasta(_ corpo: (URL) throws -> Void) throws {
@@ -204,5 +207,85 @@ import Testing
         let resp = await ServidorDoChat(ferramentas: soLeitura).responder("tools/call", ["name": "mudar_pendencia", "arguments": ["acao": "abrir", "titulo": "x"]])
         let falhou = resp["result"]["isError"] == .logico(true) || resp["error"]["code"].comoNumero != nil
         #expect(falhou && soLeitura.chamadas.withLock { $0.isEmpty })
+    }
+
+    @Test func verAssuntoSoApareceComAssuntosEEntregouContaOTexto() async {
+        let sem = Ferramentas([.pessoal, .agente, .tarefas])
+        let servidorSem = ServidorDoChat(ferramentas: sem)
+        #expect(!servidorSem.oferecidas.compactMap { $0["name"].comoTexto }.contains("ver_assunto"))
+        let desconhecida = await servidorSem.chamar("ver_assunto", ["codigo": "A1"])
+        #expect(desconhecida["error"]["code"].comoNumero == -32602)
+        #expect(sem.chamadas.withLock { $0.isEmpty } && sem.entregues.withLock { $0.isEmpty })
+
+        let com = Ferramentas([.assuntos])
+        let servidorCom = ServidorDoChat(ferramentas: com)
+        let decl = servidorCom.oferecidas.first { $0["name"].comoTexto == "ver_assunto" }
+        #expect(decl != nil)
+        #expect(decl?["inputSchema"]["required"].comoLista.compactMap(\.comoTexto) == ["codigo"])
+
+        let vazio = await servidorCom.responder("tools/call", ["name": "ver_assunto", "arguments": ["codigo": "  "]])
+        #expect(vazio["result"]["isError"] == .logico(true))
+        let ok = await servidorCom.responder("tools/call", ["name": "ver_assunto", "arguments": ["codigo": " A2 "]])
+        #expect(ok["result"]["isError"] == .logico(false))
+        #expect(com.chamadas.withLock { $0 } == ["ver_assunto A2"])
+        // `entregou` foi chamado com o tamanho de cada resposta de ferramenta.
+        #expect(com.entregues.withLock { $0.last } == "ok".count)
+        #expect(com.entregues.withLock { $0.count } == 2)
+    }
+
+    @Test func usageUpdateGuardaUsadosETamanhoEIgnoraSemNumero() {
+        #expect(MotorACP.uso(de: ["used": 42_000, "size": 200_000]) == UsoDoContexto(usados: 42_000, tamanho: 200_000))
+        #expect(MotorACP.uso(de: ["used": 1_500]) == UsoDoContexto(usados: 1_500, tamanho: nil))
+        #expect(MotorACP.uso(de: ["size": 200_000]) == nil)
+        #expect(MotorACP.uso(de: ["used": "muitos"]) == nil)
+        #expect(MotorACP.uso(de: ["used": -10]) == nil)
+    }
+
+    @Test func atendenteAbreConversasGuardadasSemRegravarOsBytes() async throws {
+        struct MotorInerte: MotorDeConversa {
+            func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat, alcance: Alcance?) async throws -> String { "s" }
+            func dizer(_ texto: String, em sessao: String, aoReceber: @escaping @Sendable (Novidade) -> Void) async throws {}
+            func fechar(_ sessao: String) async {}
+            func encerrar() async {}
+        }
+        struct BuscadorInerte: Buscador {
+            func buscar(_ pergunta: String, filtro: Filtro, limite: Int) async throws -> [Achado] { [] }
+        }
+
+        try await comPastaAsync { pasta in
+            let arquivo = ChatsEmArquivo(pasta: pasta)
+            var c1 = Chat(id: UUID(), criado: Date(timeIntervalSince1970: 1_000))
+            c1.mensagens = [Mensagem(autor: .voce, texto: "Conversa antiga 1", quando: Date(timeIntervalSince1970: 1_000))]
+            var c2 = Chat(id: UUID(), criado: Date(timeIntervalSince1970: 2_000))
+            c2.nome = "Resumo antigo"
+            c2.marcarPessoal()
+            c2.mensagens = [Mensagem(autor: .claude, texto: "Aviso antigo", quando: Date(timeIntervalSince1970: 2_000))]
+            try arquivo.salvar(c1)
+            try arquivo.salvar(c2)
+
+            let caminho1 = pasta.appendingPathComponent("\(c1.id.uuidString).json")
+            let caminho2 = pasta.appendingPathComponent("\(c2.id.uuidString).json")
+            let bytesAntes1 = try Data(contentsOf: caminho1)
+            let bytesAntes2 = try Data(contentsOf: caminho2)
+
+            let atendente = Atendente(
+                motor: MotorInerte(),
+                consultas: Consultas(buscador: BuscadorInerte(), estadoDoAgente: { Estado() }),
+                arquivo: arquivo,
+                repositorios: [],
+                pasta: pasta,
+                criarTarefa: { _ in }
+            )
+            let abertas = await atendente.conversas()
+            #expect(Set(abertas.map(\.id)) == [c1.id, c2.id])
+            #expect(try Data(contentsOf: caminho1) == bytesAntes1)
+            #expect(try Data(contentsOf: caminho2) == bytesAntes2)
+        }
+    }
+
+    private func comPastaAsync(_ corpo: (URL) async throws -> Void) async throws {
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("chats-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        try await corpo(pasta)
     }
 }

@@ -14,6 +14,7 @@ struct ServidorDoChat: ServidorEmbutido {
         .navegador: [visivel(navegar), visivel(verPagina), visivel(agirNaPagina), visivel(usarLogin), visivel(pedirControle)],
         .rotinas: [visivel(criarRotina)], .pendencias: [visivel(verPendencias)], .mudarPendencias: [visivel(mudarPendencia)],
         .avisos: [visivel(avisar), visivel(nadaNovo)], .agenda: ferramentasDaAgenda, .feed: [visivel(publicarNoFeed), visivel(nadaNovo)],
+        .assuntos: [visivel(verAssunto)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -24,6 +25,14 @@ struct ServidorDoChat: ServidorEmbutido {
     }
 
     func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
+        let resposta = await executar(ferramenta, argumentos)
+        if let texto = resposta["result"]["content"].comoLista.first?["text"].comoTexto {
+            await ferramentas.entregou(texto.count)
+        }
+        return resposta
+    }
+
+    private func executar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
         func campo(_ nome: String) -> String { (argumentos[nome].comoTexto ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         // O modelo pode mandar qualquer número, e converter um absurdo para inteiro encerraria o app.
         let limite = argumentos["limite"].comoNumero.map { Int(min(10, max(1, $0))) }
@@ -159,6 +168,10 @@ struct ServidorDoChat: ServidorEmbutido {
                     tipo: campo("tipo"), titulo: campo("titulo"), resumo: campo("resumo"), porque: campo("porque"), temas: temas, link: campo("link"),
                     preco: preco.isEmpty ? nil : preco
                 )))
+            case "ver_assunto":
+                let codigo = campo("codigo")
+                guard !codigo.isEmpty else { return Self.texto("Faltou o `codigo` (A1…) do assunto.", erro: true) }
+                return Self.texto(try await ferramentas.verAssunto(codigo))
             case _ where Self.nomesDaAgenda.contains(ferramenta):
                 return try await chamarAgenda(ferramenta, argumentos)
             default:
@@ -547,5 +560,21 @@ struct ServidorDoChat: ServidorEmbutido {
             "properties": ["motivo": ["type": "string", "maxLength": .numero(Double(Piloto.maximoDoMotivoDoControle))]],
             "required": ["motivo"],
         ],
+    ]
+
+    private static let verAssunto: JSON = [
+        "name": "ver_assunto",
+        "description": """
+            Lê as mensagens de outro assunto da conversa pelo código que aparece no bloco `<assuntos>`. Use só quando a pessoa se \
+            referir a ele. Um assunto com "(marcado)" leu dados pessoais ou um texto suspeito, e lê-lo marca este assunto também.
+            """,
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "codigo": ["type": "string", "description": "o código do assunto, como A2, que aparece em <assuntos>"],
+            ],
+            "required": ["codigo"],
+        ],
+        "annotations": ["readOnlyHint": true],
     ]
 }

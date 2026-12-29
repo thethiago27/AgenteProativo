@@ -13,6 +13,8 @@ public struct Vestigios: Sendable {
 
     public mutating func guardar(_ texto: String) { janelas.formUnion(Self.janelas(de: texto)) }
 
+    public mutating func guardar(_ outro: Vestigios) { janelas.formUnion(outro.janelas) }
+
     /// Os tópicos pessoais do MEMORIA.md. Fica de fora a parte de trabalho, que também está no índice.
     public mutating func guardar(_ memoria: DocumentoMarkdown) {
         for topico in memoria.todosOsTopicos where !ModeloInicial.ehSecaoDeTrabalho(topico.secao) { guardar(topico.texto) }
