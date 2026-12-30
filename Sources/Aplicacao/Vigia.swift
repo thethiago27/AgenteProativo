@@ -49,13 +49,15 @@ public actor Vigia {
     private let aoDesfechoDePR: @Sendable (EstadoDoPR) async -> Void
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
     private var conferindo = false
 
     public init(
         livro: Livro, fontes: FontesDoVigia, seguimentoEmDias: Int = 3,
         aoDesfechoDePR: @escaping @Sendable (EstadoDoPR) async -> Void = { _ in },
         agora: @escaping @Sendable () -> Date = { .now },
-        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.livro = livro
         self.fontes = fontes
@@ -63,6 +65,7 @@ public actor Vigia {
         self.aoDesfechoDePR = aoDesfechoDePR
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
     }
 
     /// Confere e-mails, agenda e GitHub. Não faz nada se já há conferência rodando ou se Acompanhar pendências está desligado.
@@ -71,6 +74,34 @@ public actor Vigia {
         guard !conferindo else { return BalancoDoVigia() }
         conferindo = true
         defer { conferindo = false }
+
+        let inicio = agora()
+        let rastro = Rastro(origem: .vigia)
+        let balanco = await ContextoDaTrilha.$rastro.withValue(rastro) {
+            await conferirFontes()
+        }
+        let duracao = max(0, agora().timeIntervalSince(inicio))
+        var campos: [String: String] = [
+            "conferiu": balanco.conferiu ? "sim" : "nao",
+            "abertas": "\(balanco.abertas)",
+            "fechadas": "\(balanco.fechadas)",
+            "descartadas": "\(balanco.descartadas)",
+        ]
+        if !balanco.falhas.isEmpty {
+            campos["falhas"] = balanco.falhas.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "; ")
+        }
+        anotador?.anotar(
+            .trabalhoFim,
+            balanco.conferiu ? "Vigia: \(balanco.abertas) aberta(s), \(balanco.fechadas) fechada(s)" : "Vigia: não conferiu",
+            campos: campos,
+            duracao: duracao,
+            falhou: !balanco.falhas.isEmpty,
+            rastro: rastro
+        )
+        return balanco
+    }
+
+    private func conferirFontes() async -> BalancoDoVigia {
 
         let atual: Pendencias
         do {

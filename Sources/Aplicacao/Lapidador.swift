@@ -30,6 +30,7 @@ public actor Lapidador {
     private let habilitado: @Sendable () -> Bool
     private let intervaloEmHoras: @Sendable () -> Int
     private let agora: @Sendable () -> Date
+    private let anotador: (any Anotador)?
 
     private var fila: Task<Void, Never>?
 
@@ -38,7 +39,8 @@ public actor Lapidador {
         conversas: @escaping @Sendable () async -> [Chat],
         habilitado: @escaping @Sendable () -> Bool = { true },
         intervaloEmHoras: @escaping @Sendable () -> Int = { 24 },
-        agora: @escaping @Sendable () -> Date = { .now }
+        agora: @escaping @Sendable () -> Date = { .now },
+        anotador: (any Anotador)? = nil
     ) {
         self.motor = motor
         self.personalidade = personalidade
@@ -48,6 +50,7 @@ public actor Lapidador {
         self.habilitado = habilitado
         self.intervaloEmHoras = intervaloEmHoras
         self.agora = agora
+        self.anotador = anotador
     }
 
     @discardableResult
@@ -56,7 +59,34 @@ public actor Lapidador {
         let (stream, continuar) = AsyncStream<ResultadoDaRevisao>.makeStream()
         let atual = Task {
             await anterior?.value
-            let resultado = await self.executarUmaRevisao()
+            let inicio = self.agora()
+            let rastro = Rastro(origem: .lapidador)
+            let resultado = await ContextoDaTrilha.$rastro.withValue(rastro) {
+                await self.executarUmaRevisao()
+            }
+            let duracao = max(0, self.agora().timeIntervalSince(inicio))
+            var campos: [String: String] = ["sugestoes": "0"]
+            let desc: String
+            var falhou = false
+            switch resultado {
+            case .desligado:
+                campos["resultado"] = "desligado"; desc = "Lapidador desligado"
+            case .cedoDemais:
+                campos["resultado"] = "nadaAMudar"; campos["motivo"] = "cedo demais"; desc = "Lapidador: cedo demais"
+            case .semConversasNovas:
+                campos["resultado"] = "nadaAMudar"; campos["motivo"] = "sem conversas novas"; desc = "Lapidador: sem conversas novas"
+            case .adiadaPeloPlano:
+                campos["resultado"] = "adiadoPeloPlano"; desc = "Lapidador: adiado pelo plano"
+            case .falhou(let motivo):
+                campos["resultado"] = "falhou"; campos["motivo"] = motivo; falhou = true; desc = "Lapidador falhou"
+            case .semMudancas:
+                campos["resultado"] = "nadaAMudar"; campos["mudancas"] = "0"; desc = "Lapidador: nada a mudar"
+            case .descartadaPorTamanho:
+                campos["resultado"] = "nadaAMudar"; campos["motivo"] = "descartada por tamanho"; desc = "Lapidador: descartada por tamanho"
+            case .aplicada(_, let mudancas):
+                campos["resultado"] = "mudou"; campos["mudancas"] = "\(mudancas)"; desc = "Lapidador: \(mudancas) mudança(s)"
+            }
+            self.anotador?.anotar(.trabalhoFim, desc, campos: campos, duracao: duracao, falhou: falhou, rastro: rastro)
             continuar.yield(resultado)
             continuar.finish()
         }

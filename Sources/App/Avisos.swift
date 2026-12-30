@@ -1,4 +1,5 @@
 #if os(macOS)
+import Aplicacao
 import AppKit
 import Dominio
 import UserNotifications
@@ -7,6 +8,7 @@ import UserNotifications
 @MainActor
 struct Avisos {
     private let central: UNUserNotificationCenter?
+    private let anotador: (any Anotador)?
     /// A central não segura quem a atende.
     private let entrega = Entrega()
     fileprivate nonisolated static let lembrete = "lembrete"
@@ -52,7 +54,8 @@ struct Avisos {
         }
     }
 
-    init() {
+    init(anotador: (any Anotador)? = nil) {
+        self.anotador = anotador
         central = Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
         central?.delegate = entrega
         let abrir = UNNotificationAction(identifier: "abrir", title: "Abrir", options: .foreground)
@@ -123,9 +126,21 @@ struct Avisos {
         conteudo.categoryIdentifier = categoria
         conteudo.userInfo = dados
         let pedido = UNNotificationRequest(identifier: identificador, content: conteudo, trigger: nil)
-        return await withCheckedContinuation { continuacao in
+        let entregue = await withCheckedContinuation { continuacao in
             central.add(pedido) { @Sendable erro in continuacao.resume(returning: erro == nil) }
         }
+        anotador?.anotar(
+            .notificacao,
+            "Notificação (\(categoria)): \(titulo)",
+            campos: [
+                "titulo": titulo,
+                "categoria": categoria,
+                "entregue": entregue ? "sim" : "nao",
+            ],
+            falhou: !entregue,
+            conteudo: { ["texto": texto] }
+        )
+        return entregue
     }
 
     func enviar(titulo: String, texto: String) {
@@ -133,6 +148,12 @@ struct Avisos {
         conteudo.title = titulo
         conteudo.body = texto
         central?.add(UNNotificationRequest(identifier: UUID().uuidString, content: conteudo, trigger: nil))
+        anotador?.anotar(
+            .notificacao,
+            "Notificação (agente): \(titulo)",
+            campos: ["titulo": titulo, "categoria": "agente"],
+            conteudo: { ["texto": texto] }
+        )
     }
 }
 #endif

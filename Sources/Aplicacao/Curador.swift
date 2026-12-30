@@ -16,6 +16,7 @@ public actor Curador {
     private let ajustes: AjustesDoFeed
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
 
     /// Só na memória: ao reabrir o app, não custa conferir o plano de novo.
     private var adiadaAte: Date?
@@ -29,13 +30,15 @@ public actor Curador {
     /// `preparador` traz a memória, a personalidade e a internet, com as travas de sempre.
     public init(
         mural: Mural, preparador: Preparador, ajustes: AjustesDoFeed = AjustesDoFeed(), agora: @escaping @Sendable () -> Date = { .now },
-        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.mural = mural
         self.preparador = preparador
         self.ajustes = ajustes
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
         (andamento, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -80,11 +83,28 @@ public actor Curador {
         let contexto = ContextoDaCuradoria(feed, interesses: interesses, itensPorVez: ajustes.itensPorVez, agora: instante)
         avisar.yield(true)
         defer { avisar.yield(false) }
+        let rastro = Rastro(origem: .feed)
         // O app está fechando: a ocorrência e o pedido ficam para quando ele voltar, e os Itens se perdem.
-        guard let colheita = try? await preparador.curar(
-            TriagemDoFeed.Contexto(feed, interesses: interesses, itensPorVez: ajustes.itensPorVez, agora: instante),
-            Instrucoes.pedido(contexto, em: instante, fuso: fuso), agora: agora, instrucoes: { Instrucoes.daCuradoria(perfil: $0, alma: $1, pesquisa: $2) }
-        ) else { return false }
+        guard let colheita = await ContextoDaTrilha.$rastro.withValue(rastro, operation: {
+            try? await preparador.curar(
+                TriagemDoFeed.Contexto(feed, interesses: interesses, itensPorVez: ajustes.itensPorVez, agora: instante),
+                Instrucoes.pedido(contexto, em: instante, fuso: fuso), agora: agora, anotador: anotador,
+                instrucoes: { Instrucoes.daCuradoria(perfil: $0, alma: $1, pesquisa: $2) }
+            )
+        }) else { return false }
+
+        let duracao = max(0, agora().timeIntervalSince(instante))
+        anotador?.anotar(
+            .trabalhoFim,
+            "Curadoria do Feed: \(colheita.itens.count) entrou(ram), \(colheita.recusados) recusado(s)",
+            campos: [
+                "entraram": "\(colheita.itens.count)",
+                "recusados": "\(colheita.recusados)",
+            ],
+            duracao: duracao,
+            falhou: colheita.falha != nil && colheita.itens.isEmpty,
+            rastro: rastro
+        )
 
         guard colheita.itens.isEmpty else {
             await guardar(colheita, ocorrencia, entregar)

@@ -114,6 +114,7 @@ public actor Consolidador {
     private let habilitado: @Sendable () -> Bool
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
 
     private var fila: Task<Void, Never>?
 
@@ -128,7 +129,8 @@ public actor Consolidador {
         projetosConhecidos: (@Sendable () async -> [Repositorio])? = nil,
         habilitado: @escaping @Sendable () -> Bool = { true },
         agora: @escaping @Sendable () -> Date = { .now },
-        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.motor = motor
         self.caderno = caderno
@@ -144,6 +146,7 @@ public actor Consolidador {
         self.habilitado = habilitado
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
     }
 
     /// Roda uma Passada sobre as conversas com mensagens novas. Se já há uma rodando, espera ela terminar antes de começar.
@@ -153,7 +156,30 @@ public actor Consolidador {
         let (stream, continuar) = AsyncStream<ResultadoDaPassada>.makeStream()
         let atual = Task {
             await anterior?.value
-            let resultado = await self.executarUmaPassada()
+            let inicio = self.agora()
+            let rastro = Rastro(origem: .consolidador)
+            let (resultado, sugestoes) = await ContextoDaTrilha.$rastro.withValue(rastro) {
+                await self.executarUmaPassada()
+            }
+            let duracao = max(0, self.agora().timeIntervalSince(inicio))
+            var campos: [String: String] = ["sugestoes": "\(sugestoes)"]
+            let desc: String
+            var falhou = false
+            switch resultado {
+            case .desligado:
+                campos["resultado"] = "desligado"; desc = "Consolidador desligado"
+            case .nadaPendente:
+                campos["resultado"] = "nadaAMudar"; desc = "Consolidador: nada a mudar"
+            case .adiadoPeloPlano:
+                campos["resultado"] = "adiadoPeloPlano"; desc = "Consolidador: adiado pelo plano"
+            case .falhou(let motivo):
+                campos["resultado"] = "falhou"; campos["motivo"] = motivo; falhou = true; desc = "Consolidador falhou"
+            case .concluida(let mudancas, _):
+                campos["resultado"] = (mudancas > 0 || sugestoes > 0) ? "mudou" : "nadaAMudar"
+                campos["mudancas"] = "\(mudancas)"
+                desc = "Consolidador: \(mudancas) mudança(s), \(sugestoes) sugestão(ões)"
+            }
+            self.anotador?.anotar(.trabalhoFim, desc, campos: campos, duracao: duracao, falhou: falhou, rastro: rastro)
             continuar.yield(resultado)
             continuar.finish()
         }
@@ -162,23 +188,23 @@ public actor Consolidador {
         return .nadaPendente
     }
 
-    private func executarUmaPassada() async -> ResultadoDaPassada {
-        guard habilitado() else { return .desligado }
+    private func executarUmaPassada() async -> (ResultadoDaPassada, Int) {
+        guard habilitado() else { return (.desligado, 0) }
         var estado: EstadoDoConsolidador
         do {
             estado = try arquivo.carregar()
         } catch {
-            return .falhou("Não consegui ler consolidador.json: \(error)")
+            return (.falhou("Não consegui ler consolidador.json: \(error)"), 0)
         }
 
         let pendentes = await coletarPendentes(estado: estado)
-        guard !pendentes.isEmpty else { return .nadaPendente }
+        guard !pendentes.isEmpty else { return (.nadaPendente, 0) }
 
         let memoria: DocumentoMarkdown
         do {
             memoria = try await caderno.atual()
         } catch {
-            return .falhou("Não consegui ler MEMORIA.md: \(error)")
+            return (.falhou("Não consegui ler MEMORIA.md: \(error)"), 0)
         }
 
         let instante = agora()
@@ -200,18 +226,18 @@ public actor Consolidador {
             let tarefa = Tarefa(instrucoes: prompt, pasta: pasta, ferramentas: [], guardarSessao: false)
             bruto = try await motor.executar(tarefa) { _ in false }
         } catch ErroDoMotor.limiteDoPlano {
-            return .adiadoPeloPlano
+            return (.adiadoPeloPlano, 0)
         } catch is CancellationError {
-            return .falhou("Interrompida.")
+            return (.falhou("Interrompida."), 0)
         } catch {
-            return registrarFalha("\(error)", pendentes: pendentes, estado: &estado)
+            return (registrarFalha("\(error)", pendentes: pendentes, estado: &estado), 0)
         }
 
         let resposta: Resposta
         do {
             resposta = try JSONDoClaude.decodificar(Resposta.self, de: bruto)
         } catch {
-            return registrarFalha("\(error)", pendentes: pendentes, estado: &estado)
+            return (registrarFalha("\(error)", pendentes: pendentes, estado: &estado), 0)
         }
 
         let ids = pendentes.map(\.chat.id)
@@ -226,7 +252,7 @@ public actor Consolidador {
         do {
             resultadoMemoria = try await caderno.aplicar(validasMemoria, de: .consolidador, conversas: ids)
         } catch {
-            return .falhou("Não consegui gravar MEMORIA.md: \(error)")
+            return (.falhou("Não consegui gravar MEMORIA.md: \(error)"), 0)
         }
 
         var falhasParciais: [String] = []
@@ -294,7 +320,7 @@ public actor Consolidador {
         estado.ultimaFalha = falhasParciais.isEmpty ? nil : falhasParciais.joined(separator: " · ")
         try? arquivo.salvar(estado)
         if !usadas.isEmpty { await descartarLeituras(usadas) }
-        return .concluida(mudancas: resultadoMemoria.aplicadas.count, conversas: ids)
+        return (.concluida(mudancas: resultadoMemoria.aplicadas.count, conversas: ids), resultadoMemoria.sugestoes)
     }
 
     private func prepararPendencias(fuso: TimeZone) async -> (linhas: [String], codigos: [String: Pendencia.ID]) {

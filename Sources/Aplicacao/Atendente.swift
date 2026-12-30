@@ -116,6 +116,7 @@ public actor Atendente {
     private let fuso: @Sendable () -> TimeZone
     /// Avisado quando o processo do Claude é solto no descanso (10 min parado ou janela fechada).
     private let aoDescansar: (@Sendable () async -> Void)?
+    private let anotador: (any Anotador)?
 
     private var retrato = Retrato()
     private var sessoes: [Chat.ID: Sessao] = [:]
@@ -144,7 +145,8 @@ public actor Atendente {
         conversa: AjustesDaConversa = .padrao,
         leituras: [Chat.ID: BufferDeLeituras] = [:], agora: @escaping @Sendable () -> Date = { .now },
         fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
-        aoDescansar: (@Sendable () async -> Void)? = nil
+        aoDescansar: (@Sendable () async -> Void)? = nil,
+        anotador: (any Anotador)? = nil
     ) {
         self.mac = mac
         self.navegador = mac == nil ? nil : navegador
@@ -175,6 +177,7 @@ public actor Atendente {
         self.agora = agora
         self.fuso = fuso
         self.aoDescansar = aoDescansar
+        self.anotador = anotador
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         do {
             let (chats, ilegiveis) = try arquivo.listar()
@@ -204,17 +207,33 @@ public actor Atendente {
         retrato.chats.sort { $0.atualizado > $1.atualizado }
         guardar(id)
 
+        let turno = UUID()
+        let rastroConversa = Rastro(origem: .conversa, conversa: id, turno: turno)
+        let tituloChat = posicao(id).map { retrato.chats[$0].titulo } ?? ""
+        anotador?.anotar(
+            .mensagem,
+            "Mensagem da pessoa (\(texto.count) caracteres)",
+            campos: [
+                "caracteres": "\(texto.count)",
+                "titulo": tituloChat,
+            ],
+            rastro: rastroConversa,
+            conteudo: { ["texto": texto] }
+        )
+
         var aviso: String?
-        do {
-            try await responder(texto, em: id, depoisDe: anteriores)
-        } catch is CancellationError {
-            aviso = "Interrompida."
-        } catch is PrazoEsgotado {
-            aviso = "Parei: a resposta demorou demais."
-        } catch ErroDoMotor.limiteDoPlano(let ate) {
-            aviso = "O limite do seu plano acabou." + (ate.map { " Ele renova \($0.formatted(date: .abbreviated, time: .shortened))." } ?? "")
-        } catch {
-            aviso = "\(error)"
+        await ContextoDaTrilha.$rastro.withValue(rastroConversa) {
+            do {
+                try await responder(texto, em: id, depoisDe: anteriores)
+            } catch is CancellationError {
+                aviso = "Interrompida."
+            } catch is PrazoEsgotado {
+                aviso = "Parei: a resposta demorou demais."
+            } catch ErroDoMotor.limiteDoPlano(let ate) {
+                aviso = "O limite do seu plano acabou." + (ate.map { " Ele renova \($0.formatted(date: .abbreviated, time: .shortened))." } ?? "")
+            } catch {
+                aviso = "\(error)"
+            }
         }
         // Uma ferramenta que ainda esteja rodando não muda mais nada aqui.
         vez += 1
@@ -242,6 +261,7 @@ public actor Atendente {
                 }
             }
             if voltou { sessoes[id]?.recados.append("A pessoa desfez a anotação \"\(feita.texto)\" na memória.") }
+            anotarAcao("desfazerAnotacao", alvo: anotacao.uuidString, em: id)
             retrato.erro = voltou ? nil : "Você mudou esse tópico depois, então ele ficou como está. Corrija em Ajustes › Memória."
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
@@ -270,6 +290,22 @@ public actor Atendente {
         await piloto?.esquecer(id)
         await agenda?.esquecer(id)
         if let sessao = sessoes.removeValue(forKey: id) { await motor.fechar(sessao.id) }
+        // Req 13.9: sem o Assunto no Rastro e sem nada dele.
+        anotador?.anotar(
+            .acao,
+            "Assunto apagado",
+            campos: ["acao": "apagarAssunto"],
+            rastro: Rastro(origem: .conversa)
+        )
+    }
+
+    private func anotarAcao(_ acao: String, alvo: String, em id: Chat.ID) {
+        anotador?.anotar(
+            .acao,
+            "Ação: \(acao)",
+            campos: ["acao": acao, "alvo": alvo],
+            rastro: Rastro(origem: .conversa, conversa: id)
+        )
     }
 
     /// Traz a janela do Chrome do assistente para a frente, na aba desta conversa.
@@ -292,6 +328,7 @@ public actor Atendente {
         do {
             try await criarTarefa(final.evento)
             sessoes[id]?.recados.append("A pessoa criou a tarefa \"\(final.titulo)\" em \(final.repositorio).")
+            anotarAcao("confirmarTarefa", alvo: proposta.uuidString, em: id)
             retrato.erro = nil
         } catch {
             trocar(proposta, em: id, por: atual)
@@ -305,6 +342,7 @@ public actor Atendente {
         atual.situacao = .descartada
         trocar(proposta, em: id, por: atual)
         sessoes[id]?.recados.append("A pessoa descartou a tarefa \"\(atual.titulo)\".")
+        anotarAcao("descartarTarefa", alvo: proposta.uuidString, em: id)
         guardar(id)
     }
 
@@ -329,6 +367,7 @@ public actor Atendente {
                 try await agendador.criar(cartao.rotina)
             }
             sessoes[id]?.recados.append("A pessoa criou \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
+            anotarAcao("confirmarRotina", alvo: rotina.uuidString, em: id)
             retrato.erro = nil
         } catch {
             marcar(rotina, em: id, .aguardando)
@@ -344,6 +383,7 @@ public actor Atendente {
             await aoDescartarPadrao?(padraoChave)
         }
         sessoes[id]?.recados.append("A pessoa descartou \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
+        anotarAcao("descartarRotina", alvo: rotina.uuidString, em: id)
         guardar(id)
     }
 
@@ -388,6 +428,7 @@ public actor Atendente {
         atualizarCartao(rotinaId, em: id) { c in
             c.rotina = editada
         }
+        anotarAcao("editarCartaoDeRotina", alvo: rotinaId.uuidString, em: id)
         retrato.erro = nil
         guardar(id)
         return nil
@@ -401,6 +442,7 @@ public actor Atendente {
             let criado = try await condutor.criar(cartao.plano, repositoriosMarcados: Set(repositorios))
             atualizarCartaoDePlano(planoId, em: id) { $0.plano = criado }
             sessoes[id]?.recados.append("A pessoa confirmou o plano \"\(criado.objetivo)\".")
+            anotarAcao("confirmarPlano", alvo: planoId.uuidString, em: id)
             retrato.erro = nil
         } catch {
             marcarPlano(planoId, em: id, .aguardando)
@@ -413,6 +455,7 @@ public actor Atendente {
         guard let cartao = cartaoDePlano(planoId, em: id), cartao.situacao == .aguardando else { return }
         marcarPlano(planoId, em: id, .descartado)
         sessoes[id]?.recados.append("A pessoa descartou o plano \"\(cartao.plano.objetivo)\".")
+        anotarAcao("descartarPlano", alvo: planoId.uuidString, em: id)
         guardar(id)
     }
 
@@ -443,6 +486,7 @@ public actor Atendente {
                 c.relatorioAssuntoId = resultado.assuntoId
             }
             sessoes[id]?.recados.append("A pessoa confirmou e concluiu a delegação para \(cartao.especialista).")
+            anotarAcao("confirmarDelegacao", alvo: cartaoId.uuidString, em: id)
             retrato.erro = nil
         } catch ErroDeDelegacao.escopoMudou(let novaPrevia) {
             atualizarCartaoDeDelegacao(cartaoId, em: id) { c in
@@ -464,6 +508,7 @@ public actor Atendente {
         guard let cartao = cartaoDeDelegacao(cartaoId, em: id), cartao.situacao == .aguardando else { return }
         marcarDelegacao(cartaoId, em: id, .descartada)
         sessoes[id]?.recados.append("A pessoa descartou a delegação para \(cartao.especialista).")
+        anotarAcao("descartarDelegacao", alvo: cartaoId.uuidString, em: id)
         guardar(id)
     }
 
@@ -499,6 +544,7 @@ public actor Atendente {
             mapa[afirmacaoId] = limpa
             chat.mensagens[idx].resolucoesDeDivergencia = mapa
         }
+        anotarAcao("resolverDivergencia", alvo: afirmacaoId.uuidString, em: id)
         guardar(id)
     }
 
@@ -539,6 +585,7 @@ public actor Atendente {
             }
             marcar(rotina, em: id, .desfeita)
             sessoes[id]?.recados.append("A pessoa desfez \(cartao.rotina.tipo.comArtigo) \"\(cartao.rotina.titulo)\".")
+            anotarAcao("desfazerRotina", alvo: rotina.uuidString, em: id)
             retrato.erro = nil
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
@@ -561,6 +608,7 @@ public actor Atendente {
                 }
             }
             if voltou { sessoes[id]?.recados.append("A pessoa desfez a mudança na pendência \"\(mudanca.depois.titulo)\".") }
+            anotarAcao("desfazerPendencia", alvo: mudancaId.uuidString, em: id)
             retrato.erro = voltou ? nil : "Você mudou essa pendência depois, então ela ficou como está. Corrija em Ajustes › Pendências."
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
@@ -700,6 +748,7 @@ public actor Atendente {
             try await dizer(texto, em: id, depoisDe: anteriores)
         } catch is SessaoPerdida {
             // O processo caiu entre uma mensagem e outra. Nada desta foi enviado ainda.
+            anotador?.decidir(.reabertura, "Sessão perdida; abrindo nova sessão", resultado: "reabrir", motivo: "Sessão perdida")
             sessoes[id] = nil
             try await dizer(texto, em: id, depoisDe: anteriores)
         }
@@ -712,6 +761,17 @@ public actor Atendente {
                 sessoes[id]?.inicial = contextoAtual
             } else if let atual = sessoes[id], let inicial = atual.inicial,
                       conversa.orcamento.trocar(respostas: atual.respostas, atual: contextoAtual, inicial: inicial) {
+                anotador?.decidir(
+                    .teto,
+                    "Trocando sessão pelo teto (\(contextoAtual)/\(conversa.tetoDaSessao))",
+                    resultado: "trocar",
+                    campos: [
+                        "usado": "\(contextoAtual)",
+                        "inicial": "\(inicial)",
+                        "teto": "\(conversa.tetoDaSessao)",
+                        "respostas": "\(atual.respostas)",
+                    ]
+                )
                 var heranca = herancas[id] ?? HerancaDeSessao()
                 heranca.recados += atual.recados
                 heranca.vestigios.guardar(atual.vestigios)
@@ -754,16 +814,30 @@ public actor Atendente {
             let heranca = herancas.removeValue(forKey: id)
             if let heranca { vestigiosSessao.guardar(heranca.vestigios) }
             let indice = Instrucoes.indice(retrato.chats, fora: id, fuso: fuso())
+            let recadosHerdados = heranca?.recados ?? []
             sessoes[id] = Sessao(
                 id: nova,
                 fontes: Dictionary(conhecidas, uniquingKeysWith: { $1 }),
                 caracteres: instrucoes.count,
-                recados: heranca?.recados ?? [],
+                recados: recadosHerdados,
                 vestigios: vestigiosSessao,
                 pendenciasNumeradas: heranca?.pendenciasNumeradas ?? [:],
                 indice: indice.codigos
             )
-            antes = Instrucoes.retomar(anteriores, maximo: conversa.limiteDaRetomada) + indice.texto
+            let retomadaTexto = Instrucoes.retomar(anteriores, maximo: conversa.limiteDaRetomada)
+            antes = retomadaTexto + indice.texto
+            anotador?.decidir(
+                .contexto,
+                "Contexto da sessão (\(caps.count) capacidades)",
+                resultado: "aberta",
+                campos: [
+                    "capacidades": caps.map { "\($0)" }.sorted().joined(separator: ", "),
+                    "instrucoes": "\(instrucoes.count)",
+                    "retomada": "\(retomadaTexto.count)",
+                    "indice": indice.codigos.keys.sorted().joined(separator: ", "),
+                    "recados": "\(recadosHerdados.count)",
+                ]
+            )
         }
         guard let sessao = sessoes[id] else { throw CancellationError() }
         if !sessao.recados.isEmpty { antes += "(\(sessao.recados.joined(separator: " ")))\n\n" }
@@ -953,15 +1027,19 @@ public actor Atendente {
         let vez = vez
         guard let navegador else { throw FerramentaIndisponivel() }
         try conferir(vez, id)
-        let texto = try receberDaWeb(try await navegador.pesquisar(consulta, em: id), em: id, vez: vez)
+        let texto = try receberDaWeb(try await navegador.pesquisar(consulta, em: id), em: id, vez: vez, ferramenta: "pesquisar")
         registrarLeitura(fonte: "busca na internet (\(consulta))", texto: texto, em: id)
         return texto
     }
 
-    private func receberDaWeb(_ chegada: Navegador.Chegada, em id: Chat.ID, vez: Int) throws -> String {
+    private func receberDaWeb(_ chegada: Navegador.Chegada, em id: Chat.ID, vez: Int, ferramenta: String = "web") throws -> String {
         try conferir(vez, id)
         if chegada.suspeita {
+            let eraSuspeito = posicao(id).map { retrato.chats[$0].suspeito } ?? false
             try trancar(id, senao: "Não consegui gravar a conversa, então não entreguei o que veio da internet.") { $0.marcarSuspeito() }
+            if !eraSuspeito {
+                anotador?.decidir(.marca, "Assunto marcado como suspeito", resultado: "suspeito", campos: ["marca": "suspeito", "ferramenta": ferramenta])
+            }
         }
         return chegada.texto
     }
@@ -977,7 +1055,7 @@ public actor Atendente {
         } aoLiberar: { [weak self] in
             await self?.mostrar(.naWeb(endereco.host), em: id)
         }
-        let entregue = try receberDaWeb(pagina, em: id, vez: vez)
+        let entregue = try receberDaWeb(pagina, em: id, vez: vez, ferramenta: "abrir_pagina")
         registrarLeitura(fonte: "página \(endereco.host)", texto: entregue, em: id)
         return entregue
     }
@@ -1465,6 +1543,7 @@ public actor Atendente {
                 }
             }
             if voltou { sessoes[id]?.recados.append("A pessoa desfez a hipótese \(anotada.hipotese.codigo).") }
+            anotarAcao("desfazerHipotese", alvo: nota.uuidString, em: id)
             retrato.erro = nil
         } catch {
             retrato.erro = "Não consegui desfazer: \(error)"
@@ -1490,6 +1569,7 @@ public actor Atendente {
             } else {
                 marcarCartaoDeHipotese(cartao, em: id, .jaConcluida, encontrada: atual)
             }
+            anotarAcao("manterHipoteseAberta", alvo: cartao.uuidString, em: id)
             retrato.erro = nil
         } catch {
             retrato.erro = "Não consegui ler as hipóteses: \(error)"
@@ -1503,6 +1583,7 @@ public actor Atendente {
             _ = try await hipoteses.concluir(aberto.hipotese, como: como, evidencias: aberto.evidencias)
             marcarCartaoDeHipotese(cartao, em: id, como == .confirmada ? .confirmada : .refutada)
             sessoes[id]?.recados.append("A pessoa \(como == .confirmada ? "confirmou" : "refutou") a hipótese H\(aberto.numero).")
+            anotarAcao(como == .confirmada ? "confirmarHipotese" : "refutarHipotese", alvo: cartao.uuidString, em: id)
             retrato.erro = nil
         } catch is RecusaDaHipotese {
             // Ela já não está aberta: o cartão mostra como está, sem mudar nada.
@@ -1681,7 +1762,11 @@ public actor Atendente {
         let resultado = try await investigador.responder(pedido, alcance: .doAssunto(pessoais: pedido.pessoais), assuntos: assuntos)
         try conferir(vez, id)
         if resultado.temPessoal {
+            let eraPessoal = posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
             try trancar(id, senao: "Não consegui gravar a conversa, então não li os registros pessoais.") { $0.marcarPessoal() }
+            if !eraPessoal {
+                anotador?.decidir(.marca, "Assunto marcado como pessoal", resultado: "pessoal", campos: ["marca": "pessoal", "ferramenta": "investigar"])
+            }
             for texto in resultado.pessoais { sessoes[id]?.vestigios.guardar(texto) }
         }
 
@@ -1799,9 +1884,17 @@ public actor Atendente {
         }
         let alvo = retrato.chats[alvoPos]
         if alvo.leuPessoal || alvo.suspeito {
+            let eraPessoal = posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
+            let eraSuspeito = posicao(id).map { retrato.chats[$0].suspeito } ?? false
             try trancar(id, senao: "Não consegui gravar a conversa, então não li o outro assunto.") { chat in
                 if alvo.leuPessoal { chat.marcarPessoal() }
                 if alvo.suspeito { chat.marcarSuspeito() }
+            }
+            if alvo.leuPessoal && !eraPessoal {
+                anotador?.decidir(.marca, "Assunto marcado como pessoal", resultado: "pessoal", campos: ["marca": "pessoal", "ferramenta": "ler_assunto"])
+            }
+            if alvo.suspeito && !eraSuspeito {
+                anotador?.decidir(.marca, "Assunto marcado como suspeito", resultado: "suspeito", campos: ["marca": "suspeito", "ferramenta": "ler_assunto"])
             }
         }
         if alvo.leuPessoal {
@@ -1823,7 +1916,11 @@ public actor Atendente {
         guard !lista.isEmpty else { return "Nenhuma pendência aberta." }
 
         if pessoais, lista.contains(where: \.pessoal) {
+            let eraPessoal = posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
             try trancar(id, senao: "Não consegui gravar a conversa, então não li as pendências pessoais.") { $0.marcarPessoal() }
+            if !eraPessoal {
+                anotador?.decidir(.marca, "Assunto marcado como pessoal", resultado: "pessoal", campos: ["marca": "pessoal", "ferramenta": "ver_pendencias"])
+            }
             for item in lista where item.pessoal {
                 sessoes[id]?.vestigios.guardar(item.titulo)
                 sessoes[id]?.vestigios.guardar(item.detalhe)
@@ -1925,7 +2022,11 @@ public actor Atendente {
         let achados = try await consultas.pessoal(pergunta, periodo: periodo, limite: limite)
         guard !achados.isEmpty else { return Consultas.nadaPessoal }
         try conferir(vez, id)
+        let eraPessoal = posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
         try trancar(id, senao: "Não consegui gravar a conversa, então não li os e-mails nem a agenda.") { $0.marcarPessoal() }
+        if !eraPessoal {
+            anotador?.decidir(.marca, "Assunto marcado como pessoal", resultado: "pessoal", campos: ["marca": "pessoal", "ferramenta": "buscar_pessoal"])
+        }
         for achado in achados {
             sessoes[id]?.vestigios.guardar(achado.trecho.titulo)
             sessoes[id]?.vestigios.guardar(achado.trecho.texto)
@@ -1952,7 +2053,11 @@ public actor Atendente {
             let (texto, eventos) = try await agenda.ver(periodo, em: id)
             try conferir(vez, id)
             guard !eventos.isEmpty else { return texto }
+            let eraPessoal = posicao(id).map { retrato.chats[$0].leuPessoal } ?? false
             try trancar(id, senao: "Não consegui gravar a conversa, então não li a agenda.") { $0.marcarPessoal() }
+            if !eraPessoal {
+                anotador?.decidir(.marca, "Assunto marcado como pessoal", resultado: "pessoal", campos: ["marca": "pessoal", "ferramenta": "usar_agenda"])
+            }
             for evento in eventos {
                 for parte in [evento.compromisso.titulo, evento.compromisso.local, evento.compromisso.notas] { sessoes[id]?.vestigios.guardar(parte) }
             }

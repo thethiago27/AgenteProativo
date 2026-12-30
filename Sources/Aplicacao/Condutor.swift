@@ -334,6 +334,7 @@ public actor Condutor {
     private let esperaBaseCI: TimeInterval
     private let agora: @Sendable () -> Date
     private let avisar: @Sendable (_ titulo: String, _ mensagem: String, _ assuntoExistente: UUID?) async -> UUID?
+    private let anotador: (any Anotador)?
 
     private var planos: [UUID: Plano] = [:]
     private var carregado = false
@@ -348,7 +349,8 @@ public actor Condutor {
         limites: LimitesDoAcompanhamento = LimitesDoAcompanhamento(),
         esperaBaseCI: TimeInterval = 120,
         agora: @escaping @Sendable () -> Date = { .now },
-        avisar: @escaping @Sendable (_ titulo: String, _ mensagem: String, _ assuntoExistente: UUID?) async -> UUID? = { _, _, _ in nil }
+        avisar: @escaping @Sendable (_ titulo: String, _ mensagem: String, _ assuntoExistente: UUID?) async -> UUID? = { _, _, _ in nil },
+        anotador: (any Anotador)? = nil
     ) {
         self.arquivo = arquivo
         self.executor = executor
@@ -358,6 +360,7 @@ public actor Condutor {
         self.esperaBaseCI = esperaBaseCI
         self.agora = agora
         self.avisar = avisar
+        self.anotador = anotador
     }
 
     // MARK: Leitura
@@ -544,7 +547,9 @@ public actor Condutor {
             var proxima: Bool? = forcar
             while let ignorarEspera = proxima {
                 refazer[id] = nil
-                try await conferir(id, forcar: ignorarEspera)
+                try await ContextoDaTrilha.$rastro.withValue(Rastro(origem: .plano, plano: id)) {
+                    try await conferir(id, forcar: ignorarEspera)
+                }
                 proxima = refazer[id]
             }
         }
@@ -599,6 +604,21 @@ public actor Condutor {
         } catch {
             return try await anotarErro(error, na: etapa, em: id)
         }
+        let criteriosTexto = resultado.evidencias.map { "\($0.criterio.rawValue)=\($0.veredito.rawValue) (\($0.motivo))" }.joined(separator: "; ")
+        anotador?.decidir(
+            .etapa,
+            "Etapa \(etapa.resultadoEsperado): \(resultado.veredito.rawValue)",
+            resultado: resultado.veredito.rawValue,
+            motivo: resultado.motivo,
+            campos: [
+                "plano": id.uuidString,
+                "titulo": plano.objetivo,
+                "etapa": etapa.resultadoEsperado,
+                "criterios": criteriosTexto,
+                "veredito": resultado.veredito.rawValue,
+            ],
+            falhou: [.reprovado, .semEvidencia].contains(resultado.veredito)
+        )
         let falhou = [.reprovado, .semEvidencia].contains(resultado.veredito)
         let nova = try mudarEtapa(etapa, em: id) {
             $0.evidencias = resultado.evidencias
@@ -743,10 +763,12 @@ public actor Condutor {
     // MARK: Entrega de etapas
 
     private func avancar(_ planoId: UUID) async throws {
-        for etapa in planos[planoId]?.prontasParaEntregar() ?? [] {
-            // Outra chamada pode ter entregado esta enquanto a anterior ia para o Agente.
-            guard planos[planoId]?.prontasParaEntregar().contains(etapa) == true else { continue }
-            try await entregarEtapa(etapa.id, em: planoId, motivoAnterior: etapa.motivo)
+        try await ContextoDaTrilha.$rastro.withValue(Rastro(origem: .plano, plano: planoId)) {
+            for etapa in planos[planoId]?.prontasParaEntregar() ?? [] {
+                // Outra chamada pode ter entregado esta enquanto a anterior ia para o Agente.
+                guard planos[planoId]?.prontasParaEntregar().contains(etapa) == true else { continue }
+                try await entregarEtapa(etapa.id, em: planoId, motivoAnterior: etapa.motivo)
+            }
         }
     }
 
@@ -760,7 +782,19 @@ public actor Condutor {
         plano.etapas[idx].eventoAtualId = "plano-\(plano.id.uuidString)-etapa-\(etapaId.uuidString)-t\(tentativa)"
         plano.etapas[idx].proximaVerificacao = nil
         try salvar(plano)
-        try await pedir(plano.etapas[idx], do: plano, motivoAnterior: motivoAnterior)
+        let etapa = plano.etapas[idx]
+        anotador?.decidir(
+            .entrega,
+            "Etapa entregue ao Agente: \(etapa.resultadoEsperado)",
+            resultado: "entregue",
+            campos: [
+                "plano": id.uuidString,
+                "titulo": plano.objetivo,
+                "etapa": etapa.resultadoEsperado,
+                "repositorio": etapa.repositorio.description,
+            ]
+        )
+        try await pedir(etapa, do: plano, motivoAnterior: motivoAnterior)
     }
 
     /// O mesmo pedido, com o id e a Marca já gravados.

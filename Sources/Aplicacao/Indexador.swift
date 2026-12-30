@@ -1,4 +1,5 @@
 import Dominio
+import Foundation
 
 /// Leva o que mudou nas fontes para o índice.
 ///
@@ -26,23 +27,54 @@ public struct Indexador: Sendable {
     private let indice: any Indice
     private let codificador: any Codificador
     private let pastasEsquecidas: [String]
+    private let agora: @Sendable () -> Date
+    private let anotador: (any Anotador)?
 
     public init(
-        fontes: [any FonteDeConhecimento], indice: any Indice, codificador: any Codificador, pastasEsquecidas: [String] = []
+        fontes: [any FonteDeConhecimento], indice: any Indice, codificador: any Codificador, pastasEsquecidas: [String] = [],
+        agora: @escaping @Sendable () -> Date = { Date() },
+        anotador: (any Anotador)? = nil
     ) {
         self.fontes = fontes
         self.indice = indice
         self.codificador = codificador
         self.pastasEsquecidas = pastasEsquecidas
+        self.agora = agora
+        self.anotador = anotador
     }
 
     /// Vai na frente de toda assinatura: mudou o modelo ou o preparo, tudo é refeito.
     private var versao: String { "\(codificador.nome)|\(Self.versaoDoPreparo)|" }
 
     public func indexar(aoAvancar: @Sendable (Balanco) -> Void = { _ in }) async throws -> Balanco {
-        try await indice.esquecer(pastas: pastasEsquecidas)
-        var balanco = Balanco()
-        for fonte in fontes { try await indexar(fonte, em: &balanco, aoAvancar: aoAvancar) }
+        let inicio = agora()
+        let rastro = Rastro(origem: .indice)
+        let balanco = try await ContextoDaTrilha.$rastro.withValue(rastro) {
+            try await indice.esquecer(pastas: pastasEsquecidas)
+            var balanco = Balanco()
+            for fonte in fontes { try await indexar(fonte, em: &balanco, aoAvancar: aoAvancar) }
+            return balanco
+        }
+        let duracao = max(0, agora().timeIntervalSince(inicio))
+        var campos: [String: String] = [
+            "atualizadas": "\(balanco.atualizadas)",
+            "inalteradas": "\(balanco.inalteradas)",
+            "removidas": "\(balanco.removidas)",
+            "adiadas": "\(balanco.adiadas)",
+            "guardadas": "\(balanco.guardadas)",
+            "trechosNovos": "\(balanco.trechosNovos)",
+        ]
+        if !balanco.falhas.isEmpty {
+            campos["falhas"] = balanco.falhas.joined(separator: "; ")
+        }
+        anotador?.anotar(
+            .trabalhoFim,
+            "Indexador: \(balanco.atualizadas) atualizada(s), \(balanco.inalteradas) inalterada(s), \(balanco.removidas) removida(s)",
+            campos: campos,
+            duracao: duracao,
+            falhou: !balanco.falhas.isEmpty,
+            rastro: rastro
+        )
         return balanco
     }
 

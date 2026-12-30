@@ -59,6 +59,7 @@ public actor Iniciativa {
     private let agendador: Agendador?
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
 
     /// Nula até a primeira leitura que der certo.
     private var memoria: MemoriaDaIniciativa?
@@ -78,7 +79,8 @@ public actor Iniciativa {
         preparador: Preparador,
         agendador: Agendador? = nil,
         agora: @escaping @Sendable () -> Date = { .now },
-        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.arquivo = arquivo
         self.ajustes = ajustes
@@ -89,6 +91,7 @@ public actor Iniciativa {
         self.agendador = agendador
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -147,6 +150,12 @@ public actor Iniciativa {
             guard memoria.dispensar(conversa) else { return }
             Self.verificarSilencioDeSerie(apos: conversa, em: &memoria, agora: instante)
         }
+        anotador?.anotar(
+            .acao,
+            "Iniciativa: Agora não",
+            campos: ["reacao": "agoraNao"],
+            rastro: Rastro(origem: .conversa, conversa: conversa)
+        )
     }
 
     public func abriu(_ conversa: Chat.ID) throws {
@@ -165,6 +174,13 @@ public actor Iniciativa {
             guard memoria.avaliar(conversa, util: util) else { return }
             if !util { Self.verificarSilencioDeSerie(apos: conversa, em: &memoria, agora: instante) }
         }
+        let reacao = util ? "util" : "naoAjudou"
+        anotador?.anotar(
+            .acao,
+            "Iniciativa: \(util ? "Útil" : "Não ajudou")",
+            campos: ["reacao": reacao],
+            rastro: Rastro(origem: .conversa, conversa: conversa)
+        )
     }
 
     public func esquecerAprendizado() throws {
@@ -227,11 +243,28 @@ public actor Iniciativa {
         let fusoAtual = fuso()
         guard let antes = try? ler() else { return nil }
 
+        var resumoPassada: [String: String] = [:]
+        for m in Self.momentosComHorario {
+            resumoPassada[m.rawValue] = antes.momentos[m]?.ligado == true ? "fora do horário" : "desligado"
+        }
+        resumoPassada[Momento.reuniao.rawValue] = antes.momentos[.reuniao]?.ligado == true ? "sem reunião" : "desligado"
+        resumoPassada[Momento.livre.rawValue] = antes.ligada ? "não rodou" : "desligada"
+
         // 1. Momentos com horário (manhã, fim do dia, semana): o mais antigo devido roda primeiro.
         if let devido = proximoMomentoComHorario(em: antes, agora: instante, fuso: fusoAtual) {
             if adiadaAte.map({ $0 <= instante }) != false {
                 adiadaAte = nil
+                resumoPassada[devido.momento.rawValue] = "rodou"
+                anotador?.decidir(
+                    .iniciativa,
+                    "Iniciativa: rodar \(devido.momento.rawValue)",
+                    resultado: devido.momento.rawValue,
+                    campos: resumoPassada
+                )
                 await executarMomento(devido.momento, ocorrencia: devido.horario, entregar: entregar)
+            } else {
+                resumoPassada[devido.momento.rawValue] = "adiada pelo plano"
+                anotador?.decidir(.iniciativa, "Iniciativa: adiada pelo plano", resultado: "adiada", campos: resumoPassada)
             }
             return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
         }
@@ -245,14 +278,38 @@ public actor Iniciativa {
                    compromissos, agora: instante, janela: ajustes, ajustes: ajustesDosMomentos,
                    preparadas: (memoria ?? antes).preparadas, silenciadas: (memoria ?? antes).seriesSilenciadas, fuso: fusoAtual
                ) {
+                resumoPassada[Momento.reuniao.rawValue] = "rodou"
+                anotador?.decidir(.iniciativa, "Iniciativa: preparar reunião \(reuniao.titulo)", resultado: Momento.reuniao.rawValue, campos: resumoPassada)
                 await executarPreparacao(reuniao, entregar: entregar)
                 return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
             }
+        } else if (memoria ?? antes).momentos[.reuniao]?.ligado == true {
+            resumoPassada[Momento.reuniao.rawValue] = "adiada pelo plano"
         }
 
         // 3. Chamada livre.
-        await executarChamadaLivre(em: memoria ?? antes, agora: instante, fuso: fusoAtual, entregar: entregar)
+        let motivoLivre = motivoParaNaoRodarLivre(em: memoria ?? antes, agora: instante, fuso: fusoAtual)
+        if let motivoLivre {
+            resumoPassada[Momento.livre.rawValue] = motivoLivre
+            anotador?.decidir(.iniciativa, "Iniciativa: nada rodou", resultado: "nada", campos: resumoPassada)
+        } else {
+            resumoPassada[Momento.livre.rawValue] = "rodou"
+            anotador?.decidir(.iniciativa, "Iniciativa: chamada livre", resultado: Momento.livre.rawValue, campos: resumoPassada)
+            await executarChamadaLivre(em: memoria ?? antes, agora: instante, fuso: fusoAtual, entregar: entregar)
+        }
         return await proximaPassada(em: memoria ?? antes, agora: agora(), fuso: fusoAtual)
+    }
+
+    private func motivoParaNaoRodarLivre(em antes: MemoriaDaIniciativa, agora: Date, fuso: TimeZone) -> String? {
+        guard antes.ligada else { return "desligada" }
+        guard ajustes.dentro(agora, fuso: fuso) else { return "fora da janela" }
+        guard adiadaAte.map({ $0 <= agora }) != false else { return "adiada pelo plano" }
+        let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: agora, fuso: fuso)
+        let limite = prefs.limiteDoDia(base: ajustes.chamadasPorDia)
+        guard antes.chamadas(noDiaDe: agora, fuso: fuso) < limite else { return "limite diário" }
+        if prefs.evita(FaixaDoDia.de(agora, fuso: fuso)) { return "faixa evitada" }
+        if let ultima = antes.ultima, (0..<ajustes.intervalo).contains(agora.timeIntervalSince(ultima)) { return "no intervalo" }
+        return nil
     }
 
     // MARK: Momentos com horário
@@ -312,16 +369,29 @@ public actor Iniciativa {
             return
         }
 
+        let inicio = agora()
         pensando = true
         publicar()
         let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: instante, fuso: fusoAtual)
         let resultado: Result<Desfecho, any Error>
+        let rastro = Rastro(origem: .iniciativa, quem: momento.rawValue)
         do {
-            resultado = .success(try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual))
+            resultado = .success(try await ContextoDaTrilha.$rastro.withValue(rastro) {
+                try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual)
+            })
         } catch {
             resultado = .failure(error)
         }
         pensando = false
+        let duracao = max(0, agora().timeIntervalSince(inicio))
+        switch resultado {
+        case .success(.aviso):
+            anotador?.anotar(.trabalhoFim, "Momento \(momento.rawValue): chamou a pessoa", campos: ["momento": momento.rawValue, "desfecho": "chamou"], duracao: duracao, rastro: rastro)
+        case .success(.nada(let motivo)):
+            anotador?.anotar(.trabalhoFim, "Momento \(momento.rawValue): nada novo", campos: ["momento": momento.rawValue, "desfecho": "nadaNovo", "motivo": motivo], duracao: duracao, rastro: rastro)
+        case .failure(let erro):
+            anotador?.anotar(.trabalhoFim, "Momento \(momento.rawValue): falhou", campos: ["momento": momento.rawValue, "desfecho": "falhou", "motivo": "\(erro)"], duracao: duracao, falhou: true, rastro: rastro)
+        }
 
         do {
             switch try resultado.get() {
@@ -420,16 +490,29 @@ public actor Iniciativa {
             avisosDeFalha: falhas, agora: instante, fuso: fusoAtual
         )
 
+        let inicio = agora()
         pensando = true
         publicar()
         let prefs = Preferencias.calcular(antes.chamadas, desde: antes.aprendizadoDesde, agora: instante, fuso: fusoAtual)
         let resultado: Result<Desfecho, any Error>
+        let rastro = Rastro(origem: .iniciativa, quem: Momento.reuniao.rawValue)
         do {
-            resultado = .success(try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual))
+            resultado = .success(try await ContextoDaTrilha.$rastro.withValue(rastro) {
+                try await rodarSessaoMomento(material, preferencias: prefs, agora: instante, fuso: fusoAtual)
+            })
         } catch {
             resultado = .failure(error)
         }
         pensando = false
+        let duracao = max(0, agora().timeIntervalSince(inicio))
+        switch resultado {
+        case .success(.aviso):
+            anotador?.anotar(.trabalhoFim, "Preparação de reunião: chamou a pessoa", campos: ["momento": Momento.reuniao.rawValue, "desfecho": "chamou", "titulo": reuniao.titulo], duracao: duracao, rastro: rastro)
+        case .success(.nada(let motivo)):
+            anotador?.anotar(.trabalhoFim, "Preparação de reunião: nada novo", campos: ["momento": Momento.reuniao.rawValue, "desfecho": "nadaNovo", "motivo": motivo, "titulo": reuniao.titulo], duracao: duracao, rastro: rastro)
+        case .failure(let erro):
+            anotador?.anotar(.trabalhoFim, "Preparação de reunião: falhou", campos: ["momento": Momento.reuniao.rawValue, "desfecho": "falhou", "motivo": "\(erro)", "titulo": reuniao.titulo], duracao: duracao, falhou: true, rastro: rastro)
+        }
 
         do {
             switch try resultado.get() {
@@ -598,12 +681,29 @@ public actor Iniciativa {
                 memoria.falha = nil
             }
         }
+        let inicio = self.agora()
         pensando = true
         // Antes de abrir o Claude: se o app cair no meio, ele não recomeça assim que voltar.
         anotar { $0.ultima = agora }
         let resultado: Result<Desfecho, any Error>
-        do { resultado = .success(try await prepararLivre(panorama, antes, prefs, agora)) } catch { resultado = .failure(error) }
+        let rastro = Rastro(origem: .iniciativa, quem: Momento.livre.rawValue)
+        do {
+            resultado = .success(try await ContextoDaTrilha.$rastro.withValue(rastro) {
+                try await prepararLivre(panorama, antes, prefs, agora)
+            })
+        } catch {
+            resultado = .failure(error)
+        }
         pensando = false
+        let duracao = max(0, self.agora().timeIntervalSince(inicio))
+        switch resultado {
+        case .success(.aviso):
+            anotador?.anotar(.trabalhoFim, "Chamada livre: chamou a pessoa", campos: ["momento": Momento.livre.rawValue, "desfecho": "chamou"], duracao: duracao, rastro: rastro)
+        case .success(.nada(let motivo)):
+            anotador?.anotar(.trabalhoFim, "Chamada livre: nada novo", campos: ["momento": Momento.livre.rawValue, "desfecho": "nadaNovo", "motivo": motivo], duracao: duracao, rastro: rastro)
+        case .failure(let erro):
+            anotador?.anotar(.trabalhoFim, "Chamada livre: falhou", campos: ["momento": Momento.livre.rawValue, "desfecho": "falhou", "motivo": "\(erro)"], duracao: duracao, falhou: true, rastro: rastro)
+        }
         await concluirLivre(resultado, panorama, antes, entregar)
     }
 

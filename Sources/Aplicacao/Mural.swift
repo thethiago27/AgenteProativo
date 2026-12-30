@@ -14,17 +14,20 @@ public actor Mural {
     private let arquivo: any ArquivoDoFeed
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
     private var cache: Feed?
 
     public nonisolated let mudancas: AsyncStream<Feed>
     private let avisar: AsyncStream<Feed>.Continuation
 
     public init(
-        arquivo: any ArquivoDoFeed, agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        arquivo: any ArquivoDoFeed, agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.arquivo = arquivo
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -48,15 +51,27 @@ public actor Mural {
     public func pedirAgora() throws { try mudar { feed, _ in feed.pedirAgora = feed.ligado } }
 
     /// Tocar na Reação que o Item já tem tira-a.
-    public func reagir(_ reacao: Reacao, em id: ItemDoFeed.ID) throws { try mudar { $0.reagir(reacao, em: id, agora: $1) } }
+    public func reagir(_ reacao: Reacao, em id: ItemDoFeed.ID) throws {
+        try mudar { $0.reagir(reacao, em: id, agora: $1) }
+        anotador?.anotar(.acao, "Feed: reagir (\(reacao.rawValue))", campos: ["reacao": reacao.rawValue, "item": id.uuidString], rastro: Rastro(origem: .feed))
+    }
 
-    public func tirarReacao(de id: ItemDoFeed.ID) throws { try mudar { feed, _ in feed.tirarReacao(de: id) } }
+    public func tirarReacao(de id: ItemDoFeed.ID) throws {
+        try mudar { feed, _ in feed.tirarReacao(de: id) }
+        anotador?.anotar(.acao, "Feed: tirar reação", campos: ["reacao": "tirarReacao", "item": id.uuidString], rastro: Rastro(origem: .feed))
+    }
 
     public func verVistos(_ ids: [ItemDoFeed.ID]) throws { try mudar { $0.verVistos(ids, agora: $1) } }
 
-    public func abriu(_ id: ItemDoFeed.ID) throws { try mudar { $0.abriu(id, agora: $1) } }
+    public func abriu(_ id: ItemDoFeed.ID) throws {
+        try mudar { $0.abriu(id, agora: $1) }
+        anotador?.anotar(.acao, "Feed: abriu item", campos: ["reacao": "abriu", "item": id.uuidString], rastro: Rastro(origem: .feed))
+    }
 
-    public func ligarConversa(_ id: ItemDoFeed.ID, a conversa: Chat.ID) throws { try mudar { $0.ligarConversa(id, conversa: conversa, agora: $1) } }
+    public func ligarConversa(_ id: ItemDoFeed.ID, a conversa: Chat.ID) throws {
+        try mudar { $0.ligarConversa(id, conversa: conversa, agora: $1) }
+        anotador?.anotar(.acao, "Feed: conversar sobre item", campos: ["reacao": "conversar", "item": id.uuidString], rastro: Rastro(origem: .feed, conversa: conversa))
+    }
 
     public func esquecerAprendizado() throws { try mudar { $0.esquecer(em: $1) } }
 

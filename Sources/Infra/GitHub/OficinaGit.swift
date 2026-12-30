@@ -11,15 +11,18 @@ public struct OficinaGit: Oficina {
     private let raiz: URL
     private let git: String
     private let endereco: @Sendable (Repositorio) -> String
+    private let anotador: (any Anotador)?
 
     public init(
         github: ClienteGitHub, raiz: URL, git: String = "/usr/bin/git",
-        endereco: @escaping @Sendable (Repositorio) -> String = { "https://github.com/\($0).git" }
+        endereco: @escaping @Sendable (Repositorio) -> String = { "https://github.com/\($0).git" },
+        anotador: (any Anotador)? = nil
     ) {
         self.github = github
         self.raiz = raiz
         self.git = git
         self.endereco = endereco
+        self.anotador = anotador
     }
 
     public func preparar(_ evento: Evento) async throws -> Bancada {
@@ -369,7 +372,110 @@ public struct OficinaGit: Oficina {
         if comToken { ambiente.merge(try github.ambienteDoGit()) { $1 } }
         var completos = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]
         if let bancada { completos += ["--git-dir", Self.controle(bancada), "--work-tree", bancada.pasta.path] }
-        return try await Comando.rodar(git, completos + argumentos, ambiente: ambiente)
+        let inicio = Date()
+        let subcomando = Self.subcomando(de: argumentos)
+        let argsLimpos = Self.limparArgumentos(argumentos).joined(separator: " ")
+        do {
+            let saida = try await Comando.rodar(git, completos + argumentos, ambiente: ambiente)
+            anotador?.anotar(PassoDaTrilha(
+                tipo: .git,
+                rastro: ContextoDaTrilha.atual(),
+                descricao: "git \(subcomando)",
+                campos: [
+                    "subcomando": subcomando,
+                    "argumentos": argsLimpos,
+                    "codigo": "0",
+                ],
+                duracao: Date().timeIntervalSince(inicio)
+            ))
+            return saida
+        } catch let erro as ErroDeComando {
+            var conteudo: [String: String] = [:]
+            if anotador?.querConteudo == true, !erro.saida.isEmpty {
+                conteudo["erro"] = erro.saida
+            }
+            anotador?.anotar(PassoDaTrilha(
+                tipo: .git,
+                rastro: ContextoDaTrilha.atual(),
+                descricao: "git \(subcomando): saiu com \(erro.codigo)",
+                campos: [
+                    "subcomando": subcomando,
+                    "argumentos": argsLimpos,
+                    "codigo": "\(erro.codigo)",
+                ],
+                duracao: Date().timeIntervalSince(inicio),
+                falhou: true,
+                conteudo: conteudo
+            ))
+            throw erro
+        } catch {
+            anotador?.anotar(PassoDaTrilha(
+                tipo: .git,
+                rastro: ContextoDaTrilha.atual(),
+                descricao: "git \(subcomando): falhou",
+                campos: [
+                    "subcomando": subcomando,
+                    "argumentos": argsLimpos,
+                    "erro": "\(error)",
+                ],
+                duracao: Date().timeIntervalSince(inicio),
+                falhou: true
+            ))
+            throw error
+        }
+    }
+
+    static func subcomando(de argumentos: [String]) -> String {
+        var i = 0
+        while i < argumentos.count {
+            let arg = argumentos[i]
+            if arg == "-c" || arg == "-C" || arg == "--git-dir" || arg == "--work-tree" {
+                i += 2
+                continue
+            }
+            if !arg.hasPrefix("-") { return arg }
+            i += 1
+        }
+        return "git"
+    }
+
+    /// Troca valores de `-c http.*.extraheader=...` e URLs com usuário/senha por `[segredo]`.
+    static func limparArgumentos(_ argumentos: [String]) -> [String] {
+        var resultado: [String] = []
+        var aposFlagC = false
+        for arg in argumentos {
+            if aposFlagC {
+                aposFlagC = false
+                if let eq = arg.firstIndex(of: "="),
+                   arg[..<eq].lowercased().hasPrefix("http."),
+                   arg[..<eq].lowercased().hasSuffix(".extraheader") {
+                    resultado.append("\(arg[..<eq])=[segredo]")
+                } else {
+                    resultado.append(limparURL(arg))
+                }
+                continue
+            }
+            if arg == "-c" {
+                aposFlagC = true
+                resultado.append(arg)
+                continue
+            }
+            if arg.hasPrefix("-c"), let eq = arg.firstIndex(of: "=") {
+                let chave = arg[arg.index(arg.startIndex, offsetBy: 2)..<eq].lowercased()
+                if chave.hasPrefix("http.") && chave.hasSuffix(".extraheader") {
+                    resultado.append("\(arg[..<eq])=[segredo]")
+                    continue
+                }
+            }
+            resultado.append(limparURL(arg))
+        }
+        return resultado
+    }
+
+    private static func limparURL(_ texto: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"(https?://)([^/\s@]+)@"#, options: .caseInsensitive) else { return texto }
+        let faixa = NSRange(texto.startIndex..., in: texto)
+        return regex.stringByReplacingMatches(in: texto, range: faixa, withTemplate: "$1[segredo]@")
     }
 
     private static func controle(_ bancada: Bancada) -> String { bancada.raiz.appendingPathComponent("controle.git").path }

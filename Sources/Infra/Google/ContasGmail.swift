@@ -39,11 +39,13 @@ public enum ContasGmail {
         return revogado
     }
 
-    public static func fontes() -> [any FonteDeConhecimento] {
+    public static func fontes(anotador: (any Anotador)? = nil) -> [any FonteDeConhecimento] {
         ligadas().map { conta in
             guard let credencial = try? CofreDeToken.google(conta) else { return SemAcesso(nome: FonteGmail.nome(conta)) }
             return FonteGmail(
-                conta: conta, cliente: ClienteMCPGmail(acesso: AcessoGoogle(credencial)), arquivo: FonteGmail.arquivo(conta, em: pasta)
+                conta: conta,
+                cliente: ClienteMCPGmail(acesso: AcessoGoogle(credencial), conta: conta, anotador: anotador),
+                arquivo: FonteGmail.arquivo(conta, em: pasta)
             )
         }
     }

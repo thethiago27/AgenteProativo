@@ -163,6 +163,21 @@ public struct Configuracao: Sendable {
         }
     }
 
+    /// Ajustes opcionais da Trilha no `config.json`.
+    public struct AjustesDaTrilhaNoArquivo: Codable, Hashable, Sendable {
+        public var nivel: String?
+        public var dias: Int?
+        public var maximoEmMB: Int?
+        public var protocolo: Bool?
+
+        public init(nivel: String? = nil, dias: Int? = nil, maximoEmMB: Int? = nil, protocolo: Bool? = nil) {
+            self.nivel = nivel
+            self.dias = dias
+            self.maximoEmMB = maximoEmMB
+            self.protocolo = protocolo
+        }
+    }
+
     public var repositorios: [Repositorio] = []
     /// Nulo usa o que o app instala. Quem prepara é o `preparar`.
     public var adaptador: Adaptador?
@@ -185,6 +200,10 @@ public struct Configuracao: Sendable {
     public var conversa: AjustesDaConversaNoArquivo?
     /// Ajustes das Lições (prazo das Exposições, 7 a 365 dias, padrão 90 — Req 26.4).
     public var licoes: AjustesDeLicoes?
+    /// Ajustes da Trilha (nível, retenção e protocolo).
+    public var trilha: AjustesDaTrilhaNoArquivo?
+    /// Fica fora da decodificação: o Painel liga a Trilha aqui ao montar o app.
+    public var anotador: (any Anotador)?
     /// Fica fora de `subagentes` porque a pesquisa também o usa, com eles desligados.
     var executavelDoCodex: String?
 
@@ -193,6 +212,31 @@ public struct Configuracao: Sendable {
     public static var pasta: URL {
         if let outra = ProcessInfo.processInfo.environment["AGENTE_PASTA"] { return URL(fileURLWithPath: outra) }
         return URL(fileURLWithPath: (PastasProtegidas.doApp as NSString).expandingTildeInPath)
+    }
+
+    public static var pastaDaTrilha: URL { pasta.appendingPathComponent("trilha") }
+
+    /// Com o aviso quando `trilha.nivel` não é um Nível da Trilha.
+    public var ajustesDaTrilha: (ajustes: AjustesDaTrilha, aviso: String?) {
+        let nivel: NivelDaTrilha
+        var aviso: String?
+        if let texto = trilha?.nivel {
+            if let lido = NivelDaTrilha(rawValue: texto) {
+                nivel = lido
+            } else {
+                nivel = .resumo
+                aviso = "Valor desconhecido em trilha.nivel (\"\(texto)\"); usando Resumo."
+            }
+        } else {
+            nivel = .resumo
+        }
+        let ajustes = AjustesDaTrilha(
+            nivel: nivel,
+            dias: RetencaoDaTrilha.dias(trilha?.dias),
+            maximoEmBytes: RetencaoDaTrilha.maximoEmBytes(trilha?.maximoEmMB),
+            protocolo: trilha?.protocolo ?? false
+        )
+        return (ajustes, aviso)
     }
 
     /// Clones descartáveis e cache do npm. O caminho não tem espaços, que quebram alguns scripts de build.
@@ -232,6 +276,7 @@ public struct Configuracao: Sendable {
     public static func guardar(subagentes ligados: Bool) throws { try guardar(subagentes: ligados, em: arquivo) }
 
     public static func guardar(gptNosSubagentes sim: Bool) throws { try guardar(gptNosSubagentes: sim, em: arquivo) }
+    public static func guardar(nivelDaTrilha nivel: NivelDaTrilha) throws { try guardar(nivelDaTrilha: nivel, em: arquivo) }
 
     static func guardar(repositorios: [Repositorio], em arquivo: URL) throws {
         try mudar(arquivo) { $0["repositorios"] = .lista(repositorios.map { .texto($0.description) }) }
@@ -239,6 +284,13 @@ public struct Configuracao: Sendable {
     static func guardar(assistente ligado: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("assistente", "ligado", ligado, em: &$0) } }
     static func guardar(subagentes ligados: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", "ligado", ligados, em: &$0) } }
     static func guardar(gptNosSubagentes sim: Bool, em arquivo: URL) throws { try mudar(arquivo) { ligar("subagentes", "gpt", sim, em: &$0) } }
+    static func guardar(nivelDaTrilha nivel: NivelDaTrilha, em arquivo: URL) throws {
+        try mudar(arquivo) { campos in
+            var bloco: [String: JSON] = if case .objeto(let atuais) = campos["trilha"] { atuais } else { [:] }
+            bloco["nivel"] = .texto(nivel.rawValue)
+            campos["trilha"] = .objeto(bloco)
+        }
+    }
 
     /// Só o botão muda. Os outros ajustes do bloco ficam para quando você ligar de novo.
     private static func ligar(_ bloco: String, _ botao: String, _ ligado: Bool, em campos: inout [String: JSON]) {
@@ -272,7 +324,7 @@ public struct Configuracao: Sendable {
 
     // MARK: Montagem
 
-    public var github: ClienteGitHub { ClienteGitHub(token: CofreDeToken.github) }
+    public var github: ClienteGitHub { ClienteGitHub(token: CofreDeToken.github, anotador: anotador) }
     public var leitorDePR: LeitorDePR { LeitorDePR(github: github) }
     public var fontesDoPilotoDePR: FontesDoPilotoDePR { FontesDoPilotoDePR(leitorDePR: leitorDePR) }
     public func fontesDeAcompanhamento(
@@ -280,7 +332,8 @@ public struct Configuracao: Sendable {
         agenda: @escaping @Sendable (DateInterval) async throws -> [Compromisso] = { _ in [] }
     ) -> FontesDeAcompanhamentoCompletas {
         FontesDeAcompanhamentoCompletas(
-            github: github, leitorDePR: leitorDePR, leitorDePaginas: LeitorDePaginasWeb(),
+            github: github, leitorDePR: leitorDePR,
+            leitorDePaginas: LeitorDePaginasWeb(leitorHTTP: LeitorHTTP(maximoDeTexto: LeitorDePaginasWeb.maximoDeTexto, anotador: anotador)),
             emails: emails, agenda: agenda
         )
     }
@@ -316,7 +369,7 @@ public struct Configuracao: Sendable {
     }
     public var prsNoGitHub: PRsNoGitHub { PRsNoGitHub(github: github) }
     public var fonte: FonteGitHub { FonteGitHub(github: github, repositorios: repositorios) }
-    public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas")) }
+    public var oficina: OficinaGit { OficinaGit(github: github, raiz: Self.temporarios.appendingPathComponent("tarefas"), anotador: anotador) }
     public var memoria: MemoriaEmArquivo { MemoriaEmArquivo(arquivo: Self.pasta.appendingPathComponent("estado.json")) }
 
     /// Um motor só para um pedido sem ferramentas, numa pasta vazia, encerrado no fim.
@@ -325,13 +378,15 @@ public struct Configuracao: Sendable {
         let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("avulso-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: pasta, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: pasta) }
-        do {
-            let resultado = try await operacao(motor, pasta)
-            await motor.encerrar()
-            return resultado
-        } catch {
-            await motor.encerrar()
-            throw error
+        return try await ContextoDaTrilha.$rastro.withValue(Rastro(origem: .avulso)) {
+            do {
+                let resultado = try await operacao(motor, pasta)
+                await motor.encerrar()
+                return resultado
+            } catch {
+                await motor.encerrar()
+                throw error
+            }
         }
     }
 
@@ -364,37 +419,38 @@ public struct Configuracao: Sendable {
         return ambiente
     }
 
-    public var motor: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log") }
+    public var motor: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log", rotulo: "tarefas") }
 
     /// Sem o teto do plano, que existe para o agente não gastar a cota sozinho. No chat, quem pede é você.
-    public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log") }
+    public var motorDoChat: MotorACP { motor(usoMaximo: 100, log: "chat.log", rotulo: "conversas") }
 
     public func motorDoChat(guarda: GuardaDeLicoes?) -> MotorACP {
-        motor(usoMaximo: 100, log: "chat.log", guarda: guarda)
+        motor(usoMaximo: 100, log: "chat.log", rotulo: "conversas", guarda: guarda)
     }
 
     public func motorDoAgente(guarda: GuardaDeLicoes?) -> MotorACP {
-        motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log", guarda: guarda)
+        motor(usoMaximo: usoMaximoDoPlano, log: "adaptador.log", rotulo: "tarefas", guarda: guarda)
     }
 
     /// Para as rotinas e a iniciativa: aqui quem pede é o relógio, então o teto do plano volta a valer. Tem conexão própria, que não disputa
     /// a da conversa nem a das tarefas.
-    public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log") }
+    public var motorDoAssistente: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "assistente.log", rotulo: "assistente") }
 
     /// Para o Consolidador e o Lapidador: respeita o teto do plano, sempre pelo Claude, com conexão própria.
-    public var motorDaPersonalidade: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "personalidade.log") }
+    public var motorDaPersonalidade: MotorACP { motor(usoMaximo: usoMaximoDoPlano, log: "personalidade.log", rotulo: "personalidade") }
 
     public var atualizarMemoria: Bool { personalidade?.atualizarMemoria ?? true }
     public var mudarAlma: Bool { personalidade?.mudarAlma ?? true }
     public var intervaloDaAlmaEmHoras: Int { max(1, personalidade?.intervaloDaAlmaEmHoras ?? 24) }
     public var arquivoDoConsolidador: ConsolidadorEmArquivo { ConsolidadorEmArquivo(arquivo: ConhecimentoLocal.estadoDoConsolidador) }
 
-    private func motor(usoMaximo: Double, log: String, guarda: GuardaDeLicoes? = nil) -> MotorACP {
+    private func motor(usoMaximo: Double, log: String, rotulo: String = "tarefas", guarda: GuardaDeLicoes? = nil) -> MotorACP {
         let adaptador = adaptadorEmUso
         return MotorACP(.init(
             executavel: URL(fileURLWithPath: adaptador.executavel), argumentos: adaptador.argumentos, ambiente: ambiente(adaptador),
             modelo: modelo, usoMaximo: usoMaximo, sandbox: sandbox, dominiosLiberados: dominiosLiberados,
-            pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent(log)
+            pastasGravaveis: [Self.npm], log: Self.pasta.appendingPathComponent(log),
+            rotulo: rotulo, anotador: anotador
         ), guardaDeLicoes: guarda)
     }
 
@@ -422,7 +478,8 @@ public struct Configuracao: Sendable {
         return MotorCodex(.init(
             executavel: executavel, ambiente: ambiente,
             casa: CasaDoCodex(pasta: Self.pasta.appendingPathComponent("codex"), pastasGravaveis: [Self.npm]),
-            usoMaximo: usoMaximoDoPlano, log: Self.pasta.appendingPathComponent("codex.log")
+            usoMaximo: usoMaximoDoPlano, log: Self.pasta.appendingPathComponent("codex.log"),
+            anotador: anotador
         ))
     }
 
@@ -446,7 +503,7 @@ public struct Configuracao: Sendable {
         let homebrew = ["/opt/homebrew", "/usr/local"].filter { FileManager.default.fileExists(atPath: $0) }
         let porteiro = Porteiro(
             politica: politica, aprovador: aprovador, memoria: AprovacoesEmArquivo(arquivo: Self.pasta.appendingPathComponent("aprovacoes.json")),
-            revisor: revisor
+            revisor: revisor, anotador: anotador
         )
         return AcessoAoMac(
             porteiro: porteiro,
@@ -468,7 +525,7 @@ public struct Configuracao: Sendable {
     public func navegador(codex: MotorCodex?, comTeto: Bool = false) -> Navegador? {
         guard assistente != nil, sandbox else { return nil }
         let busca = codex.map { BuscaCodex(motor: $0, pasta: Self.temporarios.appendingPathComponent("busca"), comTeto: comTeto) }
-        return Navegador(busca: busca, leitor: LeitorHTTP(), revisor: revisor)
+        return Navegador(busca: busca, leitor: LeitorHTTP(anotador: anotador), revisor: revisor, anotador: anotador)
     }
 
     /// O Chrome do assistente. Nulo sem assistente, sem sandbox, com `assistente.navegador: false` ou sem o Chrome instalado.
@@ -485,7 +542,7 @@ public struct Configuracao: Sendable {
         return Agendador(
             arquivo: RotinasEmArquivo(arquivo: Self.pasta.appendingPathComponent("rotinas.json")),
             arquivoDeConsumo: consumoGlobal,
-            limites: limitesDasRotinas, notificar: notificar
+            limites: limitesDasRotinas, notificar: notificar, anotador: anotador
         )
     }
 
@@ -567,13 +624,13 @@ public struct Configuracao: Sendable {
     public var revisor: RevisorGemini {
         RevisorGemini(
             modelo: assistente?.revisor?.modelo ?? RevisorGemini.padrao, limiar: assistente?.revisor?.limiar ?? RevisorGemini.limiarPadrao,
-            chave: CofreDeToken.gemini
+            chave: CofreDeToken.gemini, anotador: anotador
         )
     }
 
     public var catalogo: [ModeloDeSubagente] { subagentes?.modelos ?? ModeloDeSubagente.catalogo }
     public var confiancaMinima: Double { subagentes?.confiancaMinima ?? 0.5 }
-    public var decisor: DecisorGemini { DecisorGemini(modelo: subagentes?.decisor ?? DecisorGemini.padrao, chave: CofreDeToken.gemini) }
+    public var decisor: DecisorGemini { DecisorGemini(modelo: subagentes?.decisor ?? DecisorGemini.padrao, chave: CofreDeToken.gemini, anotador: anotador) }
 
     /// O motor do Claude é o mesmo do agente principal: uma conexão só, com uma sessão para cada um.
     public func equipe(claude: MotorACP, codex: MotorCodex?) -> Subagentes? {
@@ -581,7 +638,7 @@ public struct Configuracao: Sendable {
         var motores: [Provedor: any MotorDeSubagentes] = [.claude: claude]
         if subagentes.comGPT { motores[.gpt] = codex }
         return Subagentes(
-            roteador: Roteador(catalogo: catalogo, reserva: modelo, decisor: decisor, motores: motores, confiancaMinima: confiancaMinima),
+            roteador: Roteador(catalogo: catalogo, reserva: modelo, decisor: decisor, motores: motores, confiancaMinima: confiancaMinima, anotador: anotador),
             limites: LimitesDaEquipe(aoMesmoTempo: subagentes.aoMesmoTempo ?? 3, porTarefa: subagentes.porTarefa ?? 6)
         )
     }
@@ -590,7 +647,7 @@ public struct Configuracao: Sendable {
 extension Configuracao: Decodable {
     private enum CodingKeys: String, CodingKey {
         case repositorios, adaptador, modelo, intervaloEmMinutos, usoMaximoDoPlano, limites, sandbox, dominiosLiberados, conhecimento, subagentes, assistente,
-             personalidade, pendencias, conversa, licoes
+             personalidade, pendencias, conversa, licoes, trilha
     }
 
     /// O que faltar no arquivo fica como veio de fábrica.
@@ -611,6 +668,7 @@ extension Configuracao: Decodable {
         pendencias = try campos.decodeIfPresent(AjustesDePendencias.self, forKey: .pendencias)
         conversa = try campos.decodeIfPresent(AjustesDaConversaNoArquivo.self, forKey: .conversa)
         licoes = try campos.decodeIfPresent(AjustesDeLicoes.self, forKey: .licoes)
+        trilha = try campos.decodeIfPresent(AjustesDaTrilhaNoArquivo.self, forKey: .trilha)
         let equipe = try campos.decodeIfPresent(AjustesDosSubagentes.self, forKey: .subagentes)
         executavelDoCodex = equipe?.codex
         subagentes = equipe?.ligado == false ? nil : equipe

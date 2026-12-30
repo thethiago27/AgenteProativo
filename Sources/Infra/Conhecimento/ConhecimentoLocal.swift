@@ -54,7 +54,7 @@ public struct ConhecimentoLocal: Sendable {
     ///
     /// `fontesDoApp` são as que dependem de uma permissão dada ao app (agenda, e-mail). Sem elas, o que já
     /// foi indexado delas fica como está. Vão por último: a primeira carga demora e não pode atrasar o resto.
-    public init(pastasExcluidas: [String] = [], fontesDoApp: [any FonteDeConhecimento] = []) throws {
+    public init(pastasExcluidas: [String] = [], fontesDoApp: [any FonteDeConhecimento] = [], anotador: (any Anotador)? = nil) throws {
         let indice = try IndiceSQLite(arquivo: Self.pasta.appendingPathComponent("indice.db"))
         comModelo = CodificadorE5.instalado()
         let codificador: any Codificador = comModelo ? CodificadorE5() : SemModelo()
@@ -74,7 +74,7 @@ public struct ConhecimentoLocal: Sendable {
                 FonteDeProjetos(pasta: Self.projetos.pasta),
                 claude, codex, kiro, repositorios, agente,
             ] + fontesDoApp,
-            indice: indice, codificador: codificador, pastasEsquecidas: projetos.excluidasPeloUsuario
+            indice: indice, codificador: codificador, pastasEsquecidas: projetos.excluidasPeloUsuario, anotador: anotador
         )
         recuperador = Recuperador(indice: indice, codificador: codificador, padrao: comModelo ? .hibrido : .palavras)
     }

@@ -30,11 +30,12 @@ public struct RevisorGemini: Revisor {
 
     public init(
         modelo: String = padrao, limiar: Double = limiarPadrao, chave: @escaping @Sendable () throws -> String,
-        enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+        enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
+        anotador: (any Anotador)? = nil
     ) {
         self.modelo = modelo
         self.limiar = limiar
-        cliente = ClienteGemini(chave: chave, enviar: enviar)
+        cliente = ClienteGemini(chave: chave, enviar: enviar, anotador: anotador)
     }
 
     public func avaliar(_ revisao: Revisao) async throws -> Revisao.Resultado {
@@ -49,11 +50,11 @@ public struct RevisorGemini: Revisor {
     }
 
     public func notas(_ revisao: Revisao) async throws -> Notas {
-        try Self.ler(try await decidir(corpo(revisao)))
+        try Self.ler(try await decidir(corpo(revisao), uso: Self.uso(de: revisao)))
     }
 
     public func chancesDoBotao(_ revisao: Revisao) async throws -> [String: Double] {
-        try Self.lerBotao(try await decidir(corpo(revisao)))
+        try Self.lerBotao(try await decidir(corpo(revisao), uso: Self.uso(de: revisao)))
     }
 
     public func inspecionar(_ texto: String) async throws -> Bool {
@@ -69,16 +70,26 @@ public struct RevisorGemini: Revisor {
     public func suspeita(_ texto: String) async throws -> Double {
         let resposta = try await decidir([
             "model": .texto(modelo), "input": .texto(try Self.emTexto(["text_from_the_web": .texto(texto)])), "questions": Self.sobreTexto,
-        ])
+        ], uso: "inspecao")
         guard let chance = resposta["answers"]["ordens"]["noul"].comoNumero else { throw ErroGemini(description: "resposta fora do formato") }
         return chance
     }
 
-    private func decidir(_ corpo: JSON) async throws -> JSON {
+    private func decidir(_ corpo: JSON, uso: String) async throws -> JSON {
         do {
-            return try await cliente.decidir(corpo)
+            return try await cliente.decidir(corpo, uso: uso)
         } catch is TokenAusente {
             throw ErroGemini(description: "falta a chave do Gemini. Cole em Ajustes › Conexões")
+        }
+    }
+
+    private static func uso(de revisao: Revisao) -> String {
+        switch revisao.tipo {
+        case .botao: "botao"
+        case .site: "site"
+        case .pagina: "pagina"
+        case .mudanca:
+            revisao.acoes.first?.hasPrefix("Schedule ") == true ? "rotina" : "acao"
         }
     }
 

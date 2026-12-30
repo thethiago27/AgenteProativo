@@ -73,6 +73,7 @@ Na primeira vez, o app instala o conector do Claude, o que leva alguns minutos, 
 - **O Claude trabalha num sandbox.** Nas tarefas, ele só escreve na pasta da tarefa e só alcança os domínios do `config.json`.
 - **O que é arriscado pergunta sempre.** Apagar sem a Lixeira ou enviar algo para fora depende de você. `sudo` e as pastas protegidas, nunca.
 - **As chaves ficam no Keychain.** Memória, conversas e índice ficam no seu Mac.
+- **Tudo o que o app decide fica auditável na [Trilha](docs/guia/trilha.md).** Guardada só neste Mac (`0600`, fora do Índice), com segredos ocultados, retenção automática e leitura pela Janela da Trilha (⌥⌘T) ou por `scripts/trilha.sh`.
 
 > [!IMPORTANT]
 > Os modelos recebem o que leem para responder. A lista do que vai para a Anthropic, o Google, a OpenAI e o GitHub, e quando, está em [O que vai para fora](docs/guia/privacidade.md).

@@ -42,6 +42,8 @@ actor Curadoria: FerramentasDoChat {
     struct Colheita: Sendable {
         /// Na ordem em que foram aceitos.
         var itens: [ItemDoFeed]
+        /// Quantos itens propostos foram recusados pela triagem em código.
+        var recusados: Int = 0
         /// Algum texto da internet parecia dar ordens ao Claude.
         var suspeito: Bool
         /// O que o Claude disse em `nada_novo`.
@@ -57,9 +59,11 @@ actor Curadoria: FerramentasDoChat {
     private let pasta: URL
     private let vestigios: Vestigios
     private let agora: @Sendable () -> Date
+    private let anotador: (any Anotador)?
     /// Só para o Navegador lembrar de onde veio cada endereço. Nenhuma conversa tem este id.
     private let sessao = UUID()
     private var triagem: TriagemDoFeed
+    private var recusados = 0
     private var pesquisas = 0
     private var paginas = 0
     private var suspeito = false
@@ -70,7 +74,8 @@ actor Curadoria: FerramentasDoChat {
     /// `vestigios` são os trechos pessoais do MEMORIA.md, para reconhecer um endereço que leve um deles.
     init(
         _ contexto: TriagemDoFeed.Contexto, consultas: Consultas, navegador: Navegador?, porteiro: Porteiro, pasta: URL,
-        vestigios: Vestigios = Vestigios(), agora: @escaping @Sendable () -> Date = { .now }
+        vestigios: Vestigios = Vestigios(), agora: @escaping @Sendable () -> Date = { .now },
+        anotador: (any Anotador)? = nil
     ) {
         triagem = TriagemDoFeed(contexto)
         self.consultas = consultas
@@ -79,6 +84,7 @@ actor Curadoria: FerramentasDoChat {
         self.pasta = pasta
         self.vestigios = vestigios
         self.agora = agora
+        self.anotador = anotador
         capacidades = navegador.map { $0.pesquisa ? [.pesquisa, .paginas, .feed] : [.paginas, .feed] } ?? [.feed]
     }
 
@@ -86,7 +92,7 @@ actor Curadoria: FerramentasDoChat {
     func fechar() async -> Colheita {
         fechada = true
         await navegador?.esquecer(sessao)
-        return Colheita(itens: triagem.aceitos, suspeito: suspeito, motivo: motivo, falha: semCota)
+        return Colheita(itens: triagem.aceitos, recusados: recusados, suspeito: suspeito, motivo: motivo, falha: semCota)
     }
 
     private func conferir() throws {
@@ -164,10 +170,28 @@ actor Curadoria: FerramentasDoChat {
 
     func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String {
         try conferir()
-        _ = try triagem.aceitar(proposta, agora: agora()).get()
-        let (quantos, maximo) = (triagem.aceitos.count, triagem.contexto.itensPorVez)
-        return triagem.cheia ? "Guardado. O feed desta vez está completo, com \(maximo). Pode terminar."
-            : "Guardado: \(quantos) de \(maximo). Mande outro se achar algo que valha a pena, ou termine."
+        switch triagem.aceitar(proposta, agora: agora()) {
+        case .success:
+            anotador?.decidir(
+                .feed,
+                "Feed aceito: \(proposta.titulo)",
+                resultado: "aceito",
+                campos: ["titulo": proposta.titulo, "endereco": proposta.link]
+            )
+            let (quantos, maximo) = (triagem.aceitos.count, triagem.contexto.itensPorVez)
+            return triagem.cheia ? "Guardado. O feed desta vez está completo, com \(maximo). Pode terminar."
+                : "Guardado: \(quantos) de \(maximo). Mande outro se achar algo que valha a pena, ou termine."
+        case .failure(let recusa):
+            recusados += 1
+            anotador?.decidir(
+                .feed,
+                "Feed recusado: \(proposta.titulo)",
+                resultado: "recusado",
+                motivo: recusa.description,
+                campos: ["titulo": proposta.titulo, "endereco": proposta.link]
+            )
+            throw recusa
+        }
     }
 
     func nadaNovo(_ motivo: String) async throws -> String {

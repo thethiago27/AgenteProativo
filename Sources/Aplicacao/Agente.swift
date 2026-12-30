@@ -35,6 +35,7 @@ public actor Agente {
     private let aoMudar: @Sendable (Estado) -> Void
     private let aoTerminar: @Sendable (Registro, [String]) async -> Void
     private let aoDesfazer: @Sendable (Registro) async -> Void
+    private let anotador: (any Anotador)?
 
     public private(set) var estado: Estado
     private var rodando = false
@@ -60,7 +61,8 @@ public actor Agente {
         agora: @escaping @Sendable () -> Date = { Date() },
         aoMudar: @escaping @Sendable (Estado) -> Void = { _ in },
         aoTerminar: @escaping @Sendable (Registro, [String]) async -> Void = { _, _ in },
-        aoDesfazer: @escaping @Sendable (Registro) async -> Void = { _ in }
+        aoDesfazer: @escaping @Sendable (Registro) async -> Void = { _ in },
+        anotador: (any Anotador)? = nil
     ) throws {
         self.fonte = fonte
         self.triador = triador
@@ -80,6 +82,7 @@ public actor Agente {
         self.aoMudar = aoMudar
         self.aoTerminar = aoTerminar
         self.aoDesfazer = aoDesfazer
+        self.anotador = anotador
 
         var inicial = try memoria.carregar()
         if let interrompida = inicial.emAndamento {
@@ -102,14 +105,57 @@ public actor Agente {
         // Uma falha ao buscar novidades não pode travar o que já está na fila.
         var falhaNaFonte: (any Error)?
         do { try await captar() } catch { falhaNaFonte = error }
-        while let evento = proximo() { try await trabalhar(em: evento) }
+        var trabalhou = false
+        while let evento = proximo() {
+            trabalhou = true
+            try await trabalhar(em: evento)
+        }
+        if !trabalhou, !estado.fila.isEmpty {
+            var campos: [String: String] = ["esperando": "\(estado.fila.count)"]
+            let motivo: String
+            let resultado: String
+            if let pausa = estado.pausa {
+                resultado = "pausa"
+                motivo = pausa
+            } else if let adiadoAte = estado.adiadoAte, agora() < adiadoAte {
+                resultado = "adiado"
+                motivo = "adiado pelo plano"
+                campos["ate"] = LinhaDaTrilha.formatarDataUTC(adiadoAte)
+            } else if estado.inicios.count >= limites.tarefasPorDia {
+                resultado = "limite"
+                motivo = "limite de \(limites.tarefasPorDia) tarefas por dia"
+            } else {
+                resultado = "parado"
+                motivo = desligado ? "agente desligado" : "fila parada"
+            }
+            anotador?.decidir(
+                .fila,
+                "Fila com \(estado.fila.count) esperando: \(motivo)",
+                resultado: resultado,
+                motivo: motivo,
+                campos: campos
+            )
+        }
         try persistir()
         if let falhaNaFonte { throw falhaNaFonte }
     }
 
     private func captar() async throws {
         for evento in try await fonte.buscar() where estado.vistos[evento.id] == nil {
-            let triagem = await decidir(evento)
+            let (triagem, trava) = await decidir(evento)
+            anotador?.decidir(
+                .triagem,
+                "Triagem: \(triagem.decisao.rawValue) — \(evento.titulo)",
+                resultado: triagem.decisao.rawValue,
+                motivo: triagem.motivo,
+                campos: [
+                    "repositorio": evento.repositorio.description,
+                    "tipoDoEvento": evento.tipo.rawValue,
+                    "titulo": evento.titulo,
+                    "assunto": evento.assunto,
+                    "trava": trava,
+                ]
+            )
             estado.vistos[evento.id] = agora()
             switch triagem.decisao {
             case .ignorar: registrar(evento, .ignorado, triagem.motivo)
@@ -121,20 +167,20 @@ public actor Agente {
     }
 
     /// As travas vêm antes do modelo: nenhum texto de evento consegue passar por elas.
-    private func decidir(_ evento: Evento) async -> Triagem {
+    private func decidir(_ evento: Evento) async -> (triagem: Triagem, trava: String) {
         if !evento.autorConfiavel {
-            return Triagem(motivo: "Veio de alguém de fora. Texto de terceiros não dispara ação.", decisao: .avisar)
+            return (Triagem(motivo: "Veio de alguém de fora. Texto de terceiros não dispara ação.", decisao: .avisar), "autor de fora")
         }
         if estado.fila.contains(where: { $0.assunto == evento.assunto }) || estado.emAndamento?.assunto == evento.assunto {
-            return Triagem(motivo: "Já está na fila.", decisao: .ignorar)
+            return (Triagem(motivo: "Já está na fila.", decisao: .ignorar), "já na fila")
         }
         if (estado.tentativas[evento.assunto]?.quantas ?? 0) >= limites.tentativasPorAssunto {
-            return Triagem(motivo: "Já tentei \(limites.tentativasPorAssunto) vezes nesta semana. Preciso de você.", decisao: .avisar)
+            return (Triagem(motivo: "Já tentei \(limites.tentativasPorAssunto) vezes nesta semana. Preciso de você.", decisao: .avisar), "tentativas esgotadas")
         }
         do {
-            return try await triador.triar(evento)
+            return (try await triador.triar(evento), "Triador")
         } catch {
-            return Triagem(motivo: "A triagem falhou: \(error)", decisao: .avisar)
+            return (Triagem(motivo: "A triagem falhou: \(error)", decisao: .avisar), "falha do Triador")
         }
     }
 
@@ -166,30 +212,74 @@ public actor Agente {
 
         let historicoAntes = estado.historico.first?.id
         let turnoDaTarefa = UUID()
-        do {
-            try await executar(evento, turno: turnoDaTarefa)
-        } catch ErroDoMotor.limiteDoPlano(let ate) {
-            devolver(evento)
-            estado.adiadoAte = ate ?? agora().addingTimeInterval(3_600)
-        } catch ErroDoMotor.precisaDeVoce(let motivo) {
-            devolver(evento)
-            estado.pausa = motivo
-        } catch ErroDoMotor.falhou(let motivo) {
-            registrar(evento, .falhou, motivo)
-        } catch is PrazoEsgotado {
-            registrar(evento, .falhou, "Passou de \(limites.minutosPorTarefa) minutos.")
-        } catch {
-            registrar(evento, .falhou, "\(error)")
+        let rastroDaTarefa = Rastro(origem: .tarefa, tarefa: evento.id)
+        var situacaoEspecial: (situacao: String, detalhe: String, falhou: Bool)?
+
+        await ContextoDaTrilha.$rastro.withValue(rastroDaTarefa) {
+            do {
+                try await executar(evento, turno: turnoDaTarefa, tentativa: quantas)
+            } catch ErroDoMotor.limiteDoPlano(let ate) {
+                devolver(evento)
+                estado.adiadoAte = ate ?? agora().addingTimeInterval(3_600)
+                situacaoEspecial = ("adiado pelo plano", "Limite do plano atingido", false)
+            } catch ErroDoMotor.precisaDeVoce(let motivo) {
+                devolver(evento)
+                estado.pausa = motivo
+                situacaoEspecial = ("pausado", motivo, true)
+            } catch ErroDoMotor.falhou(let motivo) {
+                registrar(evento, .falhou, motivo)
+            } catch is PrazoEsgotado {
+                registrar(evento, .falhou, "Passou de \(limites.minutosPorTarefa) minutos.")
+            } catch {
+                registrar(evento, .falhou, "\(error)")
+            }
         }
         let recusas = recusasDaTarefa
         recusasDaTarefa = []
         let licoesUsadas = licoesDaTarefa
         licoesDaTarefa = []
-        retirados.remove(evento.id)
+        let foiRetirado = retirados.remove(evento.id) != nil
         let registroNovo = estado.historico.first.flatMap { $0.id != historicoAntes ? $0 : nil }
         estado.emAndamento = nil
         estado.equipe = nil
         try persistir()
+
+        let duracao = max(0, agora().timeIntervalSince(comeco))
+        var camposFim: [String: String] = [
+            "titulo": evento.titulo,
+            "repositorio": evento.repositorio.description,
+        ]
+        let situacaoFim: String
+        let detalheFim: String
+        let falhouFim: Bool
+        if let registroNovo {
+            situacaoFim = foiRetirado ? "retirado" : registroNovo.situacao.rawValue
+            detalheFim = registroNovo.detalhe
+            falhouFim = registroNovo.situacao == .falhou
+            if let pr = registroNovo.pullRequest {
+                camposFim["pr"] = "#\(pr.numero)"
+                camposFim["endereco"] = pr.url
+            }
+        } else if let esp = situacaoEspecial {
+            situacaoFim = foiRetirado ? "retirado" : esp.situacao
+            detalheFim = esp.detalhe
+            falhouFim = esp.falhou
+        } else {
+            situacaoFim = foiRetirado ? "retirado" : "concluido"
+            detalheFim = ""
+            falhouFim = false
+        }
+        camposFim["situacao"] = situacaoFim
+        if !detalheFim.isEmpty { camposFim["detalhe"] = detalheFim }
+        anotador?.anotar(
+            .trabalhoFim,
+            "Tarefa \(situacaoFim): \(evento.titulo)",
+            campos: camposFim,
+            duracao: duracao,
+            falhou: falhouFim,
+            rastro: rastroDaTarefa
+        )
+
         if let registroNovo {
             if !licoesUsadas.isEmpty {
                 try? await registroDeExposicoes?.registrarResultado(
@@ -201,7 +291,7 @@ public actor Agente {
         }
     }
 
-    private func executar(_ evento: Evento, turno: UUID) async throws {
+    private func executar(_ evento: Evento, turno: UUID, tentativa: Int) async throws {
         let bancada = try await oficina.preparar(evento)
         var identidadesIncluidas: [IdentidadeDaLicao] = []
         var textosIncluidos: [String] = []
@@ -229,8 +319,23 @@ public actor Agente {
                 textoProjeto = await projeto(evento.repositorio)
             }
 
+            let lembrancas = await lembrar(evento)
+            anotador?.anotar(
+                .trabalhoInicio,
+                "Tarefa iniciada: \(evento.titulo)",
+                campos: [
+                    "titulo": evento.titulo,
+                    "evento": evento.id,
+                    "repositorio": evento.repositorio.description,
+                    "tentativa": "\(tentativa)",
+                    "limite": "\(limites.tentativasPorAssunto)",
+                    "licoes": "\(identidadesIncluidas.count)",
+                    "lembrancas": "\(lembrancas.count)",
+                ]
+            )
+
             let instrucoes = Instrucoes.montar(
-                para: evento, lembrancas: await lembrar(evento), perfil: await perfil(),
+                para: evento, lembrancas: lembrancas, perfil: await perfil(),
                 projeto: textoProjeto, comEquipe: subagentes != nil
             )
             let resumo = try await comEquipe(evento, pasta: bancada.pasta, licoesIncluidas: textosIncluidos) { equipe in
@@ -263,7 +368,7 @@ public actor Agente {
         _ operacao: (Equipe?) async throws -> String
     ) async throws -> String {
         guard let subagentes else { return try await operacao(nil) }
-        let equipe = Equipe(subagentes, pasta: pasta, repositorio: evento.repositorio, licoesIncluidas: licoesIncluidas) { acao, quem in
+        let equipe = Equipe(subagentes, pasta: pasta, repositorio: evento.repositorio, licoesIncluidas: licoesIncluidas, anotador: anotador) { acao, quem in
             await self.autorizar(acao, evento: evento, pasta: pasta, quem: quem)
         }
         let espelho = Task { for await retratos in equipe.mudancas { self.mostrar(retratos) } }
@@ -292,13 +397,40 @@ public actor Agente {
 
     private func concluir(_ evento: Evento, bancada: Bancada, resumo: String) async throws {
         let arquivos = try await oficina.arquivosAlterados(em: bancada)
-        guard !arquivos.isEmpty else { return registrar(evento, .semMudanca, resumo) }
+        guard !arquivos.isEmpty else {
+            anotador?.decidir(
+                .publicacao,
+                "Publicação: sem mudança (\(evento.titulo))",
+                resultado: "semMudanca",
+                campos: ["arquivos": ""]
+            )
+            return registrar(evento, .semMudanca, resumo)
+        }
 
         let veredito = politica.avaliarPublicacao(arquivos)
-        guard await resolver(veredito, evento: evento, acao: "Publicar \(arquivos.joined(separator: ", "))", assinatura: nil) else {
+        let vereditoTexto = Self.textoDoVeredito(veredito).nome
+        let listaArquivos = arquivos.joined(separator: ", ")
+        guard await resolver(veredito, evento: evento, acao: "Publicar \(listaArquivos)", assinatura: nil) else {
+            anotador?.decidir(
+                .publicacao,
+                "Publicação recusada: \(listaArquivos)",
+                resultado: "recusada",
+                campos: ["arquivos": listaArquivos, "veredito": vereditoTexto]
+            )
             return registrar(evento, .falhou, "Não publiquei a mudança. \(resumo)")
         }
         let pullRequest = try await oficina.publicar(bancada, evento: evento, resumo: resumo)
+        anotador?.decidir(
+            .publicacao,
+            "PR #\(pullRequest.numero) publicado",
+            resultado: "publicado",
+            campos: [
+                "arquivos": listaArquivos,
+                "veredito": vereditoTexto,
+                "pr": "#\(pullRequest.numero)",
+                "endereco": pullRequest.url,
+            ]
+        )
         registrar(evento, .publicado, resumo, pullRequest)
     }
 
@@ -313,12 +445,31 @@ public actor Agente {
     private func resolver(
         _ veredito: Veredito, evento: Evento, acao: String, assinatura: String?, quem: Subagente? = nil
     ) async -> Bool {
+        let aprovacoes = assinatura.map { estado.confianca[$0] ?? 0 } ?? 0
+        let (nomeVeredito, motivoVeredito) = Self.textoDoVeredito(veredito)
+        var campos: [String: String] = [
+            "acao": acao,
+            "veredito": nomeVeredito,
+            "aprovacoes": "\(aprovacoes)",
+        ]
+        if let quem { campos["quem"] = quem.rotulo }
+
+        let permitido: Bool
         switch veredito {
-        case .permitir: return true
-        case .negar: return false
+        case .permitir:
+            permitido = true
+        case .negar:
+            permitido = false
         case .perguntar(let motivo):
             let pedido = Pedido(repositorio: evento.repositorio, tarefa: evento.titulo, acao: acao, motivo: motivo, quem: quem?.rotulo)
             let resposta = await aprovador.pedir(pedido)
+            let respostaTexto: String
+            switch resposta {
+            case .aprovado: respostaTexto = "aprovado"
+            case .recusado: respostaTexto = "recusado"
+            case .semResposta: respostaTexto = "semResposta"
+            }
+            campos["resposta"] = respostaTexto
             if resposta == .recusado { recusasDaTarefa.append(acao) }
             if let assinatura {
                 switch resposta {
@@ -327,7 +478,23 @@ public actor Agente {
                 case .semResposta: break
                 }
             }
-            return resposta == .aprovado
+            permitido = resposta == .aprovado
+        }
+        anotador?.decidir(
+            .autonomia,
+            "Autonomia (\(nomeVeredito)): \(acao) → \(permitido ? "permitida" : "negada")",
+            resultado: permitido ? "permitida" : "negada",
+            motivo: motivoVeredito,
+            campos: campos
+        )
+        return permitido
+    }
+
+    private static func textoDoVeredito(_ veredito: Veredito) -> (nome: String, motivo: String?) {
+        switch veredito {
+        case .permitir: ("permitir", nil)
+        case .negar(let m): ("negar", m)
+        case .perguntar(let m): ("perguntar", m)
         }
     }
 
@@ -337,17 +504,30 @@ public actor Agente {
     public func pedir(_ evento: Evento) throws {
         let conhecidos = estado.fila.map(\.id) + estado.historico.map(\.evento.id) + [estado.emAndamento?.id].compactMap(\.self)
         retirados.remove(evento.id)
-        guard !conhecidos.contains(evento.id) else { return }
+        guard !conhecidos.contains(evento.id) else {
+            anotador?.decidir(.controle, "Pedido ignorado (já conhecido): \(evento.titulo)", resultado: "ignorado", campos: ["pedido": "pedir", "efeito": "já conhecido", "evento": evento.id])
+            return
+        }
         estado.fila.append(evento)
         try persistir()
+        anotador?.decidir(.controle, "Tarefa enfileirada: \(evento.titulo)", resultado: "enfileirado", campos: ["pedido": "pedir", "efeito": "enfileirado", "evento": evento.id])
     }
 
     /// Tira da fila as tarefas de um plano cancelado ou pausado. A que já está em andamento termina.
     public func retirar(_ ids: Set<Evento.ID>) throws {
-        if let atual = estado.emAndamento?.id, ids.contains(atual) { retirados.insert(atual) }
-        guard estado.fila.contains(where: { ids.contains($0.id) }) else { return }
-        estado.fila.removeAll { ids.contains($0.id) }
-        try persistir()
+        var efeito: [String] = []
+        if let atual = estado.emAndamento?.id, ids.contains(atual) {
+            retirados.insert(atual)
+            efeito.append("em andamento marcada")
+        }
+        let removidas = estado.fila.count { ids.contains($0.id) }
+        if removidas > 0 {
+            estado.fila.removeAll { ids.contains($0.id) }
+            try persistir()
+            efeito.append("\(removidas) removida(s) da fila")
+        }
+        let resumoEfeito = efeito.isEmpty ? "nenhuma encontrada" : efeito.joined(separator: ", ")
+        anotador?.decidir(.controle, "Retirar tarefas: \(resumoEfeito)", resultado: resumoEfeito, campos: ["pedido": "retirar", "efeito": resumoEfeito])
     }
 
     /// Para trocar este agente por outro, com ajustes novos: termina a tarefa em andamento e não começa mais nenhuma. Falso
@@ -360,12 +540,14 @@ public actor Agente {
     public func pausar() throws {
         estado.pausa = "Pausado por você"
         try persistir()
+        anotador?.decidir(.controle, "Agente pausado", resultado: "pausado", campos: ["pedido": "pausar", "efeito": "pausado"])
     }
 
     public func retomar() throws {
         estado.pausa = nil
         estado.adiadoAte = nil
         try persistir()
+        anotador?.decidir(.controle, "Agente retomado", resultado: "retomado", campos: ["pedido": "retomar", "efeito": "retomado"])
     }
 
     /// Fecha o PR e apaga o branch que o agente criou.
@@ -380,6 +562,7 @@ public actor Agente {
             desfeitoRegistro = estado.historico[posicao]
         }
         try persistir()
+        anotador?.decidir(.controle, "PR #\(pullRequest.numero) desfeito", resultado: "desfeito", campos: ["pedido": "desfazer", "efeito": "PR #\(pullRequest.numero) fechado"])
         if let desfeitoRegistro { await aoDesfazer(desfeitoRegistro) }
     }
 

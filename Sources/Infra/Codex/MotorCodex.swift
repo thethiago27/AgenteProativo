@@ -16,11 +16,12 @@ public actor MotorCodex: MotorDeSubagentes {
         public var usoMaximo: Double
         public var exigirAssinatura: Bool
         public var log: URL?
+        public var anotador: (any Anotador)?
         var casa: CasaDoCodex
 
         init(
             executavel: URL, ambiente: [String: String], casa: CasaDoCodex, modelo: String = "gpt-6.2-sol",
-            usoMaximo: Double = 60, exigirAssinatura: Bool = true, log: URL? = nil
+            usoMaximo: Double = 60, exigirAssinatura: Bool = true, log: URL? = nil, anotador: (any Anotador)? = nil
         ) {
             self.executavel = executavel
             self.ambiente = ambiente
@@ -29,6 +30,7 @@ public actor MotorCodex: MotorDeSubagentes {
             self.usoMaximo = usoMaximo
             self.exigirAssinatura = exigirAssinatura
             self.log = log
+            self.anotador = anotador
         }
     }
 
@@ -44,6 +46,8 @@ public actor MotorCodex: MotorDeSubagentes {
         var examinados: [String] = []
         /// Só numa sessão de busca, que acaba quando a lista de resultados chega.
         var busca: Busca?
+        var rastro: Rastro
+        var coletor: ColetorDoTurno
     }
 
     private struct Busca {
@@ -175,8 +179,34 @@ public actor MotorCodex: MotorDeSubagentes {
     ) async throws -> (texto: String, busca: Busca?) {
         let id = try await abrirSessao(conexao, tarefa, soPesquisa: busca != nil)
         let (fim, avisar) = AsyncStream<JSON>.makeStream()
-        sessoes[id] = Sessao(pasta: tarefa.pasta, autorizar: autorizar, fim: avisar, conexao: numero, busca: busca)
+        var rastro = ContextoDaTrilha.atual()
+        rastro.sessao = id
+        rastro.turno = rastro.turno ?? UUID()
+        rastro.motor = "codex"
+        if rastro.quem == nil { rastro.quem = "codex" }
+
+        let coletor = ColetorDoTurno(rastro: rastro, comeco: Date(), comConteudo: ajustes.anotador?.querConteudo == true)
+        sessoes[id] = Sessao(
+            pasta: tarefa.pasta, autorizar: autorizar, fim: avisar, conexao: numero,
+            busca: busca, rastro: rastro, coletor: coletor
+        )
         defer { sessoes[id] = nil }
+
+        let modeloUsado = tarefa.modelo ?? ajustes.modelo
+        let perfilSandbox = tarefa.somenteLeitura ? "readOnly" : "workspaceWrite"
+        let uso = busca != nil ? "pesquisa" : "subagente"
+        ajustes.anotador?.anotar(
+            .pedido,
+            "Pedido ao Codex (\(uso), \(modeloUsado))",
+            campos: [
+                "uso": uso,
+                "modelo": modeloUsado,
+                "sandbox": perfilSandbox,
+                "caracteres": "\(tarefa.instrucoes.count)",
+            ],
+            rastro: rastro,
+            conteudo: { ["pedido": tarefa.instrucoes] }
+        )
 
         var pedido: [String: JSON] = [
             "threadId": .texto(id), "input": [["type": "text", "text": .texto(tarefa.instrucoes), "text_elements": []]],
@@ -195,11 +225,31 @@ public actor MotorCodex: MotorDeSubagentes {
                 if await self.emCurso(id) { await conexao.encerrar() }
             }
         }
+
+        let status = resultado?["status"].comoTexto
+        let falhouTurno = status != "completed"
+        if var c = sessoes[id]?.coletor {
+            let passos = c.terminar(motivo: status ?? "encerrada", falhou: falhouTurno, em: Date())
+            sessoes[id]?.coletor = c
+            for p in passos { ajustes.anotador?.anotar(p) }
+        }
+
         try Task.checkCancellation()
         guard let resultado else { throw ErroRPC.encerrada }
         // Com a lista na mão, o resumo que o modelo ainda escreveria só gastaria tempo e cota.
         if resultado == Self.achou { _ = try? await conexao.pedir("turn/interrupt", ["threadId": .texto(id), "turnId": turno]) }
-        guard resultado["status"].comoTexto == "completed" else { throw Self.traduzir(resultado) }
+        guard status == "completed" else {
+            let tipoErro = resultado["error"]["codexErrorInfo"].comoTexto ?? status ?? "erro"
+            let msgErro = resultado["error"]["message"].comoTexto ?? "sem motivo"
+            ajustes.anotador?.anotar(
+                .falhaDoModelo,
+                "Falha do Codex (\(tipoErro)): \(msgErro)",
+                campos: ["tipo": tipoErro, "mensagem": msgErro],
+                falhou: true,
+                rastro: rastro
+            )
+            throw Self.traduzir(resultado)
+        }
         return ((sessoes[id]?.texto ?? "").trimmingCharacters(in: .whitespacesAndNewlines), sessoes[id]?.busca)
     }
 
@@ -233,9 +283,36 @@ public actor MotorCodex: MotorDeSubagentes {
         let desta = numero
         var ambiente = ajustes.ambiente
         ambiente["CODEX_HOME"] = casa.pasta.path
+        let anotador = ajustes.anotador
+        let escuta: ConexaoJSONRPC.Escuta?
+        if let anotador {
+            escuta = { sentido, linha, mensagem in
+                guard anotador.querProtocolo else { return }
+                let metodo = mensagem?["method"].comoTexto
+                let reqId: String? = mensagem?["id"].comoTexto ?? mensagem?["id"].comoNumero.map { "\(Int($0))" }
+                let sessaoId = mensagem?["params"]["threadId"].comoTexto
+                var campos: [String: String] = [
+                    "processo": "codex",
+                    "sentido": sentido.rawValue,
+                    "json": mensagem != nil ? "sim" : "texto solto",
+                ]
+                if let metodo { campos["metodo"] = metodo }
+                if let reqId { campos["id"] = reqId }
+                anotador.anotar(PassoDaTrilha(
+                    tipo: .protocolo,
+                    rastro: Rastro(origem: .app, sessao: sessaoId, motor: "codex", quem: "codex"),
+                    descricao: "codex \(sentido.rawValue) \(metodo ?? (mensagem == nil ? "texto solto" : "resposta"))",
+                    campos: campos,
+                    conteudo: ["linha": String(decoding: linha, as: UTF8.self)]
+                ))
+            }
+        } else {
+            escuta = nil
+        }
         let nova = try ConexaoJSONRPC(
             // Estrito: se uma versão nova não conhecer uma das travas, ele se recusa a abrir.
             executavel: ajustes.executavel, argumentos: ["app-server", "--strict-config"], ambiente: ambiente, log: ajustes.log,
+            rotulo: "codex", anotador: anotador, escuta: escuta,
             aoPedido: { [weak self] metodo, parametros in
                 guard let self else { throw ErroRPC.encerrada }
                 return try await self.atender(metodo, parametros)
@@ -355,6 +432,16 @@ public actor MotorCodex: MotorDeSubagentes {
         if metodo == "account/login/completed" { login?.fim.yield(parametros) }
         guard let id = parametros["threadId"].comoTexto, sessoes[id] != nil else { return }
         let item = parametros["item"]
+
+        if let anotador = ajustes.anotador {
+            let novidades = Self.novidades(metodo: metodo, parametros: parametros)
+            let agora = Date()
+            for nov in novidades {
+                let passos = sessoes[id]?.coletor.receber(nov, em: agora) ?? []
+                for p in passos { anotador.anotar(p) }
+            }
+        }
+
         switch (metodo, item["type"].comoTexto) {
         case ("item/started", "fileChange"):
             guard let edicao = item["id"].comoTexto else { return }
@@ -389,21 +476,127 @@ public actor MotorCodex: MotorDeSubagentes {
         }
     }
 
+    static func novidades(metodo: String, parametros: JSON) -> [ColetorDoTurno.Novidade] {
+        let item = parametros["item"]
+        let tipoItem = item["type"].comoTexto
+        let itemId = item["id"].comoTexto ?? UUID().uuidString
+
+        switch (metodo, tipoItem) {
+        case ("item/started", "commandExecution"):
+            let cmd = item["command"].comoTexto
+            return [.ferramentaComecou(id: itemId, nome: "commandExecution", nativa: true, tipo: "command", titulo: cmd, entrada: cmd)]
+        case ("item/completed", "commandExecution"):
+            let cmd = item["command"].comoTexto
+            let saida = item["aggregatedOutput"].comoTexto
+            let codigo = item["exitCode"].comoNumero.map { Int($0) }
+            let sit = Self.situacaoDoItem(item["status"].comoTexto, codigoDeSaida: codigo)
+            return [.ferramentaMudou(id: itemId, titulo: cmd, entrada: cmd, saida: saida, situacao: sit, codigoDeSaida: codigo)]
+
+        case ("item/started", "fileChange"):
+            let caminhos = item["changes"].comoLista.compactMap { $0["path"].comoTexto }.joined(separator: ", ")
+            return [.ferramentaComecou(id: itemId, nome: "fileChange", nativa: true, tipo: "edit", titulo: caminhos.isEmpty ? nil : caminhos, entrada: caminhos.isEmpty ? nil : caminhos)]
+        case ("item/completed", "fileChange"):
+            let caminhos = item["changes"].comoLista.compactMap { $0["path"].comoTexto }.joined(separator: ", ")
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            let saida = (try? enc.encode(item["changes"])).map { String(decoding: $0, as: UTF8.self) }
+            let sit = Self.situacaoDoItem(item["status"].comoTexto, codigoDeSaida: nil)
+            return [.ferramentaMudou(id: itemId, titulo: caminhos.isEmpty ? nil : caminhos, entrada: caminhos.isEmpty ? nil : caminhos, saida: saida, situacao: sit, codigoDeSaida: nil)]
+
+        case ("item/started", "webSearch"):
+            let query = item["query"].comoTexto
+            return [.ferramentaComecou(id: itemId, nome: "webSearch", nativa: true, tipo: "search", titulo: query, entrada: query)]
+        case ("item/completed", "webSearch"):
+            let query = item["query"].comoTexto
+            let resultados = item["results"].comoLista.compactMap { r -> String? in
+                guard let url = r["url"].comoTexto else { return nil }
+                let titulo = r["title"].comoTexto ?? ""
+                return titulo.isEmpty ? url : "\(titulo) (\(url))"
+            }.joined(separator: "\n")
+            let sit = Self.situacaoDoItem(item["status"].comoTexto, codigoDeSaida: nil)
+            return [.ferramentaMudou(id: itemId, titulo: query, entrada: query, saida: resultados.isEmpty ? nil : resultados, situacao: sit, codigoDeSaida: nil)]
+
+        case ("item/completed", "agentMessage"):
+            guard let texto = item["text"].comoTexto, !texto.isEmpty else { return [] }
+            return [.texto(texto)]
+
+        case ("item/completed", "reasoning"):
+            let resumo = item["summary"].comoLista.compactMap(\.comoTexto).joined(separator: "\n")
+            let texto = resumo.isEmpty ? (item["text"].comoTexto ?? "") : resumo
+            guard !texto.isEmpty else { return [] }
+            return [.pensamento(texto)]
+
+        case ("turn/completed", _):
+            if let total = parametros["turn"]["usage"]["totalTokens"].comoNumero ?? parametros["usage"]["totalTokens"].comoNumero {
+                return [.uso(usados: Int(total), tamanho: nil)]
+            }
+            return []
+
+        default:
+            return []
+        }
+    }
+
+    private static func situacaoDoItem(_ status: String?, codigoDeSaida: Int?) -> ColetorDoTurno.Situacao {
+        switch status {
+        case "failed", "error": return .falhou
+        case "declined", "cancelled": return .recusada
+        case "completed":
+            if let codigo = codigoDeSaida, codigo != 0 { return .falhou }
+            return .concluida
+        default:
+            if let codigo = codigoDeSaida, codigo != 0 { return .falhou }
+            return .concluida
+        }
+    }
+
     private func atender(_ metodo: String, _ parametros: JSON) async throws -> JSON {
         guard ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"].contains(metodo) else {
             throw ErroRPC(codigo: -32601, mensagem: "Método não suportado: \(metodo)", dados: .nulo)
         }
+        let inicio = Date()
         guard let id = parametros["threadId"].comoTexto, let item = parametros["itemId"].comoTexto, let sessao = sessoes[id],
               // O id da execução da guarda termina no do item. Uma nova tentativa fora do sandbox termina em `:retry`.
               let exame = sessao.examinados.firstIndex(where: { $0.hasSuffix(":\(item)") })
-        else { return ["decision": "decline"] }
+        else {
+            ajustes.anotador?.anotar(
+                .permissao,
+                "Permissão Codex: decline (sem exame)",
+                campos: ["metodo": metodo, "resposta": "decline"],
+                duracao: max(0, Date().timeIntervalSince(inicio)),
+                rastro: Rastro(origem: .app, sessao: parametros["threadId"].comoTexto, chamada: parametros["itemId"].comoTexto, motor: "codex", quem: "codex")
+            )
+            return ["decision": "decline"]
+        }
         sessoes[id]?.examinados.remove(at: exame)
 
-        for acao in Self.acoes(metodo, parametros, edicao: sessao.edicoes[item] ?? [], pasta: sessao.pasta) {
-            guard await sessao.autorizar(acao) else { return ["decision": "decline"] }
+        var rastroChamada = sessao.rastro
+        rastroChamada.chamada = item
+        let acoes = Self.acoes(metodo, parametros, edicao: sessao.edicoes[item] ?? [], pasta: sessao.pasta)
+        var aceito = true
+        for acao in acoes {
+            let ok = await ContextoDaTrilha.$rastro.withValue(rastroChamada) {
+                await sessao.autorizar(acao)
+            }
+            if !ok {
+                aceito = false
+                break
+            }
         }
+        let decisao = aceito ? "accept" : "decline"
+        ajustes.anotador?.anotar(
+            .permissao,
+            "Permissão Codex: \(decisao)",
+            campos: [
+                "metodo": metodo,
+                "acoes": acoes.map(\.descricao).joined(separator: "; "),
+                "resposta": decisao,
+            ],
+            duracao: max(0, Date().timeIntervalSince(inicio)),
+            rastro: rastroChamada
+        )
         // Só "uma vez". Quem lembra aprovações é o app, não o Codex.
-        return ["decision": "accept"]
+        return ["decision": .texto(decisao)]
     }
 
     /// Nunca volta vazio: o que não der para entender vira `.outra`, que a política nega.

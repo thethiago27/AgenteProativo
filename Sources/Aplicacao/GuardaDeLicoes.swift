@@ -47,20 +47,24 @@ public actor GuardaDeLicoes {
 
     private let carregarLicoes: @Sendable (Repositorio) async -> [Licao]
     private let registro: RegistroDeExposicoes?
+    private let anotador: (any Anotador)?
     /// Lições já apresentadas por Sessão ou Tarefa (em memória — Req 15.10, 15.11).
     private var apresentadas: [UUID: Set<UUID>] = [:]
 
     public init(
         carregarLicoes: @escaping @Sendable (Repositorio) async -> [Licao],
-        registro: RegistroDeExposicoes? = nil
+        registro: RegistroDeExposicoes? = nil,
+        anotador: (any Anotador)? = nil
     ) {
         self.carregarLicoes = carregarLicoes
         self.registro = registro
+        self.anotador = anotador
     }
 
-    public init(cadernoDeProjetos: CadernoDeProjetos, registro: RegistroDeExposicoes? = nil) {
+    public init(cadernoDeProjetos: CadernoDeProjetos, registro: RegistroDeExposicoes? = nil, anotador: (any Anotador)? = nil) {
         self.carregarLicoes = { repo in (try? await cadernoDeProjetos.licoes(de: repo)) ?? [] }
         self.registro = registro
+        self.anotador = anotador
     }
 
     /// Avalia uma chamada de ferramenta contra os Gatilhos aplicáveis ao repositório da Tarefa ou citado nos argumentos (Req 15.4–15.15).
@@ -119,9 +123,22 @@ public actor GuardaDeLicoes {
                         identidade: licao.identidade, projeto: repo, canal: canal,
                         turno: turno, motivo: "orientação antes de \(ferramenta)"
                     )
-                    return OrientacaoDeLicao(
+                    let orientacao = OrientacaoDeLicao(
                         identidade: licao.identidade, projeto: repo, texto: licao.texto, ferramenta: ferramenta
                     )
+                    anotador?.decidir(
+                        .guarda,
+                        "Guarda orientou antes de \(ferramenta)",
+                        resultado: "orientar",
+                        campos: [
+                            "ferramenta": ferramenta,
+                            "licao": licao.identidade.id.uuidString,
+                            "projeto": repo.description,
+                            "modo": gatilho.modo.rawValue,
+                        ],
+                        conteudo: { ["orientacao": orientacao.mensagemAoModelo] }
+                    )
+                    return orientacao
                 }
             }
         }

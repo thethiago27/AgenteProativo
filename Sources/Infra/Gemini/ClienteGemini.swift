@@ -1,3 +1,5 @@
+import Aplicacao
+import Dominio
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -18,13 +20,59 @@ struct ClienteGemini: Sendable {
 
     let chave: @Sendable () throws -> String
     let enviar: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    let anotador: (any Anotador)?
 
-    func decidir(_ corpo: JSON) async throws -> JSON {
+    init(
+        chave: @escaping @Sendable () throws -> String,
+        enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse),
+        anotador: (any Anotador)? = nil
+    ) {
+        self.chave = chave
+        self.enviar = enviar
+        self.anotador = anotador
+    }
+
+    func decidir(_ corpo: JSON, uso: String = "gemini") async throws -> JSON {
+        let inicio = Date()
+        let modelo = corpo["model"].comoTexto ?? ""
+        let corpoDados = try JSONEncoder().encode(corpo)
+        let corpoTexto: String? = (anotador?.querConteudo == true) ? String(decoding: corpoDados, as: UTF8.self) : nil
+
         var pedido = URLRequest(url: Self.endereco, timeoutInterval: 10)
         pedido.httpMethod = "POST"
         pedido.setValue("application/json", forHTTPHeaderField: "Content-Type")
         pedido.setValue(try chave(), forHTTPHeaderField: "x-goog-api-key")
-        pedido.httpBody = try JSONEncoder().encode(corpo)
+        pedido.httpBody = corpoDados
+
+        func registrar(status: Int?, motivo: String?, resposta: String?, falhou: Bool) {
+            guard let anotador else { return }
+            var campos: [String: String] = ["uso": uso, "modelo": modelo]
+            if let status, status > 0 { campos["status"] = "\(status)" }
+            if let motivo { campos["motivo"] = motivo }
+            var conteudo: [String: String] = [:]
+            if anotador.querConteudo {
+                if let corpoTexto { conteudo["pedido"] = corpoTexto }
+                if let resposta { conteudo["resposta"] = resposta }
+            }
+            let desc = if let motivo {
+                "Gemini (\(uso)): \(motivo)"
+            } else if let status {
+                "Gemini (\(uso)): HTTP \(status)"
+            } else {
+                "Gemini (\(uso))"
+            }
+            var rastro = ContextoDaTrilha.atual()
+            rastro.motor = "gemini"
+            anotador.anotar(PassoDaTrilha(
+                tipo: .chamada,
+                rastro: rastro,
+                descricao: desc,
+                campos: campos,
+                duracao: Date().timeIntervalSince(inicio),
+                falhou: falhou,
+                conteudo: conteudo
+            ))
+        }
 
         let (dados, resposta): (Data, URLResponse)
         do {
@@ -32,16 +80,29 @@ struct ClienteGemini: Sendable {
         } catch let erro as URLError where erro.code == .cancelled {
             throw CancellationError()
         } catch let erro as URLError {
-            throw ErroGemini(description: "sem conexão (\(erro.code.rawValue))")
+            let falha = ErroGemini(description: "sem conexão (\(erro.code.rawValue))")
+            registrar(status: nil, motivo: falha.description, resposta: nil, falhou: true)
+            throw falha
         }
         let json = (try? JSONDecoder().decode(JSON.self, from: dados)) ?? .nulo
         let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             // O filtro de segurança responde 400 com o código em texto, como "safety".
-            if let codigo = json["error"]["code"].comoTexto { throw ErroGemini.bloqueio(codigo) }
-            throw ErroGemini(description: "HTTP \(status): \((json["error"]["message"].comoTexto ?? "sem detalhe").prefix(200))")
+            let falha: ErroGemini = if let codigo = json["error"]["code"].comoTexto {
+                .bloqueio(codigo)
+            } else {
+                ErroGemini(description: "HTTP \(status): \((json["error"]["message"].comoTexto ?? "sem detalhe").prefix(200))")
+            }
+            registrar(status: status, motivo: falha.description, resposta: nil, falhou: true)
+            throw falha
         }
-        if let motivo = json["prompt_feedback"]["block_reason"].comoTexto { throw ErroGemini.bloqueio(motivo) }
+        if let motivo = json["prompt_feedback"]["block_reason"].comoTexto {
+            let falha = ErroGemini.bloqueio(motivo)
+            registrar(status: status, motivo: falha.description, resposta: nil, falhou: true)
+            throw falha
+        }
+        let respostaTexto: String? = (anotador?.querConteudo == true) ? String(decoding: dados, as: UTF8.self) : nil
+        registrar(status: status, motivo: nil, resposta: respostaTexto, falhou: false)
         return json
     }
 }

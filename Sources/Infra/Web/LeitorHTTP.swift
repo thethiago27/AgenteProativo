@@ -23,20 +23,23 @@ public struct LeitorHTTP: LeitorDeCapas {
     private let resolver: @Sendable (String) async -> [String]
     /// O Mac tem alguma rede. Sem ela, nenhum nome tem IP, e isso não diz nada sobre o site.
     private let conectado: @Sendable () async -> Bool
+    private let anotador: (any Anotador)?
 
-    public init(maximoDeBytes: Int = 5_000_000, maximoDeTexto: Int = Pagina.maximo, prazo: TimeInterval = 20) {
-        self.init(maximoDeBytes: maximoDeBytes, maximoDeTexto: maximoDeTexto, prazo: prazo, resolver: Self.ips)
+    public init(maximoDeBytes: Int = 5_000_000, maximoDeTexto: Int = Pagina.maximo, prazo: TimeInterval = 20, anotador: (any Anotador)? = nil) {
+        self.init(maximoDeBytes: maximoDeBytes, maximoDeTexto: maximoDeTexto, prazo: prazo, resolver: Self.ips, anotador: anotador)
     }
 
     init(
         maximoDeBytes: Int = 5_000_000, maximoDeTexto: Int = Pagina.maximo, prazo: TimeInterval = 20,
-        resolver: @escaping @Sendable (String) async -> [String], conectado: @escaping @Sendable () async -> Bool = Self.temRede
+        resolver: @escaping @Sendable (String) async -> [String], conectado: @escaping @Sendable () async -> Bool = Self.temRede,
+        anotador: (any Anotador)? = nil
     ) {
         self.maximoDeBytes = maximoDeBytes
         self.maximoDeTexto = maximoDeTexto
         self.prazo = prazo
         self.resolver = resolver
         self.conectado = conectado
+        self.anotador = anotador
     }
 
     public func ler(_ endereco: URL, conferir: @escaping @Sendable (URL) throws -> URL) async throws -> (pagina: Pagina, endereco: URL) {
@@ -64,18 +67,64 @@ public struct LeitorHTTP: LeitorDeCapas {
         let sessao = URLSession(configuration: configuracao, delegate: SemSeguir(), delegateQueue: nil)
         defer { sessao.invalidateAndCancel() }
 
+        let inicio = Date()
         var atual = endereco
-        for _ in 0...Self.maximoDeRedirecionamentos {
-            try await conferirRede(atual)
-            let (dados, resposta) = try await baixar(atual, aceita: aceita, por: sessao)
-            guard (300..<400).contains(resposta.statusCode), let destino = resposta.value(forHTTPHeaderField: "Location") else {
-                guard (200..<300).contains(resposta.statusCode) else { throw FalhaNaWeb("O site respondeu HTTP \(resposta.statusCode).") }
-                return (dados, resposta.value(forHTTPHeaderField: "Content-Type") ?? "", atual)
-            }
-            guard let proximo = URL(string: destino, relativeTo: atual)?.absoluteURL else { throw FalhaNaWeb("O site mandou para um endereço que não entendi.") }
-            atual = try conferir(proximo)
+        var redirecionamentos = 0
+        var ultimoStatus: Int?
+        func registrar(status: Int?, tipo: String?, bytes: Int?, falhou: Bool, erro: (any Error)?) {
+            guard let anotador else { return }
+            var campos: [String: String] = [
+                "endereco": endereco.absoluteString,
+                "final": atual.absoluteString,
+                "redirecionamentos": "\(redirecionamentos)",
+            ]
+            if let status { campos["status"] = "\(status)" }
+            if let tipo, !tipo.isEmpty { campos["contentType"] = tipo }
+            if let bytes { campos["bytes"] = "\(bytes)" }
+            if let erro { campos["erro"] = "\(erro)" }
+            let resumo = status.map { "HTTP \($0)" } ?? (falhou ? "falhou" : "ok")
+            anotador.anotar(PassoDaTrilha(
+                tipo: .pagina,
+                rastro: ContextoDaTrilha.atual(),
+                descricao: "Página \(atual.host() ?? atual.absoluteString): \(resumo)",
+                campos: campos,
+                duracao: Date().timeIntervalSince(inicio),
+                falhou: falhou
+            ))
         }
-        throw FalhaNaWeb("O site redirecionou vezes demais.")
+        do {
+            for _ in 0...Self.maximoDeRedirecionamentos {
+                try await conferirRede(atual)
+                let (dados, resposta) = try await baixar(atual, aceita: aceita, por: sessao)
+                ultimoStatus = resposta.statusCode
+                guard (300..<400).contains(resposta.statusCode), let destino = resposta.value(forHTTPHeaderField: "Location") else {
+                    guard (200..<300).contains(resposta.statusCode) else {
+                        let falha = FalhaNaWeb("O site respondeu HTTP \(resposta.statusCode).")
+                        registrar(status: resposta.statusCode, tipo: resposta.value(forHTTPHeaderField: "Content-Type"), bytes: 0, falhou: true, erro: falha)
+                        throw falha
+                    }
+                    let tipo = resposta.value(forHTTPHeaderField: "Content-Type") ?? ""
+                    registrar(status: resposta.statusCode, tipo: tipo, bytes: dados.count, falhou: false, erro: nil)
+                    return (dados, tipo, atual)
+                }
+                guard let proximo = URL(string: destino, relativeTo: atual)?.absoluteURL else {
+                    throw FalhaNaWeb("O site mandou para um endereço que não entendi.")
+                }
+                redirecionamentos += 1
+                atual = try conferir(proximo)
+            }
+            throw FalhaNaWeb("O site redirecionou vezes demais.")
+        } catch let erro as FalhaNaWeb {
+            if ultimoStatus == nil || !((400..<600).contains(ultimoStatus!)) {
+                registrar(status: ultimoStatus, tipo: nil, bytes: nil, falhou: true, erro: erro)
+            }
+            throw erro
+        } catch {
+            if !(error is CancellationError) {
+                registrar(status: ultimoStatus, tipo: nil, bytes: nil, falhou: true, erro: error)
+            }
+            throw error
+        }
     }
 
     /// Um nome público pode apontar para o seu roteador. O nome ainda poderia mudar de IP entre esta consulta e o pedido:

@@ -27,10 +27,16 @@ final class Conversas {
     /// Um Aviso do app desse Assunto foi visto na tela com a janela na frente.
     var aoVer: ((Chat.ID) -> Void)?
     var aoEnviar: ((Chat.ID) -> Void)?
+    var aoApagar: ((Chat.ID) async -> Void)?
     /// Guardada até o conjunto de mensagens ou a janela mudar, sem recalcular a cada pedaço de texto de uma resposta.
     private(set) var linha = LinhaDoTempo()
 
+    private let anotador: (any Anotador)?
     private var atendente: Atendente?
+
+    init(anotador: (any Anotador)? = nil) {
+        self.anotador = anotador
+    }
     private var recebeuRetrato = false
     private var espelho: Task<Void, Never>?
     private var resposta: Task<Void, Never>?
@@ -104,7 +110,19 @@ final class Conversas {
     func enviar() {
         guard podeEnviar, let atendente else { return }
         let texto = rascunho
-        let id = Assuntos.destino(destino, em: retrato.chats, agora: .now, tempoParaNovo: tempoParaNovoAssunto) ?? UUID()
+        let agora = Date()
+        let destinoId = Assuntos.destino(destino, em: retrato.chats, agora: agora, tempoParaNovo: tempoParaNovoAssunto)
+        let motivo = Assuntos.motivo(destino, em: retrato.chats, agora: agora, tempoParaNovo: tempoParaNovoAssunto)
+        let id = destinoId ?? UUID()
+        ContextoDaTrilha.$rastro.withValue(Rastro(origem: .conversa, conversa: id)) {
+            anotador?.decidir(
+                .assunto,
+                "Assunto escolhido (\(motivo.rawValue))",
+                resultado: destinoId == nil ? "novo" : "existente",
+                motivo: motivo.rawValue,
+                campos: ["assunto": id.uuidString]
+            )
+        }
         rascunho = ""
         tela = .conversa
         destino = .automatico
@@ -118,7 +136,16 @@ final class Conversas {
         }
     }
 
-    func parar() { resposta?.cancel() }
+    func parar() {
+        let id = retrato.respondendo
+        resposta?.cancel()
+        anotador?.anotar(
+            .acao,
+            "Pessoa interrompeu a resposta",
+            campos: ["acao": "interromper"],
+            rastro: Rastro(origem: .conversa, conversa: id)
+        )
+    }
 
     func novoAssunto() {
         tela = .conversa
@@ -188,7 +215,10 @@ final class Conversas {
         if case .assunto(id) = destino { destino = .automatico }
         if pendenteAbrir == id { pendenteAbrir = nil }
         if pendenteAncora == id { pendenteAncora = nil }
-        Task { await atendente?.apagar(id) }
+        Task {
+            await atendente?.apagar(id)
+            await aoApagar?(id)
+        }
     }
 
     func confirmar(_ proposta: Proposta, em id: Chat.ID, titulo: String, instrucoes: String) {

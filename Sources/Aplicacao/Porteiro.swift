@@ -81,6 +81,7 @@ public actor Porteiro {
     private let memoria: (any MemoriaDeAprovacoes)?
     private let revisor: (any Revisor)?
     private let agora: @Sendable () -> Date
+    private let anotador: (any Anotador)?
     private var enderecos: [Chat.ID: [String: Date]] = [:]
     private var aprovadas: [Aprovacao] = []
 
@@ -91,13 +92,15 @@ public actor Porteiro {
     /// Sem `revisor`, toda mudança de molde novo pergunta a você.
     public init(
         politica: PoliticaDoAssistente, aprovador: (any Aprovador)? = nil, memoria: (any MemoriaDeAprovacoes)? = nil,
-        revisor: (any Revisor)? = nil, agora: @escaping @Sendable () -> Date = { .now }
+        revisor: (any Revisor)? = nil, agora: @escaping @Sendable () -> Date = { .now },
+        anotador: (any Anotador)? = nil
     ) {
         self.politica = politica
         self.aprovador = aprovador
         self.memoria = memoria
         self.revisor = revisor
         self.agora = agora
+        self.anotador = anotador
         // Um arquivo estragado vale como nenhuma aprovação: no pior caso, ele pergunta de novo.
         aprovadas = (try? memoria?.carregar()) ?? []
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -121,9 +124,18 @@ public actor Porteiro {
 
     /// Passa o Chrome à pessoa e espera Devolver (`aprovado`), Desistir (`recusado`) ou o prazo (`semResposta`).
     public func passarControle(site: String, motivo: String, contexto: Contexto, prazo: Duration = prazoDoControle) async -> Resposta {
-        guard let conversa = contexto.conversa, let aprovador else { return .recusado }
-        await contexto.aoPerguntar()
         let siteNormalizado = Site.normalizado(site)
+        guard let conversa = contexto.conversa, let aprovador else {
+            anotador?.decidir(
+                .chrome,
+                "Controle do Chrome recusado: \(siteNormalizado)",
+                resultado: "recusado",
+                motivo: motivo,
+                campos: ["site": siteNormalizado, "resposta": "recusado"]
+            )
+            return .recusado
+        }
+        await contexto.aoPerguntar()
         let pedido = Pedido(
             conversa: conversa,
             tarefa: contexto.titulo,
@@ -132,7 +144,20 @@ public actor Porteiro {
             tipo: .controle(site: siteNormalizado),
             prazo: prazo
         )
-        return await aprovador.pedir(pedido)
+        let resposta = await aprovador.pedir(pedido)
+        let respostaTexto: String = switch resposta {
+        case .aprovado: "aprovado"
+        case .recusado: "recusado"
+        case .semResposta: "semResposta"
+        }
+        anotador?.decidir(
+            .chrome,
+            "Controle do Chrome em \(siteNormalizado): \(respostaTexto)",
+            resultado: respostaTexto,
+            motivo: motivo,
+            campos: ["site": siteNormalizado, "resposta": respostaTexto]
+        )
+        return resposta
     }
 
     private func gravar(_ novas: [Aprovacao]) throws {
@@ -150,54 +175,101 @@ public actor Porteiro {
     /// Devolve, na ordem, o que pode.
     public func autorizar(_ acoes: [Acao], resumo: String, pasta: URL, contexto: Contexto) async -> [Bool] {
         var liberadas = [Bool](repeating: false, count: acoes.count)
+        var caminhos = [CaminhoDaDecisao](repeating: CaminhoDaDecisao(), count: acoes.count)
+        var grupoPedido: UUID?
+        var posicoesNoPedido: Set<Int> = []
+        defer {
+            if let anotador {
+                for (posicao, acao) in acoes.enumerated() {
+                    let resultado = liberadas[posicao] ? "liberada" : "recusada"
+                    var campos: [String: String] = [
+                        "acao": acao.descricao,
+                        "caminho": caminhos[posicao].texto,
+                    ]
+                    if let grupo = grupoPedido, posicoesNoPedido.contains(posicao) {
+                        campos["grupo"] = grupo.uuidString
+                    }
+                    anotador.decidir(
+                        .porteiro,
+                        "Porteiro: \(acao.descricao) → \(resultado)",
+                        resultado: resultado,
+                        campos: campos
+                    )
+                }
+            }
+        }
+
         var pendentes: [(posicao: Int, motivo: String, sempre: Bool, molde: Molde?)] = []
         for (posicao, acao) in acoes.enumerated() {
             let desconfianca = contexto.desconfianca ?? Self.desconfianca(de: acao, vestigios: contexto.vestigios)
             switch politica.avaliar(acao, pasta: pasta) {
-            case .livre: liberadas[posicao] = true
+            case .livre:
+                caminhos[posicao].passar(.politica(veredito: "livre", motivo: nil))
+                liberadas[posicao] = true
             case .livreSemDesconfianca(let motivo):
+                caminhos[posicao].passar(.politica(veredito: "livreSemDesconfianca", motivo: motivo))
                 if let desconfianca {
+                    caminhos[posicao].passar(.desconfianca(desconfianca))
                     pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
                 } else {
                     liberadas[posicao] = true
                 }
-            case .negar: break
+            case .negar(let motivo):
+                caminhos[posicao].passar(.politica(veredito: "negar", motivo: motivo))
             case .revisar(let motivo):
+                caminhos[posicao].passar(.politica(veredito: "revisar", motivo: motivo))
                 if let desconfianca {
+                    caminhos[posicao].passar(.desconfianca(desconfianca))
                     // Sem molde, a sua resposta também não libera nem esquece nada para as outras conversas.
                     pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
                 } else {
                     pendentes.append((posicao, motivo, false, Molde.de(acao, politica: politica, pasta: pasta)))
                 }
             case .perguntarUmaVez(let motivo):
+                caminhos[posicao].passar(.politica(veredito: "perguntarUmaVez", motivo: motivo))
                 if let desconfianca {
+                    caminhos[posicao].passar(.desconfianca(desconfianca))
                     pendentes.append((posicao, "\(motivo). \(desconfianca)", true, nil))
                 } else {
                     pendentes.append((posicao, motivo, true, Molde.de(acao, politica: politica, pasta: pasta)))
                 }
-            case .perguntar(let motivo): pendentes.append((posicao, motivo, true, nil))
+            case .perguntar(let motivo):
+                caminhos[posicao].passar(.politica(veredito: "perguntar", motivo: motivo))
+                pendentes.append((posicao, motivo, true, nil))
             }
         }
         if contexto.conversa == nil {
             pendentes.removeAll { pendente in
                 if case .pagina = acoes[pendente.posicao] { return false }
+                caminhos[pendente.posicao].passar(.semConversa)
                 return true
             }
         } else if aprovador == nil {
+            for pendente in pendentes { caminhos[pendente.posicao].passar(.semAprovador) }
             return liberadas
         }
         guard !pendentes.isEmpty else { return liberadas }
         // Já aprovado uma vez: passa sem perguntar, e sem revisor.
         pendentes.removeAll { pendente in
-            guard let molde = pendente.molde, aprovadas.contains(where: { $0.molde == molde }) else { return false }
-            liberadas[pendente.posicao] = true
-            usar(molde)
-            return true
+            guard let molde = pendente.molde else { return false }
+            if aprovadas.contains(where: { $0.molde == molde }) {
+                caminhos[pendente.posicao].passar(.molde(aprovado: true))
+                liberadas[pendente.posicao] = true
+                usar(molde)
+                return true
+            }
+            caminhos[pendente.posicao].passar(.molde(aprovado: false))
+            return false
         }
         pendentes.removeAll { pendente in
-            guard let conversa = contexto.conversa, case .rede(let host) = acoes[pendente.posicao], let ate = enderecos[conversa]?[host.lowercased()], ate > agora() else { return false }
-            liberadas[pendente.posicao] = true
-            return true
+            guard let conversa = contexto.conversa, case .rede(let host) = acoes[pendente.posicao] else { return false }
+            if let ate = enderecos[conversa]?[host.lowercased()], ate > agora() {
+                caminhos[pendente.posicao].passar(.endereco(liberado: true))
+                liberadas[pendente.posicao] = true
+                return true
+            }
+            caminhos[pendente.posicao].passar(.endereco(liberado: false))
+            return false
         }
 
         // As mudanças comuns que sobraram vão ao revisor, agrupadas por tipo de revisão. O que ele julga seguro passa
@@ -215,6 +287,7 @@ public actor Porteiro {
             for tipo in tipos {
                 let grupo = porTipo[tipo] ?? []
                 let resultado: Revisao.Resultado
+                var falhouRevisor: String?
                 do {
                     let revisao = Revisao(
                         grupo.map { acoes[pendentes[$0].posicao] }, politica: politica, pasta: pasta, intencao: contexto.intencao,
@@ -222,30 +295,70 @@ public actor Porteiro {
                     )
                     resultado = try await revisor.avaliar(revisao)
                 } catch is CancellationError {
+                    for pendente in pendentes where !liberadas[pendente.posicao] {
+                        caminhos[pendente.posicao].passar(.cancelado)
+                    }
                     return liberadas
                 } catch {
+                    falhouRevisor = "\(error)"
                     resultado = .perguntar("O revisor não conseguiu avaliar: \(error)")
                 }
-                switch resultado {
-                case .seguro:
+                if let erro = falhouRevisor {
                     for indice in grupo {
-                        liberadas[pendentes[indice].posicao] = true
-                        seguras.insert(indice)
+                        caminhos[pendentes[indice].posicao].passar(.revisorFalhou(erro))
+                        pendentes[indice].motivo = "O revisor não conseguiu avaliar: \(erro)"
                     }
-                case .perguntar(let motivo):
-                    for indice in grupo { pendentes[indice].motivo = motivo }
+                } else {
+                    switch resultado {
+                    case .seguro:
+                        for indice in grupo {
+                            caminhos[pendentes[indice].posicao].passar(.revisor(seguro: true, motivo: nil))
+                            liberadas[pendentes[indice].posicao] = true
+                            seguras.insert(indice)
+                        }
+                    case .perguntar(let motivo):
+                        for indice in grupo {
+                            caminhos[pendentes[indice].posicao].passar(.revisor(seguro: false, motivo: motivo))
+                            pendentes[indice].motivo = motivo
+                        }
+                    }
                 }
             }
             if !seguras.isEmpty {
                 pendentes = pendentes.enumerated().filter { !seguras.contains($0.offset) }.map(\.element)
             }
         }
-        guard !pendentes.isEmpty, let conversa = contexto.conversa, let aprovador else { return liberadas }
+        guard !pendentes.isEmpty else { return liberadas }
+        guard let conversa = contexto.conversa else {
+            for pendente in pendentes { caminhos[pendente.posicao].passar(.semConversa) }
+            return liberadas
+        }
+        guard let aprovador else {
+            for pendente in pendentes { caminhos[pendente.posicao].passar(.semAprovador) }
+            return liberadas
+        }
+
+        if pendentes.count > 1 {
+            grupoPedido = UUID()
+            posicoesNoPedido = Set(pendentes.map(\.posicao))
+        }
 
         await contexto.aoPerguntar()
+        if Task.isCancelled {
+            for pendente in pendentes { caminhos[pendente.posicao].passar(.cancelado) }
+            return liberadas
+        }
         // O que pergunta sempre vai na frente: é o que você mais precisa ler.
         let motivo = (pendentes.first { $0.sempre } ?? pendentes[0]).motivo
         let resposta = await aprovador.pedir(Pedido(conversa: conversa, tarefa: contexto.titulo, acao: resumo, motivo: motivo))
+        let respostaTexto: String = switch resposta {
+        case .aprovado: "aprovado"
+        case .recusado: "recusado"
+        case .semResposta: "semResposta"
+        }
+        for pendente in pendentes {
+            caminhos[pendente.posicao].passar(.pedido(resposta: respostaTexto))
+        }
         let moldes = pendentes.compactMap(\.molde)
         switch resposta {
         case .aprovado: lembrar(moldes)
@@ -337,18 +450,33 @@ public actor Porteiro {
 
     /// Você pediu esta rotina na conversa? Nulo quando pediu. Senão, o motivo para perguntar antes de criar.
     public func duvida(sobre rotina: Rotina, contexto: Contexto) async throws -> String? {
-        if let desconfianca = contexto.desconfianca { return desconfianca }
-        guard let revisor else { return "Não há revisor para conferir se você pediu" }
+        if let desconfianca = contexto.desconfianca {
+            anotador?.decidir(.rotinaPedida, "Rotina com desconfiança: \(rotina.titulo)", resultado: "perguntar", motivo: desconfianca)
+            return desconfianca
+        }
+        guard let revisor else {
+            let motivo = "Não há revisor para conferir se você pediu"
+            anotador?.decidir(.rotinaPedida, "Rotina sem revisor: \(rotina.titulo)", resultado: "perguntar", motivo: motivo)
+            return motivo
+        }
         do {
             // Depois de ler e-mail ou agenda, o texto da rotina pode ter vindo de lá: o revisor vê só o tipo e o horário.
-            return switch try await revisor.avaliar(Revisao(rotina, intencao: contexto.intencao, comTexto: !contexto.leuPessoal)) {
-            case .seguro: nil
-            case .perguntar(let motivo): motivo
+            let avaliacao = try await revisor.avaliar(Revisao(rotina, intencao: contexto.intencao, comTexto: !contexto.leuPessoal))
+            switch avaliacao {
+            case .seguro:
+                anotador?.decidir(.rotinaPedida, "Rotina pedida pela pessoa: \(rotina.titulo)", resultado: "seguro")
+                return nil
+            case .perguntar(let motivo):
+                anotador?.decidir(.rotinaPedida, "Rotina precisa confirmar: \(rotina.titulo)", resultado: "perguntar", motivo: motivo)
+                return motivo
             }
         } catch is CancellationError {
+            anotador?.decidir(.rotinaPedida, "Conferência de rotina cancelada: \(rotina.titulo)", resultado: "cancelado")
             throw CancellationError()
         } catch {
-            return "O revisor não conseguiu avaliar: \(error)"
+            let motivo = "O revisor não conseguiu avaliar: \(error)"
+            anotador?.decidir(.rotinaPedida, "Revisor falhou na rotina: \(rotina.titulo)", resultado: "falha", motivo: motivo, falhou: true)
+            return motivo
         }
     }
 

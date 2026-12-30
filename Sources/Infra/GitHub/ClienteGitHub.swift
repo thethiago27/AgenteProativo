@@ -1,3 +1,4 @@
+import Aplicacao
 import Dominio
 import Foundation
 #if canImport(FoundationNetworking)
@@ -50,14 +51,17 @@ public struct ClienteGitHub: Sendable {
 
     private let token: @Sendable () throws -> String
     private let transporte: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let anotador: (any Anotador)?
     private let raiz = URL(string: "https://api.github.com")!
 
     public init(
         token: @escaping @Sendable () throws -> String,
-        transporte: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+        transporte: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
+        anotador: (any Anotador)? = nil
     ) {
         self.token = token
         self.transporte = transporte
+        self.anotador = anotador
     }
 
     func obter<T: Decodable>(_ caminho: String, _ consulta: [String: String] = [:]) async throws -> T {
@@ -100,10 +104,20 @@ public struct ClienteGitHub: Sendable {
             pedido.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let (dados, resposta) = try await transporte(pedido)
+        let inicio = Date()
+        let (dados, resposta): (Data, URLResponse)
+        do {
+            (dados, resposta) = try await transporte(pedido)
+        } catch {
+            if !(error is CancellationError) {
+                registrarNaTrilha(metodo: "GET", caminho: caminho, status: nil, http: nil, corpo: nil, inicio: inicio, falhou: true, erro: error)
+            }
+            throw error
+        }
         let http = resposta as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         if status == 304 {
+            registrarNaTrilha(metodo: "GET", caminho: caminho, status: 304, http: http, corpo: nil, inicio: inicio, falhou: false, erro: nil)
             return RespostaCondicionalGitHub(
                 status: 304,
                 etag: http?.value(forHTTPHeaderField: "ETag") ?? etag,
@@ -112,8 +126,11 @@ public struct ClienteGitHub: Sendable {
             )
         }
         guard (200..<300).contains(status) else {
-            throw Self.erro(status: status, dados: dados, http: http)
+            let erro = Self.erro(status: status, dados: dados, http: http)
+            registrarNaTrilha(metodo: "GET", caminho: caminho, status: status, http: http, corpo: nil, inicio: inicio, falhou: true, erro: erro)
+            throw erro
         }
+        registrarNaTrilha(metodo: "GET", caminho: caminho, status: status, http: http, corpo: nil, inicio: inicio, falhou: false, erro: nil)
         return RespostaCondicionalGitHub(
             status: status,
             etag: http?.value(forHTTPHeaderField: "ETag"),
@@ -217,14 +234,58 @@ public struct ClienteGitHub: Sendable {
         pedido.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         pedido.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
 
-        let (dados, resposta) = try await transporte(pedido)
-        let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
+        let inicio = Date()
+        let (dados, resposta): (Data, URLResponse)
+        do {
+            (dados, resposta) = try await transporte(pedido)
+        } catch {
+            if !(error is CancellationError) {
+                registrarNaTrilha(metodo: metodo, caminho: caminho, status: nil, http: nil, corpo: corpo, inicio: inicio, falhou: true, erro: error)
+            }
+            throw error
+        }
+        let http = resposta as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             struct Falha: Decodable { let message: String }
             let mensagem = (try? JSONDecoder().decode(Falha.self, from: dados))?.message ?? "sem detalhe"
-            throw ErroGitHub(status: status, mensagem: mensagem)
+            let erro = ErroGitHub(status: status, mensagem: mensagem)
+            registrarNaTrilha(metodo: metodo, caminho: caminho, status: status, http: http, corpo: corpo, inicio: inicio, falhou: true, erro: erro)
+            throw erro
         }
+        registrarNaTrilha(metodo: metodo, caminho: caminho, status: status, http: http, corpo: corpo, inicio: inicio, falhou: false, erro: nil)
         return dados
+    }
+
+    private func registrarNaTrilha(
+        metodo: String, caminho: String, status: Int?, http: HTTPURLResponse?,
+        corpo: Data?, inicio: Date, falhou: Bool, erro: (any Error)?
+    ) {
+        guard let anotador else { return }
+        var campos: [String: String] = [
+            "metodo": metodo,
+            "caminho": caminho,
+            "cache": status == 304 ? "sim" : "nao",
+        ]
+        if let status { campos["status"] = "\(status)" }
+        if let restante = http?.value(forHTTPHeaderField: "X-RateLimit-Remaining"), !restante.isEmpty {
+            campos["limiteRestante"] = restante
+        }
+        if let erro { campos["erro"] = "\(erro)" }
+        var conteudo: [String: String] = [:]
+        if metodo != "GET", anotador.querConteudo, let corpo, !corpo.isEmpty {
+            conteudo["pedido"] = String(decoding: corpo, as: UTF8.self)
+        }
+        let resumoStatus = status.map { "HTTP \($0)" } ?? "falhou"
+        anotador.anotar(PassoDaTrilha(
+            tipo: .github,
+            rastro: ContextoDaTrilha.atual(),
+            descricao: "GitHub \(metodo) \(caminho): \(resumoStatus)",
+            campos: campos,
+            duracao: Date().timeIntervalSince(inicio),
+            falhou: falhou,
+            conteudo: conteudo
+        ))
     }
 
     private static let decodificador: JSONDecoder = {

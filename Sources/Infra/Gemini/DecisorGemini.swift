@@ -16,14 +16,15 @@ public struct DecisorGemini: DecisorDeModelo {
 
     public init(
         modelo: String = padrao, chave: @escaping @Sendable () throws -> String,
-        enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+        enviar: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) },
+        anotador: (any Anotador)? = nil
     ) {
         self.modelo = modelo
-        cliente = ClienteGemini(chave: chave, enviar: enviar)
+        cliente = ClienteGemini(chave: chave, enviar: enviar, anotador: anotador)
     }
 
     public func opinar(_ subtarefa: Subtarefa, entre candidatos: [ModeloDeSubagente]) async throws -> Parecer {
-        try Self.ler(try await cliente.decidir(corpo(subtarefa, candidatos)), candidatos)
+        try Self.ler(try await cliente.decidir(corpo(subtarefa, candidatos), uso: "decisor"), candidatos)
     }
 
     // MARK: Pedido e resposta

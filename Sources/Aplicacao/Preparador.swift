@@ -65,12 +65,14 @@ public struct Preparador: Sendable {
     /// decidir. Só lança `CancellationError`, quando o app está fechando: aí nada do que ela achou vale.
     func curar(
         _ contexto: TriagemDoFeed.Contexto, _ pedido: String, agora: @escaping @Sendable () -> Date,
+        anotador: (any Anotador)? = nil,
         instrucoes: @Sendable (_ perfil: String?, _ alma: String?, _ pesquisa: Bool?) -> String
     ) async throws -> Curadoria.Colheita {
         var vestigios = Vestigios()
         if let memoria = try? await caderno?.atual() { vestigios.guardar(memoria) }
         let curadoria = Curadoria(
-            contexto, consultas: consultas, navegador: navegador, porteiro: porteiro, pasta: pasta, vestigios: vestigios, agora: agora
+            contexto, consultas: consultas, navegador: navegador, porteiro: porteiro, pasta: pasta,
+            vestigios: vestigios, agora: agora, anotador: anotador
         )
         let instrucoes = instrucoes(await caderno?.texto(para: .assistente), await personalidade?.texto(), navegador?.pesquisa)
         let falha = await conversar(pedido, instrucoes, curadoria)

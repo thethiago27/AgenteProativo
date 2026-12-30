@@ -45,6 +45,14 @@ struct AgenteProativoApp: App {
         .defaultSize(width: 820, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+
+        Window("Trilha", id: Janela.trilha) {
+            TrilhaView(painel: painel).modifier(NoDock())
+        }
+        .handlesExternalEvents(matching: [])
+        .defaultSize(width: 1080, height: 680)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }
 #else

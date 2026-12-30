@@ -99,6 +99,7 @@ public actor Agendador {
     private let notificar: @Sendable (_ titulo: String, _ texto: String) async -> Bool
     private let agora: @Sendable () -> Date
     private let fuso: @Sendable () -> TimeZone
+    private let anotador: (any Anotador)?
     /// Nulas até a primeira leitura que der certo.
     private var rotinas: [Rotina]?
     /// Registro global de consumo em 24h (migrado uma vez das rotinas legadas).
@@ -119,7 +120,8 @@ public actor Agendador {
         arquivoDeConsumo: (any ArquivoDeConsumoGlobal)? = nil,
         limites: LimitesDasRotinas = LimitesDasRotinas(),
         notificar: @escaping @Sendable (_ titulo: String, _ texto: String) async -> Bool,
-        agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent }
+        agora: @escaping @Sendable () -> Date = { .now }, fuso: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        anotador: (any Anotador)? = nil
     ) {
         self.arquivo = arquivo
         self.arquivoDeConsumo = arquivoDeConsumo
@@ -127,6 +129,7 @@ public actor Agendador {
         self.notificar = notificar
         self.agora = agora
         self.fuso = fuso
+        self.anotador = anotador
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -485,7 +488,10 @@ public actor Agendador {
 
             // Marca início da verificação sem contar no teto do Claude (usaOClaude == false).
             let antes = rotina
-            let resultado = await acompanhar(rotina, marcada)
+            let rastroAcomp = Rastro(origem: .acompanhamento, rotina: rotina.id)
+            let resultado = await ContextoDaTrilha.$rastro.withValue(rastroAcomp) {
+                await acompanhar(rotina, marcada)
+            }
             if chegouAReuniao, !resultado.encerrado, resultado.inicioDaReuniao == nil {
                 // Não deu para saber se ela mudou. Tenta por mais um tempo antes de encerrar.
                 if let acabaEm = rotina.acabaEm, agora().timeIntervalSince(acabaEm) >= Self.esperaPelaReuniao {
@@ -542,6 +548,15 @@ public actor Agendador {
             guard let rotina = achar(rotina.id) else { continue }
             if marcada(rotina, em: agora) != nil {
                 if let motivo = espera(rotina, em: agora) {
+                    ContextoDaTrilha.$rastro.withValue(Rastro(origem: .rotina, rotina: rotina.id)) {
+                        anotador?.decidir(
+                            .rotina,
+                            "Rotina esperando: \(rotina.titulo)",
+                            resultado: "esperar",
+                            motivo: motivo,
+                            campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString]
+                        )
+                    }
                     if rotina.falha != motivo { mudar(rotina.id) { $0.esperar(motivo) } }
                 } else {
                     await executar(rotina, em: agora, preparar, entregar)
@@ -572,14 +587,30 @@ public actor Agendador {
         _ rotina: Rotina, em agora: Date, _ preparar: @Sendable (Rotina) async throws -> Desfecho,
         _ entregar: @Sendable (Aviso, Rotina) async throws -> Bool
     ) async {
+        let rastro = Rastro(origem: .rotina, rotina: rotina.id)
         let reservaID = UUID()
         switch reservarVaga(id: reservaID, em: agora) {
-        case .reservada: break
+        case .reservada:
+            ContextoDaTrilha.$rastro.withValue(rastro) {
+                anotador?.decidir(
+                    .rotina,
+                    "Rotina roda agora: \(rotina.titulo)",
+                    resultado: "rodar",
+                    campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString]
+                )
+            }
         case .semVaga(let proxima):
             let vaga = Rotina.quando(proxima, agora: agora, fuso: fuso())
-            mudar(rotina.id) { $0.esperar("As rotinas já rodaram \(limites.execucoesPorDia) vezes em 24 horas, que é o máximo. Ela roda \(vaga).") }
+            let motivo = "As rotinas já rodaram \(limites.execucoesPorDia) vezes em 24 horas, que é o máximo. Ela roda \(vaga)."
+            ContextoDaTrilha.$rastro.withValue(rastro) {
+                anotador?.decidir(.rotina, "Rotina sem vaga: \(rotina.titulo)", resultado: "esperar", motivo: motivo, campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString])
+            }
+            mudar(rotina.id) { $0.esperar(motivo) }
             return
         case .indisponivel(let motivo):
+            ContextoDaTrilha.$rastro.withValue(rastro) {
+                anotador?.decidir(.rotina, "Rotina indisponível: \(rotina.titulo)", resultado: "esperar", motivo: motivo, campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString])
+            }
             mudar(rotina.id) { $0.esperar(motivo) }
             return
         }
@@ -596,32 +627,73 @@ public actor Agendador {
             return
         }
 
-        do {
-            switch try await preparar(rotina) {
-            case .nada(let motivo): concluir(rotina.id) { $0.terminar(aviso: nil, motivo: motivo, falha: nil) }
-            case .aviso(let aviso):
-                guard let atual = achar(rotina.id) else { return }
-                let notificou = try await entregar(aviso, atual)
-                concluir(rotina.id) {
-                    $0.terminar(
-                        aviso: aviso.resumo, leuPessoal: aviso.leuPessoal,
-                        falha: notificou ? nil : "O aviso está na conversa, mas as notificações do app estão desligadas nos Ajustes do Sistema."
+        let inicio = self.agora()
+        await ContextoDaTrilha.$rastro.withValue(rastro) {
+            do {
+                switch try await preparar(rotina) {
+                case .nada(let motivo):
+                    concluir(rotina.id) { $0.terminar(aviso: nil, motivo: motivo, falha: nil) }
+                    anotador?.anotar(
+                        .trabalhoFim,
+                        "Rotina \(rotina.titulo): nada novo",
+                        campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "nadaNovo", "motivo": motivo],
+                        duracao: max(0, self.agora().timeIntervalSince(inicio))
+                    )
+                case .aviso(let aviso):
+                    guard let atual = achar(rotina.id) else { return }
+                    let notificou = try await entregar(aviso, atual)
+                    concluir(rotina.id) {
+                        $0.terminar(
+                            aviso: aviso.resumo, leuPessoal: aviso.leuPessoal,
+                            falha: notificou ? nil : "O aviso está na conversa, mas as notificações do app estão desligadas nos Ajustes do Sistema."
+                        )
+                    }
+                    anotador?.anotar(
+                        .trabalhoFim,
+                        "Rotina \(rotina.titulo): avisou",
+                        campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "avisou"],
+                        duracao: max(0, self.agora().timeIntervalSince(inicio))
                     )
                 }
+            } catch is CancellationError {
+                adiar(rotina, reservaID: reservaID, motivo: rotina.falha)
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Rotina \(rotina.titulo): cancelada",
+                    campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "cancelada"],
+                    duracao: max(0, self.agora().timeIntervalSince(inicio))
+                )
+            } catch ErroDoMotor.limiteDoPlano(let ate) {
+                registrarPlanoNoTeto(ate: ate)
+                adiar(rotina, reservaID: reservaID, ate: ate)
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Rotina \(rotina.titulo): adiada pelo plano",
+                    campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "adiada"],
+                    duracao: max(0, self.agora().timeIntervalSince(inicio))
+                )
+            } catch let erro as PesquisaSemCota {
+                adiar(rotina, reservaID: reservaID, ate: erro.ate, conta: true)
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Rotina \(rotina.titulo): pesquisa sem cota",
+                    campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "semCota"],
+                    duracao: max(0, self.agora().timeIntervalSince(inicio))
+                )
+            } catch {
+                let motivo = "\(error)"
+                var soVoceResolve = false
+                if case ErroDoMotor.precisaDeVoce = error { soVoceResolve = !([rotina] + (rotinas ?? [])).contains { $0.falha == motivo } }
+                mudar(rotina.id) { $0.terminar(aviso: nil, falha: motivo) }
+                if rotina.umaVez || soVoceResolve { _ = await notificar("Não consegui rodar \"\(rotina.titulo)\"", motivo) }
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Rotina \(rotina.titulo): falhou",
+                    campos: ["titulo": rotina.titulo, "rotina": rotina.id.uuidString, "desfecho": "falhou", "motivo": motivo],
+                    duracao: max(0, self.agora().timeIntervalSince(inicio)),
+                    falhou: true
+                )
             }
-        } catch is CancellationError {
-            adiar(rotina, reservaID: reservaID, motivo: rotina.falha)
-        } catch ErroDoMotor.limiteDoPlano(let ate) {
-            registrarPlanoNoTeto(ate: ate)
-            adiar(rotina, reservaID: reservaID, ate: ate)
-        } catch let erro as PesquisaSemCota {
-            adiar(rotina, reservaID: reservaID, ate: erro.ate, conta: true)
-        } catch {
-            let motivo = "\(error)"
-            var soVoceResolve = false
-            if case ErroDoMotor.precisaDeVoce = error { soVoceResolve = !([rotina] + (rotinas ?? [])).contains { $0.falha == motivo } }
-            mudar(rotina.id) { $0.terminar(aviso: nil, falha: motivo) }
-            if rotina.umaVez || soVoceResolve { _ = await notificar("Não consegui rodar \"\(rotina.titulo)\"", motivo) }
         }
     }
 

@@ -7,6 +7,7 @@ enum Janela {
     /// O começo deste nome também diz ao `Painel` se a conversa está na frente.
     static let principal = "conversar"
     static let ajustes = "ajustes"
+    static let trilha = "trilha"
 }
 
 extension NSApplication {
@@ -79,6 +80,10 @@ struct Comandos: Commands {
         // Encerra o agente também, e espera ele guardar o que está fazendo.
         CommandGroup(replacing: .appTermination) {
             Button("Encerrar Agente Proativo") { painel.sair() }.keyboardShortcut("q")
+        }
+        CommandGroup(before: .windowList) {
+            Button("Trilha") { abrirJanela(id: Janela.trilha) }
+                .keyboardShortcut("t", modifiers: [.command, .option])
         }
         // Não há um livro de ajuda para abrir.
         CommandGroup(replacing: .help) {}

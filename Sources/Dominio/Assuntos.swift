@@ -19,6 +19,13 @@ public enum Destino: Hashable, Sendable {
     case assunto(Chat.ID)
 }
 
+public enum MotivoDoAssunto: String, Codable, Hashable, Sendable {
+    case escolhido
+    case novoAssunto
+    case atual
+    case novoPeloTempo
+}
+
 public enum Assuntos {
     /// O Assunto com a mensagem mais nova. Empate: o maior `id.uuidString`. Assuntos sem mensagem não contam.
     public static func atual(_ chats: [Chat]) -> Chat? {
@@ -35,9 +42,24 @@ public enum Assuntos {
         case .assunto(let id):
             return chats.contains { $0.id == id } ? id : nil
         case .automatico:
-            guard let atual = atual(chats), agora.timeIntervalSince(atual.atualizado) < tempoParaNovo else { return nil }
-            return atual.id
+            return atualDentroDoTempo(em: chats, agora: agora, tempoParaNovo: tempoParaNovo)?.id
         }
+    }
+
+    public static func motivo(_ escolha: Destino, em chats: [Chat], agora: Date, tempoParaNovo: TimeInterval) -> MotivoDoAssunto {
+        switch escolha {
+        case .novo:
+            return .novoAssunto
+        case .assunto:
+            return .escolhido
+        case .automatico:
+            return atualDentroDoTempo(em: chats, agora: agora, tempoParaNovo: tempoParaNovo) != nil ? .atual : .novoPeloTempo
+        }
+    }
+
+    private static func atualDentroDoTempo(em chats: [Chat], agora: Date, tempoParaNovo: TimeInterval) -> Chat? {
+        guard let atual = atual(chats), agora.timeIntervalSince(atual.atualizado) < tempoParaNovo else { return nil }
+        return atual
     }
 
     public static func naoVistos(_ chats: [Chat]) -> Int {

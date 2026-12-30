@@ -1,5 +1,6 @@
 #if canImport(Network) && canImport(CryptoKit)
 import Aplicacao
+import Dominio
 import Foundation
 
 enum ErroDoGmail: Error, CustomStringConvertible {
@@ -44,13 +45,17 @@ actor ClienteMCPGmail {
 
     private let acesso: AcessoGoogle
     private let transporte: Transporte
+    private let conta: String
+    private let anotador: (any Anotador)?
     private var iniciado = false
     private var sessao: String?
     private var ultimoId = 0
 
-    init(acesso: AcessoGoogle, transporte: @escaping Transporte = Rede.enviar) {
+    init(acesso: AcessoGoogle, transporte: @escaping Transporte = Rede.enviar, conta: String = "", anotador: (any Anotador)? = nil) {
         self.acesso = acesso
         self.transporte = transporte
+        self.conta = conta
+        self.anotador = anotador
     }
 
     /// O resumo faz o Gmail abrir cada conversa, e o limite por minuto acaba logo. Para a caixa inteira, só os identificadores.
@@ -110,13 +115,80 @@ actor ClienteMCPGmail {
     private func pedir(_ metodo: String, _ parametros: JSON) async throws -> JSON {
         ultimoId += 1
         let id = ultimoId
-        let resposta = try await enviar(["jsonrpc": "2.0", "id": .numero(Double(id)), "method": .texto(metodo), "params": parametros], id: id)
-        if case .objeto = resposta["error"] { throw Self.classificar(resposta["error"]["message"].comoTexto ?? "sem motivo") }
-        guard case .objeto = resposta["result"] else { throw FonteIndisponivel("o Gmail devolveu uma resposta vazia") }
-        return resposta["result"]
+        let inicio = Date()
+        let operacao = metodo == "tools/call" ? (parametros["name"].comoTexto ?? metodo) : metodo
+        do {
+            let (resposta, status) = try await enviarComStatus(["jsonrpc": "2.0", "id": .numero(Double(id)), "method": .texto(metodo), "params": parametros], id: id)
+            if case .objeto = resposta["error"] {
+                let erro = Self.classificar(resposta["error"]["message"].comoTexto ?? "sem motivo")
+                registrarNaTrilha(operacao: operacao, quantidade: nil, status: status, inicio: inicio, falhou: true, erro: erro)
+                throw erro
+            }
+            guard case .objeto = resposta["result"] else {
+                let erro = FonteIndisponivel("o Gmail devolveu uma resposta vazia")
+                registrarNaTrilha(operacao: operacao, quantidade: nil, status: status, inicio: inicio, falhou: true, erro: erro)
+                throw erro
+            }
+            let resultado = resposta["result"]
+            let falhouTool = resultado["isError"] == .logico(true)
+            let quantidade = falhouTool ? nil : Self.contarItens(em: resultado)
+            registrarNaTrilha(operacao: operacao, quantidade: quantidade, status: status, inicio: inicio, falhou: falhouTool, erro: nil)
+            return resultado
+        } catch {
+            if !(error is CancellationError) && !(error is ErroDoGmail) && !(error is FonteIndisponivel) {
+                registrarNaTrilha(operacao: operacao, quantidade: nil, status: nil, inicio: inicio, falhou: true, erro: error)
+            }
+            throw error
+        }
+    }
+
+    private func registrarNaTrilha(
+        operacao: String, quantidade: Int?, status: Int?, inicio: Date, falhou: Bool, erro: (any Error)?
+    ) {
+        guard let anotador else { return }
+        var campos: [String: String] = ["metodo": operacao]
+        if !conta.isEmpty { campos["conta"] = conta }
+        if let quantidade { campos["quantidade"] = "\(quantidade)" }
+        if let status { campos["status"] = "\(status)" }
+        if let erro { campos["erro"] = "\(erro)" }
+        let resumo = if let quantidade {
+            "\(quantidade) item(ns)"
+        } else if let status {
+            "HTTP \(status)"
+        } else {
+            falhou ? "falhou" : "ok"
+        }
+        anotador.anotar(PassoDaTrilha(
+            tipo: .gmail,
+            rastro: ContextoDaTrilha.atual(),
+            descricao: "Gmail \(operacao): \(resumo)",
+            campos: campos,
+            duracao: Date().timeIntervalSince(inicio),
+            falhou: falhou
+        ))
+    }
+
+    private static func contarItens(em resultado: JSON) -> Int? {
+        let dados: JSON? = if case .objeto = resultado["structuredContent"] {
+            resultado["structuredContent"]
+        } else if let texto = resultado["content"].comoLista.compactMap({ $0["text"].comoTexto }).first,
+                  let decodificado = try? JSONDecoder().decode(JSON.self, from: Data(texto.utf8)),
+                  case .objeto = decodificado {
+            decodificado
+        } else {
+            nil
+        }
+        guard let dados else { return nil }
+        if case .lista(let conversas) = dados["threads"] { return conversas.count }
+        if case .lista(let mensagens) = dados["messages"] { return mensagens.count }
+        return nil
     }
 
     private func enviar(_ corpo: JSON, id: Int? = nil, deNovo: Bool = false) async throws -> JSON {
+        try await enviarComStatus(corpo, id: id, deNovo: deNovo).0
+    }
+
+    private func enviarComStatus(_ corpo: JSON, id: Int? = nil, deNovo: Bool = false) async throws -> (JSON, Int) {
         let token = try await acesso.token()
         var pedido = URLRequest(url: Self.endereco, timeoutInterval: 60)
         pedido.httpMethod = "POST"
@@ -131,16 +203,27 @@ actor ClienteMCPGmail {
         if let nova = resposta.value(forHTTPHeaderField: "Mcp-Session-Id") { sessao = nova }
         switch resposta.statusCode {
         case 200..<300:
-            return Self.ler(dados, tipo: resposta.value(forHTTPHeaderField: "Content-Type") ?? "", id: id)
+            return (Self.ler(dados, tipo: resposta.value(forHTTPHeaderField: "Content-Type") ?? "", id: id), resposta.statusCode)
         case 401 where !deNovo:
             await acesso.esquecer(token)
-            return try await enviar(corpo, id: id, deNovo: true)
-        case 401: throw FonteIndisponivel("o Google não aceitou o acesso. Conecte a conta de novo")
-        case 429: throw ErroDoGmail.limite("muitos pedidos")
+            return try await enviarComStatus(corpo, id: id, deNovo: true)
+        case 401:
+            let erro = FonteIndisponivel("o Google não aceitou o acesso. Conecte a conta de novo")
+            registrarNaTrilha(operacao: corpo["method"].comoTexto ?? "pedido", quantidade: nil, status: 401, inicio: Date(), falhou: true, erro: erro)
+            throw erro
+        case 429:
+            let erro = ErroDoGmail.limite("muitos pedidos")
+            registrarNaTrilha(operacao: corpo["method"].comoTexto ?? "pedido", quantidade: nil, status: 429, inicio: Date(), falhou: true, erro: erro)
+            throw erro
         default:
-            let erro = Self.ler(dados, tipo: "", id: nil)["error"]["message"].comoTexto
-            if let erro, case .limite = Self.classificar(erro) { throw ErroDoGmail.limite(erro) }
-            throw FonteIndisponivel("o Gmail respondeu \(resposta.statusCode)\(erro.map { ": \($0.prefix(200))" } ?? "")")
+            let erroTexto = Self.ler(dados, tipo: "", id: nil)["error"]["message"].comoTexto
+            let erro: any Error = if let erroTexto, case .limite = Self.classificar(erroTexto) {
+                ErroDoGmail.limite(erroTexto)
+            } else {
+                FonteIndisponivel("o Gmail respondeu \(resposta.statusCode)\(erroTexto.map { ": \($0.prefix(200))" } ?? "")")
+            }
+            registrarNaTrilha(operacao: corpo["method"].comoTexto ?? "pedido", quantidade: nil, status: resposta.statusCode, inicio: Date(), falhou: true, erro: erro)
+            throw erro
         }
     }
 

@@ -42,7 +42,21 @@ struct ItemDeRevisaoNaTela: Identifiable, Hashable {
 final class Painel {
     private(set) var estado = Estado()
     private(set) var pedidos: [Pedido] = []
-    private(set) var erro: String?
+    private(set) var erro: String? {
+        didSet {
+            if let erro, erro != oldValue {
+                trilha.anotar(.falhaDoApp, erro, campos: ["erro": erro])
+            }
+        }
+    }
+    let trilha: Trilha
+    private let abriuEm = Date()
+    private(set) var ajustesDaTrilha: AjustesDaTrilha
+    var nivelDaTrilha: NivelDaTrilha { ajustesDaTrilha.nivel }
+    private(set) var avisoDaTrilhaNoConfig: String?
+    private(set) var espacoDaTrilhaEmBytes = 0
+    private(set) var pedidoDaTrilha: PedidoDaTrilha?
+    var situacaoDaTrilha: SituacaoDaTrilha { trilha.situacao }
     private(set) var conhecimento = "Memória: ainda não conferida"
     private(set) var abreNoLogin = SMAppService.mainApp.status == .enabled
     private(set) var calendario = AgendaDoMac.acesso()
@@ -54,7 +68,7 @@ final class Painel {
     private(set) var conectando = false
     private(set) var desconectando = false
     private(set) var erroDoGmail: String?
-    let conversas = Conversas()
+    let conversas: Conversas
     let conexoes = Conexoes()
     var aba = AbaDosAjustes.geral
     /// O que o app faz antes de funcionar pela primeira vez, como instalar o conector do Claude.
@@ -133,9 +147,9 @@ final class Painel {
     private(set) var ajustesDosMomentos: AjustesDosMomentos?
     private(set) var erroDaIniciativa: String?
     /// O Feed (`conhecimento/feed.json`). Vale também com o assistente desligado: os Itens e as reações continuam na tela.
-    let mural = Mural(arquivo: ConhecimentoLocal.feed)
+    let mural: Mural
     private(set) var feed = Feed()
-    private let capas = Capas(leitor: LeitorHTTP(), arquivo: ConhecimentoLocal.capasDoFeed)
+    private let capas: Capas
     /// O arquivo da capa de cada Item que tem uma.
     private(set) var capasDoFeed: [ItemDoFeed.ID: URL] = [:]
     private(set) var interessesDoFeed = InteressesDoFeed.calcular([], desde: nil, agora: .now)
@@ -147,7 +161,7 @@ final class Painel {
     private(set) var erroDoHorarioDoFeed: String?
     private var curador: Curador?
     /// Quem olha a tela. Vale enquanto o app estiver aberto; o ciclo dele é da `companhia`.
-    private let observador = Observador(olho: OlhoDoMac(), arquivo: ConhecimentoLocal.tela)
+    private let observador: Observador
     private(set) var tela = Observador.Retrato()
     private(set) var intervaloDaTela = 1
     private(set) var erroDaTela: String?
@@ -197,7 +211,7 @@ final class Painel {
     private var passada: Task<Passada, any Error>?
     private var login: Task<Void, Never>?
     private var atividade: (any NSObjectProtocol)?
-    private let avisos = Avisos()
+    private let avisos: Avisos
 
     var icone: String {
         if !pedidos.isEmpty { return "hand.raised.fill" }
@@ -214,6 +228,23 @@ final class Painel {
     }
 
     init() {
+        let inicial = (try? Configuracao.carregar())?.ajustesDaTrilha
+        let ajustesIniciais = inicial?.ajustes ?? AjustesDaTrilha()
+        let trilha = Trilha(arquivos: TrilhaEmArquivo(pasta: Configuracao.pastaDaTrilha), ajustes: ajustesIniciais)
+        self.trilha = trilha
+        self.ajustesDaTrilha = ajustesIniciais
+        self.avisoDaTrilhaNoConfig = inicial?.aviso
+        let conversas = Conversas(anotador: trilha)
+        self.conversas = conversas
+        let mural = Mural(arquivo: ConhecimentoLocal.feed, anotador: trilha)
+        self.mural = mural
+        let capas = Capas(leitor: LeitorHTTP(anotador: trilha), arquivo: ConhecimentoLocal.capasDoFeed)
+        self.capas = capas
+        let observador = Observador(olho: OlhoNaTrilha(base: OlhoDoMac(), anotador: trilha), arquivo: ConhecimentoLocal.tela)
+        self.observador = observador
+        let avisos = Avisos(anotador: trilha)
+        self.avisos = avisos
+
         let descartarLeituras = Mutex<(@Sendable () async -> Void)?>(nil)
         let caderno = Caderno(
             arquivo: ConhecimentoLocal.memoria, historico: ConhecimentoLocal.historico,
@@ -232,6 +263,16 @@ final class Painel {
         }
         // Sem Dock, inclusive ao rodar pelo Xcode.
         NSApplication.shared.setActivationPolicy(.accessory)
+        let versao = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        trilha.anotar(
+            .abriu,
+            "App abriu (v\(versao), nível \(ajustesIniciais.nivel.rawValue))",
+            campos: [
+                "versao": versao,
+                "macOS": ProcessInfo.processInfo.operatingSystemVersionString,
+                "nivel": ajustesIniciais.nivel.rawValue,
+            ]
+        )
         Task { [caderno] in for await novo in caderno.mudancas { self.receberMemoria(novo) } }
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
         Task { [livro] in for await novas in livro.mudancas { self.pendencias = novas } }
@@ -253,7 +294,13 @@ final class Painel {
         conversas.aoEnviar = { [weak self] id in
             self?.registrarResposta(em: id)
         }
+        conversas.aoApagar = { [weak self] id in
+            guard let self else { return }
+            try? await self.trilha.apagar(conversa: id)
+            self.atualizarEspacoDaTrilha()
+        }
         conexoes.aoMudar = { [weak self] in self?.religar() }
+        atualizarEspacoDaTrilha()
         lerMemoria()
         lerAlma()
         lerPendencias()
@@ -263,6 +310,51 @@ final class Painel {
         lerTela()
         lerLogins()
         religar()
+    }
+
+    // MARK: Trilha
+
+    func mudarNivelDaTrilha(_ novo: NivelDaTrilha) {
+        do {
+            try Configuracao.guardar(nivelDaTrilha: novo)
+            avisoDaTrilhaNoConfig = nil
+        } catch {
+            erro = "Não consegui guardar o nível da Trilha: \(error)"
+        }
+        var atuais = ajustesDaTrilha
+        atuais.nivel = novo
+        trilha.mudar(atuais)
+        ajustesDaTrilha = atuais
+    }
+
+    func atualizarEspacoDaTrilha() {
+        let pasta = Configuracao.pastaDaTrilha
+        Task {
+            let total: Int = await Task.detached(priority: .utility) {
+                let dias = (try? LeitorDaTrilha(pasta: pasta).dias()) ?? []
+                return dias.reduce(0) { $0 + $1.bytes + $1.bytesDoProtocolo }
+            }.value
+            espacoDaTrilhaEmBytes = total
+        }
+    }
+
+    func apagarTrilha() async {
+        do {
+            try await trilha.apagarTudo()
+        } catch {
+            erro = "Não consegui apagar a Trilha: \(error)"
+        }
+        atualizarEspacoDaTrilha()
+    }
+
+    func abrirNaTrilha(dia: String, fio: ChaveDoFio) {
+        pedidoDaTrilha = PedidoDaTrilha(dia: dia, fio: fio)
+    }
+
+    func consumirPedidoDaTrilha() -> PedidoDaTrilha? {
+        let atual = pedidoDaTrilha
+        pedidoDaTrilha = nil
+        return atual
     }
 
     /// Verdadeiro só na primeira vez que o app abre a janela.
@@ -968,7 +1060,7 @@ final class Painel {
                     guardarEpisodio: { episodio in _ = try? await diario.registrar([episodio]) },
                     tela: { [observador] in try await observador.resumo() }
                 ),
-                preparador: preparador, agendador: agendador
+                preparador: preparador, agendador: agendador, anotador: trilha
             )
             ajustesDaIniciativa = ajustes
             ajustesDosMomentos = momentos
@@ -1143,7 +1235,7 @@ final class Painel {
     private func prepararFeed(_ configuracao: Configuracao, _ preparador: Preparador) {
         do {
             guard let ajustes = try configuracao.ajustesDoFeed() else { return }
-            let curador = Curador(mural: mural, preparador: preparador, ajustes: ajustes)
+            let curador = Curador(mural: mural, preparador: preparador, ajustes: ajustes, anotador: trilha)
             ajustesDoFeed = ajustes
             self.curador = curador
             companhia.append(Task {
@@ -1435,7 +1527,7 @@ final class Painel {
         }
     }
 
-    var conversaInicial: ConversaInicial { ConversaInicial(caderno: caderno, aprendiz: AprendizApple()) }
+    var conversaInicial: ConversaInicial { ConversaInicial(caderno: caderno, aprendiz: AprendizNaTrilha(base: AprendizApple(), anotador: trilha)) }
 
     /// O que se repete nos últimos 90 dias da agenda. Nada sai do Mac.
     func sugerirPelaAgenda() async throws -> [Sugestao] {
@@ -1745,6 +1837,12 @@ final class Painel {
             await motor?.encerrar()
             await motorDaPersonalidade?.encerrar()
             await codex?.encerrar()
+            trilha.anotar(
+                .fechou,
+                "App fechou",
+                duracao: Date().timeIntervalSince(abriuEm)
+            )
+            await trilha.encerrar(prazo: .seconds(2))
             NSApplication.shared.terminate(nil)
         }
     }
@@ -1818,12 +1916,18 @@ final class Painel {
             }
             defer { preparo = nil }
             var configuracao = try await Configuracao.preparar { passo in Task { @MainActor in self.preparo = passo } }
+            let trilhaConfig = configuracao.ajustesDaTrilha
+            avisoDaTrilhaNoConfig = trilhaConfig.aviso
+            ajustesDaTrilha = trilhaConfig.ajustes
+            trilha.mudar(trilhaConfig.ajustes)
+            configuracao.anotador = trilha
             configuracao.acharCodex()
             conexoes.configuracao = configuracao
             let intervalo = Duration.seconds(max(1, configuracao.intervaloEmMinutos) * 60)
             tarefasPorDia = configuracao.limites.tarefasPorDia
             let codex = configuracao.codex
             let aprovacoes = FilaDeAprovacoes { pedidos in Task { @MainActor in self.receber(pedidos) } }
+            let aprovadorDecorado = AprovadorNaTrilha(base: aprovacoes, anotador: trilha)
             let excluidas = configuracao.conhecimento?.pastasExcluidas ?? []
             let registroDeExposicoes = RegistroDeExposicoes(
                 arquivo: configuracao.arquivoDeExposicoes,
@@ -1836,7 +1940,7 @@ final class Painel {
                 },
                 registroDeExposicoes: registroDeExposicoes
             )
-            let guardaDeLicoes = GuardaDeLicoes(cadernoDeProjetos: cadernoDeProjetos, registro: registroDeExposicoes)
+            let guardaDeLicoes = GuardaDeLicoes(cadernoDeProjetos: cadernoDeProjetos, registro: registroDeExposicoes, anotador: trilha)
             let especialistas = Especialistas(arquivo: configuracao.arquivoDeEspecialistas)
             let memoriaOperacional = MemoriaOperacional(projetos: cadernoDeProjetos)
             self.registroDeExposicoes = registroDeExposicoes
@@ -1857,8 +1961,8 @@ final class Painel {
             let motor = configuracao.motorDoAgente(guarda: guardaDeLicoes)
             let reposMarcados = Set(configuracao.repositorios)
             let agente = try Agente(
-                fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorApple()), motor: motor,
-                oficina: configuracao.oficina, aprovador: aprovacoes, memoria: configuracao.memoria,
+                fonte: configuracao.fonte, triador: TriadorComReserva(modelo: TriadorNaTrilha(base: TriadorApple(), anotador: trilha)), motor: motor,
+                oficina: configuracao.oficina, aprovador: aprovadorDecorado, memoria: configuracao.memoria,
                 limites: configuracao.limites,
                 buscador: BuscaSobDemanda(pastasExcluidas: excluidas),
                 subagentes: configuracao.equipe(claude: motor, codex: codex),
@@ -1875,13 +1979,14 @@ final class Painel {
                     await memoriaOperacional.terminou(registro, recusas: recusas)
                     await self?.notificarCondutorAoTerminar(registro)
                 },
-                aoDesfazer: { [memoriaOperacional] registro in await memoriaOperacional.desfeito(registro) }
+                aoDesfazer: { [memoriaOperacional] registro in await memoriaOperacional.desfeito(registro) },
+                anotador: trilha
             )
             self.motor = motor
             self.codex = codex
             self.aprovacoes = aprovacoes
             self.agente = agente
-            let mac = configuracao.acessoAoMac(aprovador: aprovacoes)
+            let mac = configuracao.acessoAoMac(aprovador: aprovadorDecorado)
             if let porteiro = mac?.porteiro {
                 self.porteiro = porteiro
                 companhia.append(Task { for await novas in porteiro.mudancas { self.liberadas = novas } })
@@ -1901,7 +2006,8 @@ final class Painel {
                 arquivos: configuracao.acompanhamentos,
                 fontes: fontesCompletas,
                 limites: configuracao.limitesDeAcompanhamento,
-                notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) }
+                notificar: { [avisos] in await avisos.lembrar(titulo: $0, texto: $1) },
+                anotador: trilha
             )
             self.acompanhador = acompanhador
             limitesDasRotinas = configuracao.limitesDasRotinas
@@ -1918,7 +2024,8 @@ final class Painel {
                         return id
                     }
                     return assuntoExistente
-                }
+                },
+                anotador: trilha
             )
             self.condutor = condutor
 
@@ -1980,7 +2087,8 @@ final class Painel {
                         )
                         _ = await avisos.avisar(titulo: titulo, mensagem: texto, conversa: entrega.assuntoId)
                         return entrega
-                    }
+                    },
+                    anotador: trilha
                 )
             } else {
                 nil
@@ -2006,7 +2114,7 @@ final class Painel {
                     try await agente.pedir(evento)
                     Task { @MainActor in await self.passar() }
                 },
-                caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizApple(), mac: mac,
+                caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizNaTrilha(base: AprendizApple(), anotador: trilha), mac: mac,
                 navegador: navegadorDoChat, piloto: piloto, agendador: agendador, acompanhador: acompanhador,
                 agenda: agenda, condutor: condutor, delegador: delegador, especialistas: especialistas,
                 investigador: investigador, hipoteses: cadernoDeHipoteses, simulador: simulador,
@@ -2018,7 +2126,8 @@ final class Painel {
                 prazo: mac == nil ? .seconds(300) : .seconds(1_200),
                 conversa: ajustesDaConversa,
                 leituras: await anterior?.leiturasGuardadas ?? [:],
-                aoDescansar: { [weak self] in await self?.consolidar() }
+                aoDescansar: { [weak self] in await self?.consolidar() },
+                anotador: trilha
             )
             self.atendente = atendente
             conversas.tempoParaNovoAssunto = ajustesDaConversa.tempoParaNovoAssunto
@@ -2064,13 +2173,15 @@ final class Painel {
                 diario: diario,
                 projetos: cadernoDeProjetos,
                 projetosConhecidos: { await cadernoDeProjetos.conhecidos() },
-                habilitado: { [configuracao] in configuracao.atualizarMemoria }
+                habilitado: { [configuracao] in configuracao.atualizarMemoria },
+                anotador: trilha
             )
             lapidador = Lapidador(
                 motor: motorDaPersonalidade, personalidade: personalidade, arquivo: arquivoDoConsolidador, pasta: pasta,
                 conversas: { await atendente.conversas() },
                 habilitado: { [configuracao] in configuracao.mudarAlma },
-                intervaloEmHoras: { [configuracao] in configuracao.intervaloDaAlmaEmHoras }
+                intervaloEmHoras: { [configuracao] in configuracao.intervaloDaAlmaEmHoras },
+                anotador: trilha
             )
             // Ao religar, a conversa ainda pode estar no meio: quem consolida é o descanso.
             if anterior == nil { Task { await self.consolidar() } }
@@ -2091,7 +2202,8 @@ final class Painel {
                     aoDesfechoDePR: { [memoriaOperacional, agente] estadoPR in
                         let registro = await agente.estado.historico.first { $0.id == estadoPR.registro }
                         await memoriaOperacional.desfecho(estadoPR, de: registro)
-                    }
+                    },
+                    anotador: trilha
                 )
                 self.vigia = vigia
                 companhia.append(Task {
@@ -2114,6 +2226,26 @@ final class Painel {
                 self.executorDeAnalise = executorDeAnalise
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente, acompanhador, executorDeAnalise)
             }
+            trilha.anotar(
+                .montagem,
+                "App montado (modelo \(configuracao.modelo), \(configuracao.repositorios.count) repositório(s))",
+                campos: [
+                    "modelo": configuracao.modelo,
+                    "intervalo": "\(configuracao.intervaloEmMinutos) min",
+                    "tarefasPorDia": "\(configuracao.limites.tarefasPorDia)",
+                    "minutosPorTarefa": "\(configuracao.limites.minutosPorTarefa)",
+                    "tentativas": "\(configuracao.limites.tentativasPorAssunto)",
+                    "usoMaximo": "\(Int(configuracao.usoMaximoDoPlano))%",
+                    "sandbox": configuracao.sandbox ? "sim" : "nao",
+                    "assistente": configuracao.assistente != nil ? "sim" : "nao",
+                    "navegador": piloto != nil ? "sim" : "nao",
+                    "revisor": configuracao.assistente != nil ? "sim" : "nao",
+                    "subagentes": configuracao.subagentes != nil ? "sim" : "nao",
+                    "gpt": configuracao.subagentes?.comGPT == true ? "sim" : "nao",
+                    "repositorios": configuracao.repositorios.map(\.description).joined(separator: ", "),
+                ]
+            )
+            atualizarEspacoDaTrilha()
             olharATela(configuracao)
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = atividade ?? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
@@ -2172,9 +2304,14 @@ final class Painel {
         // Antes do primeiro sim, a agenda nem é listada. Depois de um não, ela é listada vazia e esquecida.
         let agenda: [any FonteDeConhecimento] = AgendaDoMac.acesso() == .naoPerguntado ? [] : [AgendaDoMac.fonte]
         do {
+            let trilha = self.trilha
             // Fora da thread da interface e com prioridade baixa: a primeira vez demora.
             let passada = Task.detached(priority: .utility) {
-                let local = try ConhecimentoLocal(pastasExcluidas: excluidas, fontesDoApp: agenda + ContasGmail.fontes())
+                let local = try ConhecimentoLocal(
+                    pastasExcluidas: excluidas,
+                    fontesDoApp: agenda + ContasGmail.fontes(anotador: trilha),
+                    anotador: trilha
+                )
                 let balanco = try await local.indexador.indexar { parcial in
                     Task { @MainActor in self.avancar(parcial) }
                 }

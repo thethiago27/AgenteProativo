@@ -291,6 +291,7 @@ public actor Acompanhador {
     public let limites: LimitesDoAcompanhamento
     private let notificar: @Sendable (_ titulo: String, _ texto: String) async -> Bool
     private let agora: @Sendable () -> Date
+    private let anotador: (any Anotador)?
 
     private var monitores: [Rotina.ID: Acompanhamento] = [:]
     private var caches: [Rotina.ID: CacheDeLeitura] = [:]
@@ -305,13 +306,15 @@ public actor Acompanhador {
         fontes: any FontesDeAcompanhamento,
         limites: LimitesDoAcompanhamento = .init(),
         notificar: @escaping @Sendable (_ titulo: String, _ texto: String) async -> Bool = { _, _ in true },
-        agora: @escaping @Sendable () -> Date = { .now }
+        agora: @escaping @Sendable () -> Date = { .now },
+        anotador: (any Anotador)? = nil
     ) {
         self.arquivos = arquivos
         self.fontes = fontes
         self.limites = limites
         self.notificar = notificar
         self.agora = agora
+        self.anotador = anotador
     }
 
     // MARK: Reconciliação e carga
@@ -550,10 +553,30 @@ public actor Acompanhador {
                 limites: limites, origem: origem, previsto: previsto, inicio: inicioExec,
                 pedidosAFonte: res.pedidos, respostas304: res.respostas304
             )
+            let duracao = max(0, fimExec.timeIntervalSince(inicioExec))
+            var rastro = ContextoDaTrilha.atual(ou: .acompanhamento)
+            if rastro.rotina == nil { rastro.rotina = id }
+            let pediuAnalise = aplicacao.entrega?.estado == .aguardandoAnalise
+            var camposVerif: [String: String] = [
+                "acompanhamento": id.uuidString,
+                "fonte": inicial.alvo.descricao,
+                "resultado": aplicacao.execucao.resultado.rawValue,
+                "cache": res.respostas304 > 0 ? "sim" : "nao",
+                "pedeAnalise": pediuAnalise ? "sim" : "nao",
+            ]
+            if !aplicacao.execucao.motivo.isEmpty { camposVerif["motivo"] = aplicacao.execucao.motivo }
             do {
                 try arquivos.salvar(copia, id: id)
                 monitores[id] = copia
                 falhasDeGravacao.removeValue(forKey: id)
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Acompanhamento (\(inicial.alvo.descricao)): \(aplicacao.execucao.resultado.rawValue)",
+                    campos: camposVerif,
+                    duracao: duracao,
+                    falhou: false,
+                    rastro: rastro
+                )
                 let entregasNovas = aplicacao.entrega.map { [$0] } ?? []
                 return ResultadoDaVerificacao(
                     entregas: entregasNovas, encerrado: copia.estado.encerrado, inicioDaReuniao: res.leitura.inicioDaReuniao
@@ -562,12 +585,39 @@ public actor Acompanhador {
                 // Req 6.3: falha de gravação preserva estado anterior na memória e não despacha nada.
                 let msg = "Não consegui gravar o arquivo do acompanhamento: \(error)"
                 falhasDeGravacao[id] = msg
+                camposVerif["erro"] = msg
+                anotador?.anotar(
+                    .trabalhoFim,
+                    "Acompanhamento (\(inicial.alvo.descricao)): erro de gravação",
+                    campos: camposVerif,
+                    duracao: duracao,
+                    falhou: true,
+                    rastro: rastro
+                )
                 return ResultadoDaVerificacao(erroDeGravacao: msg)
             }
 
         case .failure(let erro):
-            return await tratarErro(erro, copia: &copia, id: id, origem: origem, previsto: previsto,
-                                    inicio: inicioExec, fim: fimExec, intervaloBase: intervaloBase)
+            let res = await tratarErro(erro, copia: &copia, id: id, origem: origem, previsto: previsto,
+                                       inicio: inicioExec, fim: fimExec, intervaloBase: intervaloBase)
+            var rastro = ContextoDaTrilha.atual(ou: .acompanhamento)
+            if rastro.rotina == nil { rastro.rotina = id }
+            anotador?.anotar(
+                .trabalhoFim,
+                "Acompanhamento (\(inicial.alvo.descricao)): erro",
+                campos: [
+                    "acompanhamento": id.uuidString,
+                    "fonte": inicial.alvo.descricao,
+                    "resultado": "erro",
+                    "cache": "nao",
+                    "pedeAnalise": "nao",
+                    "motivo": "\(erro)",
+                ],
+                duracao: max(0, fimExec.timeIntervalSince(inicioExec)),
+                falhou: true,
+                rastro: rastro
+            )
+            return res
         }
     }
 

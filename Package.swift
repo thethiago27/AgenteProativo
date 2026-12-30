@@ -27,6 +27,8 @@ let package = Package(
         // Confere login, modo de permissão, uso do plano e GitHub, sem gastar limite.
         // Os casos do `diagnostico revisor` são lidos da pasta do código, ao lado dele.
         .executableTarget(name: "diagnostico", dependencies: ["Infra", "TriagemApple"], path: "Sources/Diagnostico", exclude: ["casos-do-revisor.json"]),
+        // Segue e consulta a Trilha do app pelo Terminal.
+        .executableTarget(name: "trilha", dependencies: ["Dominio", "Infra"], path: "Sources/Trilha"),
         .testTarget(name: "NucleoTests", dependencies: ["Dominio", "Aplicacao"]),
         .testTarget(name: "AdaptadorTests", dependencies: ["Dominio", "Aplicacao", "Infra"], exclude: ["servidor-falso.mjs", "openai-falsa.mjs"]),
     ]

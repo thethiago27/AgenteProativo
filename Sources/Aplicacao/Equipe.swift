@@ -65,6 +65,8 @@ public actor Equipe {
     /// Lições incluídas na tarefa: não podem aparecer em instruções enviadas a subagentes GPT (Req 13.10).
     private let licoesIncluidas: [String]
     private let autorizar: @Sendable (Acao, Subagente) async -> Bool
+    private let anotador: (any Anotador)?
+    private let tarefaDaEquipe: String?
     private var vagas: [Vaga] = []
     private var aberta = true
     private var esperas: [UUID: CheckedContinuation<Void, Never>] = [:]
@@ -75,6 +77,7 @@ public actor Equipe {
 
     init(
         _ subagentes: Subagentes, pasta: URL, repositorio: Repositorio? = nil, licoesIncluidas: [String] = [],
+        anotador: (any Anotador)? = nil,
         autorizar: @escaping @Sendable (Acao, Subagente) async -> Bool
     ) {
         self.pasta = pasta
@@ -82,6 +85,8 @@ public actor Equipe {
         limites = subagentes.limites
         self.repositorio = repositorio
         self.licoesIncluidas = licoesIncluidas.map(Self.normalizarTexto).filter { !$0.isEmpty }
+        self.anotador = anotador
+        self.tarefaDaEquipe = ContextoDaTrilha.rastro?.tarefa
         self.autorizar = autorizar
         (mudancas, avisar) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
@@ -92,26 +97,40 @@ public actor Equipe {
 
     /// Volta na hora com os ids. Ou todas entram, ou nenhuma.
     public func despachar(_ subtarefas: [Subtarefa]) throws -> [String] {
-        guard aberta else { throw Recusa(description: "A tarefa já acabou.") }
-        guard !subtarefas.isEmpty else { throw Recusa(description: "Faltou dizer as subtarefas.") }
+        func recusar(_ motivo: String) -> Recusa {
+            anotador?.decidir(
+                .equipe,
+                "Equipe recusou \(subtarefas.count) subtarefa(s): \(motivo)",
+                resultado: "recusadas",
+                motivo: motivo,
+                campos: [
+                    "aceitas": "",
+                    "recusadas": subtarefas.map(\.resumo).joined(separator: "; "),
+                ],
+                falhou: true
+            )
+            return Recusa(description: motivo)
+        }
+        guard aberta else { throw recusar("A tarefa já acabou.") }
+        guard !subtarefas.isEmpty else { throw recusar("Faltou dizer as subtarefas.") }
         let livres = limites.porTarefa - vagas.count
         guard subtarefas.count <= livres else {
-            throw Recusa(description: livres == 0
+            throw recusar(livres == 0
                 ? "Esta tarefa já usou os \(limites.porTarefa) subagentes. Siga você mesmo."
                 : "Só cabem mais \(livres) nesta tarefa.")
         }
         var novas: [Vaga] = []
         for subtarefa in subtarefas {
             guard !subtarefa.resumo.isEmpty, !subtarefa.instrucoes.isEmpty else {
-                throw Recusa(description: "Cada subtarefa precisa de `resumo` e `instrucoes`.")
+                throw recusar("Cada subtarefa precisa de `resumo` e `instrucoes`.")
             }
             guard subtarefa.resumo.count <= Subtarefa.maximoDoResumo else {
-                throw Recusa(description: "O `resumo` passa de \(Subtarefa.maximoDoResumo) caracteres. Deixe o detalhe nas `instrucoes`.")
+                throw recusar("O `resumo` passa de \(Subtarefa.maximoDoResumo) caracteres. Deixe o detalhe nas `instrucoes`.")
             }
             var faixa = 0
             if let anterior = subtarefa.refazerDe {
                 guard let antiga = vagas.first(where: { $0.retrato.id == anterior }), antiga.retrato.etapa.acabou else {
-                    throw Recusa(description: "`refazer_de` precisa ser um subagente que já terminou.")
+                    throw recusar("`refazer_de` precisa ser um subagente que já terminou.")
                 }
                 faixa = antiga.faixa
             }
@@ -122,8 +141,18 @@ public actor Equipe {
             ))
         }
         vagas += novas
+        let ids = novas.map(\.retrato.id)
+        anotador?.decidir(
+            .equipe,
+            "Equipe aceitou \(ids.count) subtarefa(s)",
+            resultado: "aceitas",
+            campos: [
+                "aceitas": ids.joined(separator: ", "),
+                "recusadas": "",
+            ]
+        )
         avancar()
-        return novas.map(\.retrato.id)
+        return ids
     }
 
     /// Volta assim que houver relato novo, ninguém mais trabalhando ou o prazo acabar.
@@ -183,32 +212,63 @@ public actor Equipe {
 
     private func trabalhar(_ posicao: Int) async {
         let vaga = vagas[posicao]
-        do {
-            let escolha = try await roteador.escolher(vaga.subtarefa, acimaDe: vaga.acimaDe)
-            if escolha.modelo.provedor == .gpt, contemLicao(vaga.subtarefa) {
-                throw Recusa(description: "Instruções para subagente do GPT não podem conter texto de lições do projeto.")
-            }
-            guard let motor = roteador.motor(de: escolha.modelo) else { throw Recusa(description: "Sem motor para \(escolha.modelo.nome).") }
-            try Task.checkCancellation()
-            vagas[posicao].faixa = escolha.modelo.faixa
-            vagas[posicao].retrato.modelo = escolha.modelo.nome
-            vagas[posicao].retrato.esforco = escolha.esforco
-            vagas[posicao].retrato.motivo = escolha.motivo
-            vagas[posicao].retrato.etapa = .trabalhando
-            mudou()
+        let inicio = Date()
+        var rastroSub = ContextoDaTrilha.atual(ou: .subagente)
+        rastroSub.origem = .subagente
+        rastroSub.quem = vaga.retrato.rotulo
+        if rastroSub.tarefa == nil { rastroSub.tarefa = tarefaDaEquipe }
 
-            let retrato = vagas[posicao].retrato
-            let tarefa = Tarefa(
-                instrucoes: Instrucoes.paraSubagente(vaga.subtarefa), pasta: pasta, modelo: escolha.modelo.id,
-                esforco: escolha.esforco, somenteLeitura: !vaga.subtarefa.papel.edita, repositorio: repositorio
+        await ContextoDaTrilha.$rastro.withValue(rastroSub) {
+            do {
+                let escolha = try await roteador.escolher(vaga.subtarefa, acimaDe: vaga.acimaDe)
+                if escolha.modelo.provedor == .gpt, contemLicao(vaga.subtarefa) {
+                    throw Recusa(description: "Instruções para subagente do GPT não podem conter texto de lições do projeto.")
+                }
+                guard let motor = roteador.motor(de: escolha.modelo) else { throw Recusa(description: "Sem motor para \(escolha.modelo.nome).") }
+                try Task.checkCancellation()
+                vagas[posicao].faixa = escolha.modelo.faixa
+                vagas[posicao].retrato.modelo = escolha.modelo.nome
+                vagas[posicao].retrato.esforco = escolha.esforco
+                vagas[posicao].retrato.motivo = escolha.motivo
+                vagas[posicao].retrato.etapa = .trabalhando
+                mudou()
+
+                let retrato = vagas[posicao].retrato
+                anotador?.anotar(
+                    .trabalhoInicio,
+                    "Subagente \(retrato.rotulo): \(vaga.subtarefa.resumo)",
+                    campos: [
+                        "rotulo": retrato.rotulo,
+                        "papel": vaga.subtarefa.papel.rawValue,
+                        "modelo": escolha.modelo.id,
+                        "titulo": vaga.subtarefa.resumo,
+                    ]
+                )
+
+                let tarefa = Tarefa(
+                    instrucoes: Instrucoes.paraSubagente(vaga.subtarefa), pasta: pasta, modelo: escolha.modelo.id,
+                    esforco: escolha.esforco, somenteLeitura: !vaga.subtarefa.papel.edita, repositorio: repositorio
+                )
+                let texto = try await motor.executar(tarefa) { acao in await self.permitir(acao, a: retrato) }
+                try Task.checkCancellation()
+                terminar(posicao, .concluido, texto)
+            } catch is CancellationError {
+                terminar(posicao, .cancelado, "Interrompido.")
+            } catch {
+                terminar(posicao, .falhou, "\(error)")
+            }
+            let retratoFinal = vagas[posicao].retrato
+            anotador?.anotar(
+                .trabalhoFim,
+                "Subagente \(retratoFinal.rotulo): \(retratoFinal.etapa.rawValue)",
+                campos: [
+                    "rotulo": retratoFinal.rotulo,
+                    "situacao": retratoFinal.etapa.rawValue,
+                    "titulo": vaga.subtarefa.resumo,
+                ],
+                duracao: max(0, Date().timeIntervalSince(inicio)),
+                falhou: retratoFinal.etapa != .concluido
             )
-            let texto = try await motor.executar(tarefa) { acao in await self.permitir(acao, a: retrato) }
-            try Task.checkCancellation()
-            terminar(posicao, .concluido, texto)
-        } catch is CancellationError {
-            terminar(posicao, .cancelado, "Interrompido.")
-        } catch {
-            terminar(posicao, .falhou, "\(error)")
         }
         avancar()
     }

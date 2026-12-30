@@ -167,6 +167,12 @@ struct ConversarView: View {
                                             digitando = true
                                         },
                                         avaliar: { util in painel.avaliarChamada(chat.id, util: util) },
+                                        verNaTrilha: {
+                                            let data = chat.mensagens.last?.quando ?? chat.criado
+                                            let dia = LinhaDaTrilha.dia(de: data, fuso: .autoupdatingCurrent)
+                                            painel.abrirNaTrilha(dia: dia, fio: .assunto(chat.id))
+                                            abrirJanela(id: Janela.trilha)
+                                        },
                                         apagar: { apagando = chat }
                                     )
                                 }
@@ -387,6 +393,7 @@ private struct CabecalhoDoAssunto: View {
     let respondendo: Bool
     let responder: () -> Void
     let avaliar: (Bool) -> Void
+    let verNaTrilha: () -> Void
     let apagar: () -> Void
 
     private var dataInicial: Date { chat.primeira?.quando ?? chat.criado }
@@ -430,6 +437,16 @@ private struct CabecalhoDoAssunto: View {
                 Button("Responder", systemImage: "arrowshape.turn.up.left", action: responder)
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                Menu {
+                    Button("Ver na Trilha", systemImage: "point.topleft.down.to.point.bottomright.curvepath", action: verNaTrilha)
+                    Divider()
+                    Button("Apagar assunto…", role: .destructive, action: apagar).disabled(respondendo)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Ações do assunto")
             }
 
             if chat.suspeito {
@@ -449,6 +466,8 @@ private struct CabecalhoDoAssunto: View {
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
         .contextMenu {
+            Button("Ver na Trilha", systemImage: "point.topleft.down.to.point.bottomright.curvepath", action: verNaTrilha)
+            Divider()
             Button("Apagar assunto…", role: .destructive, action: apagar).disabled(respondendo)
         }
     }

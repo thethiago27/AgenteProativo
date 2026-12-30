@@ -14,3 +14,13 @@ Tudo fica neste Mac, menos o que está aqui. Os guias de cada parte trazem os de
 | Google (Gmail)               | só pedidos de leitura                                                                                                                                                                  | nas contas que você conectar                                                         |
 
 O índice, o Vigia, a triagem, o aprendizado rápido do perfil, as preferências, a conta dos interesses do feed e os lembretes rodam no próprio Mac. A captura da [Tela](iniciativa.md#tela) também: a imagem é lida pelo modelo da Apple neste Mac e descartada, sem passar pelo disco. Na sessão que recebeu esses resumos, o app recusa um endereço que leve um trecho deles, e o Claude é instruído a não pôr nada pessoal numa pesquisa.
+
+## A Trilha do app
+
+A [Trilha](trilha.md) fica só neste Mac, em `~/Library/Application Support/AgenteProativo/trilha/` (permissão `0700` na pasta e `0600` nos arquivos), dentro das pastas protegidas e fora do Índice e de qualquer modelo — **ela nunca sai do Mac**.
+
+- **Nível `desligada`**: nada é gravado.
+- **Nível `resumo` (padrão)**: grava cada passo, rastro, decisão, ferramenta, duração e metadados, sem os textos inteiros de pedidos, pensamentos, respostas nem saídas.
+- **Nível `completa`**: grava também os textos inteiros no campo `conteudo`, sempre passando pela ocultação de segredos e cortados em 100.000 caracteres. Com `"protocolo": true` no `config.json`, grava ainda as mensagens JSON-RPC do Adaptador e do Codex em `trilha/protocolo/AAAA-MM-DD.jsonl` (com segredos ocultados e corte em 1.000.000 de caracteres).
+- **Prazo e espaço**: por padrão guarda os últimos **7 dias** até **500 MB** (configurável em `trilha.dias` e `trilha.maximoEmMB`), apagando dias antigos automaticamente. Você pode apagar tudo a qualquer momento, e apagar um Assunto remove também todos os passos e mensagens de protocolo dele.
+- **O que nunca entra na Trilha (em nenhum nível)**: chaves, tokens e senhas do Keychain (GitHub, Gemini, Google e Logins do Chrome), cabeçalhos HTTP, variáveis de ambiente de processos, o tráfego do Chrome do assistente, imagens/títulos de janela/assuntos/resumos da Tela, corpos de páginas web, corpos de respostas e logs de CI do GitHub, consultas e conteúdos de e-mails do Gmail.
