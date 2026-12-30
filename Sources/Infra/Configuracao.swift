@@ -534,8 +534,8 @@ public struct Configuracao: Sendable {
     }
 
     /// `hipoteses.json`, ao lado das outras camadas do que o assistente sabe de você.
-    public var hipoteses: HipotesesEmArquivo {
-        HipotesesEmArquivo(arquivo: Self.pasta.appendingPathComponent("conhecimento/hipoteses.json"))
+    public static var hipoteses: HipotesesEmArquivo {
+        HipotesesEmArquivo(arquivo: pasta.appendingPathComponent("conhecimento/hipoteses.json"))
     }
 
     /// `feed.json`, ao lado das outras camadas do que o assistente sabe de você.

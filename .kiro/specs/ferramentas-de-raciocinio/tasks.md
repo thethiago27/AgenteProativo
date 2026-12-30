@@ -181,7 +181,7 @@ As tarefas constroem as Ferramentas de raciocínio de baixo para cima: primeiro 
   - Rodar `swift build` e `swift test`. Conferir que as propriedades 1, 2 e 17 passam com ao menos 100 iterações, que os testes de `RaciocinioNasSessoesTests` passam e que os testes de hoje das conversas, do Preparo e da Delegação continuam passando. Perguntar à pessoa se algo ficou em dúvida antes de seguir.
   - _Requirements: 2.1, 2.12, 17.2_
 
-- [ ] 8. Infra
+- [x] 8. Infra
   - [x] 8.1 Arquivo das Hipóteses
     - Em `Sources/Infra/Local/HipotesesEmArquivo.swift` (novo): `ArquivoDeHipoteses` com `ArquivoSoSeu.gravar` e `JSONEncoder` com `.prettyPrinted` e `.sortedKeys`, vazio quando o arquivo não existe. Em `Sources/Infra/PastasProtegidas.swift`: `conhecimento/hipoteses.json` em `daMemoriaQueEvolui`. Em `Sources/Infra/Configuracao.swift`: `hipoteses`.
     - _Requirements: 6.1, 6.2, 6.6_
@@ -200,22 +200,22 @@ As tarefas constroem as Ferramentas de raciocínio de baixo para cima: primeiro 
   - [x] 8.6 Testes do servidor MCP: só leitura e nada pessoal
     - Em `Tests/AdaptadorTests/InvestigacaoMCPTests.swift`, numa pasta temporária com todos os arquivos do App, inclusive Itens pessoais e um MEMORIA.md com seções pessoais: `tools/list` tem as oito sem `pessoais` e com a frase de privacidade; uma chamada de cada não muda nenhum byte nem data de modificação; nada pessoal sai; só as Seções de trabalho do MEMORIA.md entram; `projeto` aceita pasta e `dono/repo`; um arquivo ausente vira a linha da fonte que faltou.
     - _Requirements: 1.6, 2.5, 21.1, 21.2, 21.3, 21.4, 21.5, 21.6, 21.7_
-  - [ ]* 8.7 Outros testes de Adaptador
+  - [x]* 8.7 Outros testes de Adaptador
     - Em `Tests/AdaptadorTests/HipotesesInfraTests.swift` e nos testes de hoje do servidor do chat: `HipotesesEmArquivo` grava com 0600 e de uma vez e abre o arquivo ausente; `PastasProtegidas.lista` tem `hipoteses.json`; as declarações novas do `ServidorDoChat` não têm `_meta`, as oito têm `readOnlyHint` e cada capacidade traz só as suas; `delegar` aceita `investigar`; um `especialistas.json` gravado antes desta spec abre igual; o teste que confere o conjunto exato de ferramentas de uma conversa passa a contar as novas, visíveis ou atrás da busca, como o servidor falso as reportar.
     - _Requirements: 1.1, 6.1, 6.2, 6.6, 19.7, 20.3, 20.5_
 
-- [ ] 9. Checkpoint: Infra
+- [x] 9. Checkpoint: Infra
   - Rodar `swift build`, `swift test` e `scripts/testar-adaptador.sh`. Conferir que `InvestigacaoMCPTests` passa e que `memoria mcp` compila no modo release. Perguntar à pessoa se algo ficou em dúvida antes de seguir.
   - _Requirements: 1.6, 21.1_
 
-- [ ] 10. App
-  - [ ] 10.1 Painel
+- [x] 10. App
+  - [x] 10.1 Painel
     - Em `Sources/App/Painel.swift`: criar o `CadernoDeHipoteses` com `configuracao.hipoteses`, o `AcervoDoApp`, o `Investigador` e o `Simulador` (com o Porteiro, o sandbox, a Agenda do assistente, o Piloto, o Livro, o Agendador, o estado e os Limites do agente, os repositórios e o Caderno de projetos), passá-los ao Atendente, ao `Preparador` e a `ConsultasDeDelegacao.doApp`, e publicar as Hipóteses e o erro de leitura para a camada Hipóteses, com a ordem das abertas primeiro.
     - _Requirements: 1.1, 1.2, 1.4, 9.2, 9.11_
-  - [ ] 10.2 Nota e Cartão de hipótese na conversa
+  - [x] 10.2 Nota e Cartão de hipótese na conversa
     - Em `Sources/App/ConversarView.swift` e `Sources/App/Conversas.swift`: `NotaDeHipoteseView` (com Desfazer, "Desfeito" e "Não deu para desfazer: ela mudou") e `CartaoDeHipoteseView` (Número, texto, quantas Evidências de cada fonte e Confirmar, Refutar e Manter aberta, ou a Situação final), ligados às ações do Atendente.
     - _Requirements: 5.11, 5.13, 5.14, 8.1, 8.4, 8.6, 8.7_
-  - [ ] 10.3 Camada Hipóteses
+  - [x] 10.3 Camada Hipóteses
     - Em `Sources/App/MemoriaArquivoView.swift` e `Sources/App/HipotesesView.swift` (novo): a camada Hipóteses depois de Diário, com os campos de cada Hipótese, Confirmar, Refutar e Descartar nas abertas, Reabrir nas outras, Esquecer com confirmação e o motivo quando o arquivo não abre.
     - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.10, 9.11_
 

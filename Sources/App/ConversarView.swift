@@ -487,6 +487,9 @@ private struct MensagemView: View {
                 ForEach(mensagem.delegacoes ?? []) { cartao in
                     DelegacaoNaConversaView(cartao: cartao, chatID: chat.id, conversas: conversas)
                 }
+                ForEach(mensagem.cartoesDeHipotese ?? []) { cartao in
+                    CartaoDeHipoteseView(cartao: cartao, chatID: chat.id, conversas: conversas)
+                }
                 if let relatorio = mensagem.relatorio {
                     RelatorioDeEspecialistaView(
                         relatorio: relatorio,
@@ -505,6 +508,9 @@ private struct MensagemView: View {
                 }
                 ForEach(mensagem.pendencias ?? []) { mudanca in
                     MudancaNaPendenciaView(mudanca: mudanca) { conversas.desfazer(mudanca, em: chat.id) }
+                }
+                ForEach(mensagem.hipoteses ?? []) { nota in
+                    NotaDeHipoteseView(nota: nota) { conversas.desfazer(nota, em: chat.id) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -611,6 +617,75 @@ private struct MudancaNaPendenciaView: View {
             }
         }
         .font(.caption)
+    }
+}
+
+/// A hipótese que ele anotou nesta resposta, com Desfazer enquanto ela ainda está como nasceu.
+private struct NotaDeHipoteseView: View {
+    let nota: NotaDeHipotese
+    let desfazer: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "lightbulb").foregroundStyle(.secondary)
+            Text("Anotei a hipótese \(nota.hipotese.codigo): \(nota.hipotese.texto)")
+                .strikethrough(nota.desfeita)
+                .foregroundStyle(.secondary)
+            if nota.desfeita {
+                Text("· Desfeito").foregroundStyle(.tertiary)
+            } else if nota.naoDeuParaDesfazer == true {
+                Text("· Não deu para desfazer: ela mudou").foregroundStyle(.tertiary)
+            } else {
+                Text("·").foregroundStyle(.secondary)
+                Button("Desfazer", action: desfazer).buttonStyle(.link)
+            }
+        }
+        .font(.caption)
+        .help(nota.hipotese.comoConfirmar.isEmpty ? "" : "Como confirmar: \(nota.hipotese.comoConfirmar)")
+    }
+}
+
+/// O que ele achou sobre uma hipótese aberta. Só você diz se ela se confirmou.
+private struct CartaoDeHipoteseView: View {
+    let cartao: CartaoDeHipotese
+    let chatID: Chat.ID
+    let conversas: Conversas
+
+    private var desfecho: String {
+        switch cartao.situacao {
+        case .aguardando: ""
+        case .confirmada: "Confirmada"
+        case .refutada: "Refutada"
+        case .mantida: "Continua aberta"
+        case .jaConcluida: cartao.situacaoEncontrada.map { "Já estava \($0.rotulo.lowercased())" } ?? "Ela não existe mais"
+        }
+    }
+
+    var body: some View {
+        if cartao.situacao == .aguardando {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("A hipótese H\(cartao.numero) se confirmou?", systemImage: "lightbulb").font(.callout.weight(.medium))
+                Text(cartao.texto).font(.callout).textSelection(.enabled)
+                Text(cartao.contagemPorFonte).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Confirmar") { conversas.confirmar(cartao, em: chatID) }.buttonStyle(.borderedProminent)
+                    Button("Refutar") { conversas.refutar(cartao, em: chatID) }
+                    Button("Manter aberta") { conversas.manterAberta(cartao, em: chatID) }
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+        } else {
+            HStack(spacing: 4) {
+                Image(systemName: "lightbulb").foregroundStyle(.secondary)
+                Text("Hipótese H\(cartao.numero): \(cartao.texto)").foregroundStyle(.secondary)
+                Text("· \(desfecho)").foregroundStyle(.tertiary)
+            }
+            .font(.caption)
+            .help(cartao.contagemPorFonte)
+        }
     }
 }
 

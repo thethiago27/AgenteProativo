@@ -24,7 +24,7 @@ Se o Material de um Momento está vazio, o horário é gasto sem chamar o Claude
 - o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
 - as rotinas que já existem e o que ele já te disse.
 
-Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, cria um novo Assunto na Conversa central (sem abrir sessão do Claude até você responder) e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), só esse Assunto nasce marcado. Uma rotina que ele sugerir vem como cartão ali, e nada existe até você confirmar.
+Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), usa as oito [ferramentas de raciocínio](conversa.md#raciocinar-com-o-que-o-app-guarda) que só leem, prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, cria um novo Assunto na Conversa central (sem abrir sessão do Claude até você responder) e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), só esse Assunto nasce marcado. Uma rotina que ele sugerir vem como cartão ali, e nada existe até você confirmar.
 
 **O que ele aprendeu (Preferências).** No cabeçalho do Assunto de cada chamada na Conversa central aparecem os botões **Útil** e **Não ajudou**. Junto com ver o aviso na tela, responder, **Agora não** e ignorar por 24 horas, essas reações calculam em código no Mac (com meia-vida de 30 dias nos últimos 60 dias):
 

@@ -184,6 +184,28 @@ public struct Hipoteses: Codable, Hashable, Sendable {
     }
 }
 
+extension Hipoteses {
+    /// Na ordem da camada Hipóteses: as abertas primeiro e, em cada grupo, a mais nova antes.
+    public var paraMostrar: [Hipotese] {
+        itens.sorted { uma, outra in
+            let (abertaUma, abertaOutra) = (uma.situacao == .aberta, outra.situacao == .aberta)
+            if abertaUma != abertaOutra { return abertaUma }
+            return (uma.criada, uma.numero) > (outra.criada, outra.numero)
+        }
+    }
+}
+
+extension Hipotese.Situacao {
+    public var rotulo: String {
+        switch self {
+        case .aberta: "Aberta"
+        case .confirmada: "Confirmada"
+        case .refutada: "Refutada"
+        case .descartada: "Descartada"
+        }
+    }
+}
+
 /// "Anotei a hipótese H7: …", na resposta em que ela nasceu, com Desfazer.
 public struct NotaDeHipotese: Codable, Hashable, Identifiable, Sendable {
     public let id: UUID
@@ -226,5 +248,28 @@ public struct CartaoDeHipotese: Codable, Hashable, Identifiable, Sendable {
         self.evidencias = evidencias
         self.situacao = situacao
         self.situacaoEncontrada = situacaoEncontrada
+    }
+}
+
+extension CartaoDeHipotese {
+    /// "3 do Diário · 2 de tarefas · 1 do Índice", da fonte com mais Evidências para a com menos.
+    public var contagemPorFonte: String {
+        let contadas = porFonte.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }
+        guard !contadas.isEmpty else { return "Nenhuma evidência encontrada" }
+        return contadas.map { "\($0.value) \(Self.deOnde($0.key))" }.joined(separator: " · ")
+    }
+
+    private static func deOnde(_ fonte: String) -> String {
+        switch fonte {
+        case "Diário": "do Diário"
+        case "Memória": "da Memória"
+        case "Memória do projeto": "da Memória do projeto"
+        case "Pendência": "de pendências"
+        case "Tarefa do agente": "de tarefas"
+        case "Etapa": "de planos"
+        case "Hipótese": "de outras hipóteses"
+        case "Índice": "do Índice"
+        default: "de \(fonte)"
+        }
     }
 }

@@ -124,9 +124,13 @@ struct ConversaACPTests {
     )
 
     @Test func asFerramentasDeRaciocinioRodamNaConversa() async throws {
+        let busca = "select:mcp__chat__registrar_hipotese,mcp__chat__consultar_decisoes,mcp__chat__simular_acao"
         try await comCena([
+            ["ToolSearch", ["query": busca, "max_results": 5]],
             ["mcp__chat__registrar_hipotese", ["texto": "o deploy falha sem o wrangler"]],
             ["mcp__chat__consultar_decisoes", [:]],
+            ["mcp__chat__simular_acao", ["tipo": "tarefa", "repositorio": "dono/site", "titulo": "Arrumar o deploy"]],
+            // Esta conversa não tem o Mac: a Simulação de um comando é recusada (Req 16.6).
             ["mcp__chat__simular_acao", ["tipo": "comando", "comando": "git reset --hard"]],
             "Anotei.",
         ]) { cena in
@@ -138,7 +142,9 @@ struct ConversaACPTests {
             #expect(chat.mensagens.last?.hipoteses?.count == 1)
             let devolvidos = cena.diario.last?["devolvidos"].comoTexto ?? ""
             #expect(devolvidos.contains("<investigacao>"), "\(devolvidos)")
-            #expect(devolvidos.contains("git reset --hard"), "\(devolvidos)")
+            #expect(devolvidos.contains("tool_reference"), "\(devolvidos)")
+            #expect(devolvidos.contains("Simulação: nada foi feito.") && devolvidos.contains("Arrumar o deploy"), "\(devolvidos)")
+            #expect(devolvidos.contains("Esta conversa não faz essa ação."), "\(devolvidos)")
             #expect(!devolvidos.contains("No such tool available"), "\(devolvidos)")
         }
     }
@@ -160,11 +166,13 @@ struct ConversaACPTests {
             let diario = cena.diario
             #expect(diario.count == 4)
             for pedido in diario {
-                // O marcador é do Claude Code e não faz nada: só reserva o lugar da busca de ferramentas.
-                let oferecidas = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(["DeferredToolPlaceholder"])
-                #expect(oferecidas == ServidorDoChat.ferramentas.union(["mcp__chat__buscar_pessoal", "mcp__chat__ver_agente", "mcp__chat__propor_tarefa", "mcp__chat__ver_assunto"]))
-                // As de raciocínio não vêm no começo: ficam atrás da busca de ferramentas.
-                #expect(oferecidas.isDisjoint(with: Self.deRaciocinio))
+                let adiadas = Set(pedido["adiadas"].comoLista.compactMap(\.comoTexto))
+                let aVista = Set(pedido["ferramentas"].comoLista.compactMap(\.comoTexto)).subtracting(adiadas)
+                #expect(aVista == ServidorDoChat.ferramentas.union([
+                    "mcp__chat__buscar_pessoal", "mcp__chat__ver_agente", "mcp__chat__propor_tarefa", "mcp__chat__ver_assunto", "ToolSearch",
+                ]))
+                // As de raciocínio ficam atrás da busca (Req 19.7). O marcador é do Claude Code: só reserva o lugar dela.
+                #expect(adiadas.subtracting(["DeferredToolPlaceholder"]).isSubset(of: Self.deRaciocinio), "\(adiadas)")
                 #expect(pedido["sistema"].comoTexto?.contains("Você é o assistente do Agente Proativo") == true)
             }
             #expect(diario[1]["devolvidos"].comoTexto?.contains("use o wrangler") == true)

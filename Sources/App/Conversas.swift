@@ -246,6 +246,22 @@ final class Conversas {
         Task { await atendente?.desfazerPendencia(mudanca.id, em: id) }
     }
 
+    func desfazer(_ nota: NotaDeHipotese, em id: Chat.ID) {
+        Task { await atendente?.desfazerHipotese(nota.id, em: id) }
+    }
+
+    func confirmar(_ cartao: CartaoDeHipotese, em id: Chat.ID) {
+        Task { await atendente?.confirmarHipotese(cartao.id, em: id) }
+    }
+
+    func refutar(_ cartao: CartaoDeHipotese, em id: Chat.ID) {
+        Task { await atendente?.refutarHipotese(cartao.id, em: id) }
+    }
+
+    func manterAberta(_ cartao: CartaoDeHipotese, em id: Chat.ID) {
+        Task { await atendente?.manterHipoteseAberta(cartao.id, em: id) }
+    }
+
     func janela(aberta: Bool) {
         janelaAberta = aberta
         // Uma resposta em andamento termina e fica guardada.

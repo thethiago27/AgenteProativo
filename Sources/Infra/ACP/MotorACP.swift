@@ -165,6 +165,8 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
 
     // MARK: Conversa
 
+    static let buscaDeFerramentas = "ToolSearch"
+
     public func abrir(instrucoes: String, pasta: URL, ferramentas: any FerramentasDoChat, alcance: Alcance?) async throws -> String {
         do {
             let conexao = try await conectar()
@@ -179,8 +181,10 @@ public actor MotorACP: MotorDeSubagentes, MotorDeConversa {
             )
             servidores[servidor] = doChat
             do {
+                // A busca só carrega o esquema das ferramentas desta sessão: não lê nem muda nada.
+                let busca = doChat.temEscondidas ? [Self.buscaDeFerramentas] : []
                 let tarefa = Tarefa(
-                    instrucoes: "", pasta: pasta, ferramentas: alcance?.nativas ?? [], guardarSessao: false, sandbox: alcance?.sandbox
+                    instrucoes: "", pasta: pasta, ferramentas: (alcance?.nativas ?? []) + busca, guardarSessao: false, sandbox: alcance?.sandbox
                 )
                 let id = try await abrirSessao(conexao, tarefa, servidor: (servidor, ServidorDoChat.nome), sistema: instrucoes)
                 let autorizar: @Sendable (Acao) async -> Bool = alcance?.autorizar ?? { @Sendable _ in false }

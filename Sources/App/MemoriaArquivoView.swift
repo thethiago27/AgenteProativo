@@ -4,9 +4,9 @@ import AppKit
 import Dominio
 import SwiftUI
 
-/// A aba Memória em camadas: Você (`MEMORIA.md`), Projetos, Diário e Revisar.
+/// A aba Memória em camadas: Você (`MEMORIA.md`), Projetos, Diário, Hipóteses e Revisar.
 struct MemoriaArquivoView: View {
-    private enum Camada: Hashable { case voce, projetos, diario, revisar }
+    private enum Camada: Hashable { case voce, projetos, diario, hipoteses, revisar }
 
     let painel: Painel
     @State private var camada = Camada.voce
@@ -27,6 +27,7 @@ struct MemoriaArquivoView: View {
                 Text("Você").tag(Camada.voce)
                 Text("Projetos").tag(Camada.projetos)
                 Text("Diário").tag(Camada.diario)
+                Text("Hipóteses").tag(Camada.hipoteses)
                 Text(rotuloRevisar).tag(Camada.revisar)
             }
             .pickerStyle(.segmented)
@@ -39,6 +40,7 @@ struct MemoriaArquivoView: View {
             case .voce: voceView
             case .projetos: ProjetosView(painel: painel)
             case .diario: DiarioView(painel: painel)
+            case .hipoteses: HipotesesView(painel: painel)
             case .revisar: RevisarView(painel: painel)
             }
         }
