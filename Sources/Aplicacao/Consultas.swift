@@ -22,10 +22,12 @@ public struct Consultas: Sendable {
 
     /// `tipos` só pode tirar: o que é pessoal nunca passa por aqui.
     public func memoria(
-        _ pergunta: String, projeto: String?, limite: Int?, tipos: Set<TipoDeTrecho> = TipoDeTrecho.deTrabalho
+        _ pergunta: String, projeto: String?, limite: Int?, tipos: Set<TipoDeTrecho> = TipoDeTrecho.deTrabalho,
+        periodo: DateInterval? = nil
     ) async throws -> [Achado] {
         let tipos = tipos.intersection(TipoDeTrecho.deTrabalho)
         var filtro = Filtro(tipos: tipos)
+        filtro.periodo = periodo
         if let projeto { filtro.escopos = [await escopo(projeto), Escopo.global] }
         let achados = try await buscador.buscar(pergunta, filtro: filtro, limite: Self.quantos(limite, padrao: 6))
         // O filtro já garante. Se um dia ele falhar, um e-mail não passa por aqui sem marcar a conversa.

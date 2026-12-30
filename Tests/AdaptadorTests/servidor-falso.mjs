@@ -21,7 +21,7 @@ http.createServer((pedido, resposta) => {
     const principal = (dados.tools ?? []).some((ferramenta) => ferramenta.name === 'Read' || ferramenta.name.startsWith('mcp__chat__'))
     if (diario) {
       const devolvidos = dados.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result')
-      const linha = { modelo: dados.model, esforco: dados.output_config?.effort, ferramentas: dados.tools?.map((f) => f.name), devolvidos: JSON.stringify(devolvidos), sistema: JSON.stringify(dados.system ?? ''), mensagens: JSON.stringify(dados.messages) }
+      const linha = { modelo: dados.model, esforco: dados.output_config?.effort, ferramentas: dados.tools?.map((f) => f.name), adiadas: dados.tools?.filter((f) => f.defer_loading).map((f) => f.name), devolvidos: JSON.stringify(devolvidos), sistema: JSON.stringify(dados.system ?? ''), mensagens: JSON.stringify(dados.messages) }
       fs.appendFileSync(diario, JSON.stringify(linha) + '\n')
     }
     const daVez = principal ? roteiro[volta++] : undefined

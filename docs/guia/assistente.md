@@ -4,6 +4,8 @@
 
 A conversa alcança o Mac e a internet, cria [rotinas](rotinas.md#rotinas) e, se você quiser, [toma a iniciativa](iniciativa.md#iniciativa) e [monta um feed](iniciativa.md#feed). A personalidade e o que ele sabe de você ficam em [SOUL.md e MEMORIA.md](memoria.md#memória-e-personalidade). Vem ligado: para desligar, use o botão em **Ajustes** › **Conexões**. Aí o chat fica só com as ferramentas de [Conversar](conversa.md#conversar).
 
+Antes de sugerir algo que apaga, envia ou muda um evento com convidados, ele pode usar `simular_acao`, que diz o que aconteceria sem fazer nada. Ela e as outras nove estão em [Raciocinar com o que o app guarda](conversa.md#raciocinar-com-o-que-o-app-guarda).
+
 Os ajustes finos ficam no `config.json`, que você cria em `~/Library/Application Support/AgenteProativo` se ele não existir. Todos são opcionais:
 
 ```json

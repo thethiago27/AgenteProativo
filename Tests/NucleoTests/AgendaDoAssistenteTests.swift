@@ -5,7 +5,7 @@ import Testing
 @testable import Dominio
 
 /// Uma agenda na memória, que anota o que mudou.
-private actor AgendaFalsa: AgendaEditavel {
+actor AgendaFalsa: AgendaEditavel {
     var lista: [EventoNaAgenda]
     var nomes = ["Casa", "Trabalho"]
     private(set) var criados: [DadosDoEvento] = []

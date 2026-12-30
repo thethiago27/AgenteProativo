@@ -23,6 +23,30 @@ Com o [assistente](assistente.md#assistente) desligado, o Claude do chat não te
 | `ver_agente`     | fila, tarefa atual e histórico                     | de issues de gente de fora, só o endereço |
 | `propor_tarefa`  | mostra um cartão com a tarefa                      | só para os repositórios do `config.json`  |
 
+Com o assistente ligado ou desligado, há também as [ferramentas de raciocínio](#raciocinar-com-o-que-o-app-guarda).
+
+## Raciocinar com o que o app guarda
+
+Dez ferramentas ajudam o Claude a pensar com o que já está neste Mac: o Diário, as pendências, a memória e as memórias de projeto, os planos, o histórico do agente, os acompanhamentos, as hipóteses e o índice. Elas trazem registros com fonte e data, nunca conclusões, e não chamam outro modelo nem a internet.
+
+| Ferramenta | O que responde |
+| --- | --- |
+| `consultar_decisoes` | o que foi decidido e por quê |
+| `validar_hipotese` | o que apoia ou contradiz uma suspeita. Numa hipótese anotada, mostra o cartão |
+| `detectar_contradicoes` | pares de registros que não combinam, para conferir |
+| `mapear_relacoes` | o que liga uma pessoa, um projeto, uma hipótese ou um tema ao resto |
+| `estimar_esforco` | quanto levaram trabalhos parecidos que já terminaram |
+| `avaliar_resultado` | se o que o agente fez resolveu, pelo registro, pelo PR e pela etapa do plano |
+| `retomar_trabalho` | onde você parou |
+| `identificar_bloqueios` | por que um objetivo parou |
+| `registrar_hipotese` | anota uma suspeita ainda não comprovada, com **Desfazer** |
+| `simular_acao` | o que uma ação faria, sem fazer nada: se passaria sozinha, pelo revisor ou por um cartão, se volta atrás, o que alcança e o que pode custar |
+
+- **Onde aparecem.** As dez, nas conversas. As oito primeiras, que só leem, também nas [rotinas](rotinas.md#rotinas), na [iniciativa](iniciativa.md#iniciativa), nos [especialistas](rotinas.md#planos-e-especialistas) com **Investigar a memória** e no [Claude Code](memoria.md#claude-code). O feed não tem nenhuma.
+- **O que é pessoal fica de fora**, a menos que você peça algo que dependa disso. Se um item pessoal entrar na resposta, o Assunto fica marcado, como na leitura de um e-mail.
+- **Hipóteses.** O Claude junta as evidências, e só você decide: o cartão mostra quantas vieram de cada fonte, com **Confirmar**, **Refutar** e **Manter aberta**. Todas ficam em **Ajustes** › **Memória** › **Hipóteses**.
+- **Sem custo enquanto não são usadas.** O Claude vê só o nome de cada uma e carrega os detalhes pela busca de ferramentas, na hora de usar.
+
 ## Consumo de tokens na Conversa central
 
 Para que uma conversa única não reenvie o histórico inteiro a cada mensagem:

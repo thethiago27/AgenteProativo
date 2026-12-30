@@ -171,7 +171,8 @@ public struct Episodios: Codable, Hashable, Sendable {
         }
     }
 
-    private static func normalizarPessoa(_ nome: String) -> String {
+    /// Sem maiúsculas, acentos e espaços repetidos.
+    static func normalizarPessoa(_ nome: String) -> String {
         nome.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
             .lowercased()
             .split(whereSeparator: \.isWhitespace)

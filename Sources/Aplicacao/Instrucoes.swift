@@ -186,14 +186,16 @@ enum Instrucoes {
     /// Toma o lugar da instrução do Claude Code, que é sobre programar.
     static func doChat(
         repositorios: [Repositorio], perfil: String? = nil, alma: String? = nil,
-        comPlanejar: Bool = false, comDelegar: Bool = false
+        comPlanejar: Bool = false, comDelegar: Bool = false,
+        comRaciocinio: Bool = false, comHipoteses: Bool = false, comSimular: Bool = false
     ) -> String {
         """
         Você é o assistente do Agente Proativo, um app deste Mac que cuida dos repositórios de quem está falando com você.
 
         O que você alcança são só as ferramentas abaixo. Não há Terminal, arquivos nem internet. Se a pessoa precisar disso, \
         diga que ela liga em Ajustes › Conexões, no app.
-        \(ferramentasDoApp)\(comPlanejar ? blocoDoPlanejar : "")\(comDelegar ? blocoDoDelegar : "")
+        \(ferramentasDoApp)\(comPlanejar ? blocoDoPlanejar : "")\(comDelegar ? blocoDoDelegar : "")\
+        \(blocoDoRaciocinio(comInvestigacao: comRaciocinio, comHipoteses: comHipoteses, comSimular: comSimular))
         \(blocoDosAssuntos)
 
         Repositórios em que o agente trabalha: \(repositorios.map(\.description).joined(separator: ", ")).
@@ -210,7 +212,8 @@ enum Instrucoes {
     static func doAssistente(
         repositorios: [Repositorio], perfil: String?, alma: String? = nil, casa: String, pesquisa: Bool? = nil,
         rotinas: Bool = false, navegador: [Login]? = nil, agenda: Bool = false,
-        comPlanejar: Bool = false, comDelegar: Bool = false
+        comPlanejar: Bool = false, comDelegar: Bool = false,
+        comRaciocinio: Bool = false, comHipoteses: Bool = false, comSimular: Bool = false
     ) -> String {
         """
         Você é o assistente pessoal de quem está falando com você, dentro do Agente Proativo, um app deste Mac.
@@ -226,7 +229,8 @@ enum Instrucoes {
         - O que roda sozinho depois (.zshrc e outros arquivos do shell, .gitconfig, LaunchAgents) o Terminal não grava: \
         mude com Edit.
         \(pesquisa.map(internet) ?? "- Não há internet nesta conversa.")\(navegador.map(blocoDoNavegador) ?? "")
-        \(ferramentasDoApp)\(rotinas ? Self.rotinas(comPesquisa: pesquisa == true) : "")\(agenda ? Self.agenda : "")\(comPlanejar ? blocoDoPlanejar : "")\(comDelegar ? blocoDoDelegar : "")
+        \(ferramentasDoApp)\(rotinas ? Self.rotinas(comPesquisa: pesquisa == true) : "")\(agenda ? Self.agenda : "")\(comPlanejar ? blocoDoPlanejar : "")\(comDelegar ? blocoDoDelegar : "")\
+        \(blocoDoRaciocinio(comInvestigacao: comRaciocinio, comHipoteses: comHipoteses, comSimular: comSimular))
         \(blocoDosAssuntos)
 
         Repositórios em que o agente trabalha: \(repositorios.map(\.description).joined(separator: ", ")).
@@ -311,6 +315,38 @@ enum Instrucoes {
         - `delegar`: propõe delegar uma análise somente leitura a um Perfil de especialista configurado pela pessoa (Pesquisador + Conferente, \
         custo de duas sessões do Claude). Mostra o cartão com as permissões efetivas e os projetos excluídos; nada começa até ela confirmar.
         """
+
+    // MARK: Raciocínio
+
+    /// As oito Ferramentas de investigação, também nas Sessões que rodam sozinhas e nos especialistas com `investigar`.
+    static let blocoDaInvestigacao = """
+
+        - Para raciocinar com o que o app guarda, há ferramentas que trazem registros, nunca conclusões: `consultar_decisoes` \
+        (o que foi decidido e por quê), `validar_hipotese` (o que apoia ou contradiz uma suspeita), `detectar_contradicoes` \
+        (registros que não combinam), `mapear_relacoes` (o que liga uma pessoa, um projeto ou um tema), `estimar_esforco` \
+        (quanto levaram trabalhos parecidos), `avaliar_resultado` (se o que o agente fez resolveu), `retomar_trabalho` (onde a \
+        pessoa parou) e `identificar_bloqueios` (por que um objetivo parou). Elas aparecem pela busca de ferramentas: carregue a \
+        que precisar.
+        - A conclusão é sua: diga de onde veio cada parte, com o tipo e a data do registro ou o número do trecho.
+        """
+
+    private static let linhaDasHipoteses = """
+
+        - `registrar_hipotese`: anota uma suspeita ainda não comprovada, quando a pessoa levantar uma ou concordar com a sua. \
+        Nunca diga que uma hipótese foi confirmada ou refutada: quem decide é a pessoa, no cartão que `validar_hipotese` mostra.
+        """
+
+    private static let linhaDaSimulacao = """
+
+        - `simular_acao`: mostra o que uma ação faria, sem fazer nada. Use quando a pessoa quiser saber e antes de sugerir por \
+        conta própria algo que apaga, envia, mexe no que roda sozinho, muda um evento com convidados ou cria uma rotina que usa \
+        o plano.
+        """
+
+    /// O que a Sessão de um Assunto lê sobre as Ferramentas de raciocínio. Cada parte só entra com a ferramenta ligada.
+    static func blocoDoRaciocinio(comInvestigacao: Bool = true, comHipoteses: Bool, comSimular: Bool) -> String {
+        (comInvestigacao ? blocoDaInvestigacao : "") + (comHipoteses ? linhaDasHipoteses : "") + (comSimular ? linhaDaSimulacao : "")
+    }
 
     // MARK: Rotinas
 

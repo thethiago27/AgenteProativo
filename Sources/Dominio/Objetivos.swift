@@ -66,13 +66,7 @@ extension Acompanhamento {
             let episodiosLigados = episodios
                 .filter { ligados(objetivo.texto, texto(de: $0)) }
                 .sorted { $0.id.uuidString < $1.id.uuidString }
-            let tarefasLigadas = registros.filter { registro in
-                guard registro.situacao != .ignorado, registro.situacao != .avisado else { return false }
-                if let projeto = objetivo.projeto, !projeto.isEmpty {
-                    return DocumentoMarkdown.iguais(registro.evento.repositorio.description, projeto)
-                }
-                return ligados(objetivo.texto, registro.evento.titulo)
-            }
+            let tarefasLigadas = tarefas(ligadasA: objetivo, em: registros)
 
             let tevePendenciaFeita = pendenciasLigadas.contains { p in
                 p.situacao == .feita && p.concluida.map(recente) == true
@@ -87,6 +81,17 @@ extension Acompanhamento {
                 tarefas: tarefasLigadas.count,
                 parado: !tevePendenciaFeita && !teveEpisodio && !teveTarefa
             )
+        }
+    }
+
+    /// As tarefas do Agente que contam para o Objetivo.
+    static func tarefas(ligadasA objetivo: Objetivo, em registros: [Registro]) -> [Registro] {
+        registros.filter { registro in
+            guard registro.situacao != .ignorado, registro.situacao != .avisado else { return false }
+            if let projeto = objetivo.projeto, !projeto.isEmpty {
+                return DocumentoMarkdown.iguais(registro.evento.repositorio.description, projeto)
+            }
+            return ligados(objetivo.texto, registro.evento.titulo)
         }
     }
 

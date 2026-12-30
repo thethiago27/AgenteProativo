@@ -12,12 +12,15 @@ public struct Preparador: Sendable {
     private let personalidade: Personalidade?
     private let pasta: URL
     private let prazo: Duration
+    /// Dá as Ferramentas de investigação às sessões que rodam sozinhas. A Curadoria e a análise ficam sem elas.
+    private let investigador: Investigador?
 
     /// `motor` é só dele, com o teto do plano: quem pede é o relógio, e não você. `pasta` é uma pasta vazia.
     public init(
         motor: any MotorDeConversa, consultas: Consultas, navegador: Navegador?, porteiro: Porteiro, caderno: Caderno? = nil,
-        personalidade: Personalidade? = nil, pasta: URL, prazo: Duration = .seconds(600)
+        personalidade: Personalidade? = nil, pasta: URL, prazo: Duration = .seconds(600), investigador: Investigador? = nil
     ) {
+        self.investigador = investigador
         self.motor = motor
         self.consultas = consultas
         self.navegador = navegador
@@ -36,8 +39,12 @@ public struct Preparador: Sendable {
     ) async throws -> Desfecho {
         var ajustes = ajustes
         if let memoria = try? await caderno?.atual() { ajustes.vestigios.guardar(memoria) }
+        if let investigador {
+            ajustes.investigar = { pedido, alcance in try await investigador.responder(pedido, alcance: alcance) }
+        }
         let preparo = Preparo(ajustes, consultas: consultas, navegador: navegador, porteiro: porteiro, pasta: pasta)
-        let instrucoes = instrucoes(await caderno?.texto(para: .assistente), await personalidade?.texto(), navegador?.pesquisa)
+        var instrucoes = instrucoes(await caderno?.texto(para: .assistente), await personalidade?.texto(), navegador?.pesquisa)
+        if investigador != nil { instrucoes += Instrucoes.blocoDaInvestigacao }
         var falha = await conversar(pedido, instrucoes, preparo)
 
         let desfecho: Desfecho?

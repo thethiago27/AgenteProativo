@@ -30,6 +30,12 @@ public struct FichasEmArquivo: ArquivoDeFichas {
         }
     }
 
+    /// Um arquivo estragado fica onde está.
+    public func carregarSemMexer() throws -> Fichario? {
+        guard FileManager.default.fileExists(atPath: arquivo.path) else { return nil }
+        return try? JSONDecoder().decode(Fichario.self, from: Data(contentsOf: arquivo))
+    }
+
     public func salvar(_ fichario: Fichario) throws {
         let codificador = JSONEncoder()
         codificador.outputFormatting = [.prettyPrinted, .sortedKeys]

@@ -42,6 +42,11 @@ public actor AgendaDoAssistente {
 
     public func esquecer(_ conversa: Chat.ID) { numerados[conversa] = nil }
 
+    /// O evento que `ver_agenda` mostrou com este código nesta conversa. Só lê, para a Simulação.
+    public func evento(_ codigo: String, em conversa: Chat.ID) -> EventoNaAgenda? {
+        numerados[conversa]?[codigo.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()]
+    }
+
     // MARK: Ver
 
     /// Devolve o texto para o Claude e os eventos, para quem chama guardar os vestígios.

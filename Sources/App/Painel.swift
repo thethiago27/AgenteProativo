@@ -79,6 +79,7 @@ final class Painel {
     let personalidade = Personalidade(arquivo: ConhecimentoLocal.alma, historico: ConhecimentoLocal.historico)
     let livro = Livro(arquivo: ConhecimentoLocal.pendencias)
     let diario = Diario(arquivo: ConhecimentoLocal.diario)
+    private let cadernoDeHipoteses = CadernoDeHipoteses(arquivo: Configuracao.hipoteses)
     /// Pendências (conhecimento/pendencias.json) e estado do Vigia.
     private(set) var pendencias = Pendencias()
     private(set) var erroDasPendencias: String?
@@ -87,6 +88,9 @@ final class Painel {
     /// Diário de Episódios (conhecimento/diario.json).
     private(set) var episodios = Episodios()
     private(set) var erroDoDiario: String?
+    /// Hipóteses (conhecimento/hipoteses.json).
+    private(set) var hipoteses = Hipoteses()
+    private(set) var erroDasHipoteses: String?
     /// Memórias de projeto (`conhecimento/projetos/<dono>/<repo>.md`).
     private(set) var projetosConhecidos: [Repositorio] = []
     private(set) var documentosDosProjetos: [Repositorio: DocumentoMarkdown] = [:]
@@ -227,6 +231,7 @@ final class Painel {
         Task { [personalidade] in for await novo in personalidade.mudancas { self.receberAlma(novo) } }
         Task { [livro] in for await novas in livro.mudancas { self.pendencias = novas } }
         Task { [diario] in for await novos in diario.mudancas { self.receberDiario(novos) } }
+        Task { [cadernoDeHipoteses] in for await novas in cadernoDeHipoteses.mudancas { self.hipoteses = novas } }
         Task { [mural, capas] in
             for await novo in mural.mudancas {
                 self.receberFeed(novo)
@@ -247,6 +252,7 @@ final class Painel {
         lerAlma()
         lerPendencias()
         lerDiario()
+        lerHipoteses()
         lerFeed()
         lerLogins()
         religar()
@@ -1169,6 +1175,36 @@ final class Painel {
         if mudou { Task { await indexar() } }
     }
 
+    func lerHipoteses() {
+        mudarHipoteses(aoFalhar: "Não consegui abrir hipoteses.json, então nada foi mudado: ") { _ = try await $0.ler() }
+    }
+
+    /// Confirmar, refutar ou descartar por aqui não traz Evidências novas: ficam as que ela já tinha.
+    func concluirHipotese(_ hipotese: Hipotese, como situacao: Hipotese.Situacao) {
+        mudarHipoteses { _ = try await $0.concluir(hipotese.id, como: situacao, evidencias: hipotese.evidencias) }
+    }
+
+    func reabrirHipotese(_ id: Hipotese.ID) {
+        mudarHipoteses { _ = try await $0.reabrir(id) }
+    }
+
+    func esquecerHipotese(_ id: Hipotese.ID) {
+        mudarHipoteses { _ = try await $0.esquecer(id) }
+    }
+
+    private func mudarHipoteses(
+        aoFalhar motivo: String = "", _ mudanca: @escaping @Sendable (CadernoDeHipoteses) async throws -> Void
+    ) {
+        Task { [cadernoDeHipoteses] in
+            do {
+                try await mudanca(cadernoDeHipoteses)
+                erroDasHipoteses = nil
+            } catch {
+                erroDasHipoteses = "\(motivo)\(error)"
+            }
+        }
+    }
+
     func caminhoDoProjeto(_ repositorio: Repositorio) -> URL? {
         cadernoDeProjetos?.caminho(de: repositorio)
     }
@@ -1814,6 +1850,14 @@ final class Painel {
                 buscador: BuscaSobDemanda(pastasExcluidas: excluidas), escopo: { await ProjetosLocais(excluidas: excluidas).escopo(citado: $0) },
                 estadoDoAgente: { await agente.estado }
             )
+            // Só lê o que o app já guarda: não chama o Claude nem a internet.
+            let investigador = Investigador(
+                acervo: AcervoDoApp(
+                    diario: diario, livro: livro, caderno: caderno, projetos: cadernoDeProjetos, condutor: condutor,
+                    estado: { await agente.estado }, agendador: agendador, acompanhador: acompanhador, hipoteses: cadernoDeHipoteses
+                ),
+                consultas: consultas
+            )
             let pasta = try Configuracao.pastaDoChat()
             // Sem o login, o Claude tentaria pesquisar e falharia toda vez.
             let daBusca = Conexoes.chatgptLigado ? codex : nil
@@ -1825,7 +1869,7 @@ final class Painel {
                 Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas,
                     navegador: configuracao.navegador(codex: daBusca, comTeto: true),
-                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
+                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta, investigador: investigador
                 )
             }
             let delegador: Delegador? = if let agendador, let mac {
@@ -1841,7 +1885,8 @@ final class Painel {
                         abrirPagina: { endereco in
                             guard let nav = navegadorDoChat else { throw FerramentaIndisponivel() }
                             return try await nav.abrir(try EnderecoDaWeb(endereco), em: UUID(), suas: []) { _ in false }.texto
-                        }
+                        },
+                        investigador: investigador
                     ),
                     rodarSessao: Delegador.sessoes { [configuracao] in
                         Preparador(motor: configuracao.motorDoAssistente, consultas: consultas, navegador: nil, porteiro: mac.porteiro, pasta: pasta)
@@ -1866,6 +1911,15 @@ final class Painel {
             }
             self.delegador = delegador
 
+            // Com a permissão negada, as ferramentas da agenda nem aparecem. Ainda sem resposta, elas dizem como liberar.
+            let agenda = AgendaDoMac.acesso() == .negado ? nil : AgendaDoAssistente(agenda: AgendaEditavelDoMac())
+            // Os mesmos componentes da conversa: a Simulação responde pelo que ela faria de verdade.
+            let simulador = Simulador(
+                porteiro: mac?.porteiro, sandbox: mac?.sandbox, casa: mac?.casa, agenda: agenda, piloto: piloto, livro: livro,
+                agendador: agendador, estadoDoAgente: { await agente.estado }, limites: configuracao.limites,
+                repositorios: configuracao.repositorios, projetos: cadernoDeProjetos
+            )
+
             let anterior = self.atendente
             let ajustesDaConversa = configuracao.ajustesDaConversa
             let atendente = Atendente(
@@ -1878,9 +1932,8 @@ final class Painel {
                 },
                 caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizApple(), mac: mac,
                 navegador: navegadorDoChat, piloto: piloto, agendador: agendador, acompanhador: acompanhador,
-                // Com a permissão negada, as ferramentas da agenda nem aparecem. Ainda sem resposta, elas dizem como liberar.
-                agenda: AgendaDoMac.acesso() == .negado ? nil : AgendaDoAssistente(agenda: AgendaEditavelDoMac()),
-                condutor: condutor, delegador: delegador, especialistas: especialistas,
+                agenda: agenda, condutor: condutor, delegador: delegador, especialistas: especialistas,
+                investigador: investigador, hipoteses: cadernoDeHipoteses, simulador: simulador,
                 aoDescartarPadrao: { [weak self] chave in
                     guard let iniciador = await MainActor.run(body: { self?.iniciador }) else { return }
                     try? await iniciador.recusarPadrao(chave)
@@ -1976,7 +2029,7 @@ final class Painel {
 
                 let preparador = preparadorAssistente ?? Preparador(
                     motor: configuracao.motorDoAssistente, consultas: consultas, navegador: configuracao.navegador(codex: daBusca, comTeto: true),
-                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta
+                    porteiro: mac.porteiro, caderno: caderno, personalidade: personalidade, pasta: pasta, investigador: investigador
                 )
                 prepararIniciativa(configuracao, preparador, agendador, agente, atendente, cadernoDeProjetos)
                 temPesquisa = daBusca != nil

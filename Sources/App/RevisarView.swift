@@ -174,42 +174,6 @@ private struct CorrigirTopicoSheet: View {
 
 // MARK: Rótulos de Procedência compartilhados nas telas do App
 
-extension Confianca {
-    var rotulo: String {
-        switch self {
-        case .baixa: "baixa"
-        case .media: "média"
-        case .alta: "alta"
-        }
-    }
-}
-
-extension OrigemDaInformacao {
-    var rotulo: String {
-        switch self {
-        case .voce: "você"
-        case .conversa: "conversa"
-        case .leitura(let deOnde): "leitura (\(deOnde))"
-        case .agente: "agente"
-        case .vigia: "Vigia"
-        case .momento(let momento): momento.rotulo
-        case .semRegistro: "sem registro"
-        }
-    }
-}
-
-extension Momento {
-    var rotulo: String {
-        switch self {
-        case .livre: "Chamada livre"
-        case .manha: "Resumo da manhã"
-        case .reuniao: "Preparação de reunião"
-        case .fimDoDia: "Fechamento do dia"
-        case .semana: "Revisão da semana"
-        }
-    }
-}
-
 extension Procedencia {
     var resumo: String {
         var partes = [

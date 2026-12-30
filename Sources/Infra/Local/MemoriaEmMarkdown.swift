@@ -47,6 +47,12 @@ public struct MemoriaEmMarkdown: ArquivoDeDocumento {
         return documento
     }
 
+    /// Sem o arquivo, o modelo inicial, só na memória: a importação dos formatos antigos é de quem grava.
+    public func carregarSemCriar() throws -> DocumentoMarkdown {
+        guard FileManager.default.fileExists(atPath: arquivo.path) else { return DocumentoMarkdown(ModeloInicial.memoria) }
+        return DocumentoMarkdown(try String(contentsOf: arquivo, encoding: .utf8))
+    }
+
     public func salvar(_ documento: DocumentoMarkdown) throws {
         try ArquivoSoSeu.gravar(Data(documento.texto.utf8), em: arquivo)
     }

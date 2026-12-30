@@ -13,6 +13,14 @@ public enum Confianca: String, Codable, Comparable, Sendable {
     }
 
     public static func < (um: Self, outro: Self) -> Bool { um.nivel < outro.nivel }
+
+    public var rotulo: String {
+        switch self {
+        case .baixa: "baixa"
+        case .media: "média"
+        case .alta: "alta"
+        }
+    }
 }
 
 /// De onde veio um Tópico.
@@ -38,6 +46,18 @@ public enum OrigemDaInformacao: Codable, Hashable, Sendable {
         case .voce: .alta
         case .conversa, .agente, .vigia, .momento, .semRegistro: .media
         case .leitura: .baixa
+        }
+    }
+
+    public var rotulo: String {
+        switch self {
+        case .voce: "você"
+        case .conversa: "conversa"
+        case .leitura(let deOnde): "leitura (\(deOnde))"
+        case .agente: "agente"
+        case .vigia: "Vigia"
+        case .momento(let momento): momento.rotulo
+        case .semRegistro: "sem registro"
         }
     }
 }

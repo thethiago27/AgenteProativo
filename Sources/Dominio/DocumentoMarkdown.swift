@@ -141,11 +141,13 @@ public struct DocumentoMarkdown: Hashable, Sendable {
 
     /// Sem diferença de maiúsculas, acentos e pontuação final.
     public static func iguais(_ um: String, _ outro: String) -> Bool {
-        func chave(_ texto: String) -> String {
-            texto.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
-                .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
-        }
-        return chave(um) == chave(outro)
+        chaveDeComparacao(um) == chaveDeComparacao(outro)
+    }
+
+    /// O que `iguais` compara: sem maiúsculas, acentos e a pontuação das pontas.
+    static func chaveDeComparacao(_ texto: String) -> String {
+        texto.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "pt_BR"))
+            .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
     }
 
     public static func emUmaLinha(_ texto: String) -> String {
@@ -318,7 +320,10 @@ public struct DocumentoMarkdown: Hashable, Sendable {
 
     // MARK: Para o prompt
 
-    private static let marcasDeBloco = #"(?i)<\s*/?\s*(evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed|assuntos?)\b[^>]*>"#
+    private static let nomesDosBlocos = "evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material"
+        + "|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed|assuntos?|investigacao|simulacao|hipoteses?"
+
+    private static let marcasDeBloco = "(?i)<\\s*/?\\s*(\(nomesDosBlocos))\\b[^>]*>"
 
     /// Tira as marcas dos blocos, para o conteúdo não conseguir sair de dentro deles.
     public static func removerMarcasDeBloco(_ texto: String) -> String {
@@ -346,6 +351,14 @@ public struct DocumentoMarkdown: Hashable, Sendable {
             atual = novo
         }
         return Segredos.ocultar(atual)
+    }
+
+    /// `sanear`, e uma marca de bloco que ficou sem fechar também perde o `<`: num texto montado, ela poderia se juntar
+    /// ao que venha depois. O mesmo vale para um `<` no fim.
+    public static func paraBloco(_ texto: String) -> String {
+        sanear(texto).replacingOccurrences(
+            of: "<(?=\\s*/?\\s*(?:$|(?:\(nomesDosBlocos))\\b))", with: "‹", options: [.regularExpression, .caseInsensitive]
+        )
     }
 
     private static func sanearLinha(_ texto: String) -> String { emUmaLinha(sanear(texto)) }

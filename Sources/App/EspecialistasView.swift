@@ -101,6 +101,7 @@ extension FerramentaDeLeitura {
         case .pessoal: "Ler e-mail e agenda"
         case .pendencias: "Ver pendências"
         case .agente: "Ver o agente"
+        case .investigar: "Investigar a memória"
         }
     }
 }

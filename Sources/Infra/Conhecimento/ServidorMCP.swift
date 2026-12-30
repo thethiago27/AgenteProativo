@@ -10,6 +10,8 @@ public struct ServidorMCP: Sendable {
     /// Traduz a pasta ou o `dono/repo` que o cliente mandou no escopo do índice.
     private let escopo: @Sendable (String) async -> String
     private let calendario: Calendar
+    /// Dá as oito Ferramentas de investigação, sempre sem nada pessoal. Sem ele, ficam só as duas buscas.
+    private let investigador: Investigador?
 
     static let ferramenta = "buscar_memoria"
     /// Separada para ter a sua própria permissão no Claude Code. `FonteClaude` reconhece este nome.
@@ -17,8 +19,10 @@ public struct ServidorMCP: Sendable {
     private static let versaoDoProtocolo = "2025-06-18"
 
     public init(
-        buscador: any Buscador, calendario: Calendar = .current, escopo: @escaping @Sendable (String) async -> String = { $0.lowercased() }
+        buscador: any Buscador, calendario: Calendar = .current, investigador: Investigador? = nil,
+        escopo: @escaping @Sendable (String) async -> String = { $0.lowercased() }
     ) {
+        self.investigador = investigador
         self.buscador = buscador
         self.calendario = calendario
         self.escopo = escopo
@@ -50,11 +54,15 @@ public struct ServidorMCP: Sendable {
                 "serverInfo": ["name": "memoria", "version": "0.1.0"],
             ]
         case "ping": resultado = [:]
-        case "tools/list": resultado = ["tools": [Self.descricao, Self.descricaoPessoal]]
+        case "tools/list":
+            let deInvestigacao = investigador == nil ? [] : ArgumentosDaInvestigacao.declaracoes(comPessoais: false, privado: true)
+            resultado = ["tools": .lista([Self.descricao, Self.descricaoPessoal] + deInvestigacao)]
         case "tools/call" where pedido["params"]["name"].comoTexto == Self.ferramenta:
             resultado = await chamar(pedido["params"]["arguments"])
         case "tools/call" where pedido["params"]["name"].comoTexto == Self.ferramentaPessoal:
             resultado = await chamarPessoal(pedido["params"]["arguments"])
+        case "tools/call" where investigador != nil && ArgumentosDaInvestigacao.nomes.contains(pedido["params"]["name"].comoTexto ?? ""):
+            resultado = await investigar(pedido["params"]["name"].comoTexto ?? "", pedido["params"]["arguments"])
         default:
             return Self.codificar(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Método não suportado"]])
         }
@@ -147,6 +155,24 @@ public struct ServidorMCP: Sendable {
         // O calendário aceitaria 31 de fevereiro e devolveria março.
         guard let data = calendario.date(from: componentes), calendario.dateComponents([.year, .month, .day], from: data) == componentes else { return nil }
         return calendario.dateInterval(of: .day, for: data)
+    }
+
+    /// Quem chama é o Claude Code, então o Alcance é o dele: nada pessoal, com ou sem o pedido.
+    private func investigar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
+        guard let investigador else { return Self.texto("Esta ferramenta não está ligada.", erro: true) }
+        var argumentos = argumentos
+        // `projeto` vale como em `buscar_memoria`: o `dono/repo` ou a pasta.
+        if case .objeto(var campos) = argumentos, let projeto = campos["projeto"]?.comoTexto, !projeto.isEmpty {
+            campos["projeto"] = .texto(await escopo(projeto))
+            argumentos = .objeto(campos)
+        }
+        do {
+            let pedido = try ArgumentosDaInvestigacao.ler(ferramenta, argumentos, calendario: calendario, comPessoais: false)
+            let resultado = try await investigador.responder(pedido, alcance: .doClaudeCode)
+            return Self.texto(resultado.texto(aPartirDe: 1), erro: false)
+        } catch {
+            return Self.texto("\(error)", erro: true)
+        }
     }
 
     private func chamar(_ argumentos: JSON) async -> JSON {

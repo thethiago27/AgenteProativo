@@ -833,3 +833,77 @@ final class ChromeFalso: ControleDoChrome {
         produtor.finish()
     }
 }
+
+/// O mesmo Retrato a cada chamada, contando quantas foram.
+struct AcervoFixo: AcervoDaMemoria {
+    let fixo: RetratoDaMemoria
+    let leituras = Caixa(0)
+
+    func retrato(agora: Date, fuso: TimeZone) async -> RetratoDaMemoria {
+        leituras.valor.withLock { $0 += 1 }
+        return fixo
+    }
+}
+
+/// Um Índice com Trechos fixos, na ordem da pontuação deles. Respeita o tipo e o período do filtro, mas não o escopo:
+/// quem confere o Alcance é o Investigador.
+struct BuscadorFixo: Buscador {
+    var achados: [Achado] = []
+    var quebrado = false
+
+    func buscar(_ pergunta: String, filtro: Filtro, limite: Int) async throws -> [Achado] {
+        if quebrado { throw CocoaError(.fileReadCorruptFile) }
+        let servem = achados.filter { achado in
+            Filtro(tipos: filtro.tipos, periodo: filtro.periodo)
+                .aceita(tipo: achado.trecho.tipo, escopo: achado.trecho.escopo, data: achado.trecho.data)
+        }
+        let emOrdem = servem.sorted {
+            $0.pontuacao != $1.pontuacao ? $0.pontuacao > $1.pontuacao : $0.trecho.origem < $1.trecho.origem
+        }
+        return Array(emOrdem.prefix(limite))
+    }
+}
+
+/// Um Simulador só com o que o teste der.
+func simuladorDeTeste(
+    porteiro: Porteiro? = nil, sandbox: SandboxDaSessao? = nil, agenda: AgendaDoAssistente? = nil, piloto: Piloto? = nil,
+    livro: Livro? = nil, agendador: Agendador? = nil, estado: Estado = Estado(), repositorios: [Repositorio] = [],
+    projetos: CadernoDeProjetos? = nil, agora: Date = Date(timeIntervalSince1970: 1_800_000_000),
+    fuso: TimeZone = TimeZone(identifier: "America/Sao_Paulo")!
+) -> Simulador {
+    Simulador(
+        porteiro: porteiro, sandbox: sandbox, casa: "/Users/voce", agenda: agenda, piloto: piloto, livro: livro, agendador: agendador,
+        estadoDoAgente: { estado }, limites: Limites(), repositorios: repositorios, projetos: projetos, agora: { agora }, fuso: { fuso }
+    )
+}
+
+final class HipotesesFalsas: ArquivoDeHipoteses {
+    struct Estado {
+        var hipoteses = Hipoteses()
+        var gravacoes = 0
+        var leituraQuebrada = false
+        var gravacaoQuebrada = false
+    }
+
+    let estado: Mutex<Estado>
+
+    init(_ hipoteses: Hipoteses = Hipoteses()) { estado = Mutex(Estado(hipoteses: hipoteses)) }
+
+    var hipoteses: Hipoteses { estado.withLock { $0.hipoteses } }
+    var gravacoes: Int { estado.withLock { $0.gravacoes } }
+
+    func carregar() throws -> Hipoteses {
+        try estado.withLock {
+            if $0.leituraQuebrada { throw CocoaError(.fileReadCorruptFile) }
+            return $0.hipoteses
+        }
+    }
+
+    func salvar(_ novas: Hipoteses) throws {
+        try estado.withLock {
+            if $0.gravacaoQuebrada { throw CocoaError(.fileWriteOutOfSpace) }
+            $0.hipoteses = novas
+            $0.gravacoes += 1
+        }
+    }
+}

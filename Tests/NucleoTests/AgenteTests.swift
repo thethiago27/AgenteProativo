@@ -380,11 +380,29 @@ import Testing
         #expect(Instrucoes.montar(para: evento("a"), comEquipe: true).contains("despachar"))
     }
 
+    @Test func oRegistroGuardaOComecoDaTarefaPeloRelogio() async throws {
+        let inicio = relogio.agora
+        let motor = MotorFalso(acao: { [relogio] _ in
+            relogio.avancar(600)
+            return "feito"
+        })
+        let agente = try agente([evento("ci-1")], motor: motor)
+        try await agente.ciclo()
+        let registro = try #require(await agente.estado.historico.first)
+        #expect(registro.iniciado == inicio)
+        #expect(registro.quando == inicio + 600)
+
+        // O que a triagem deixou de lado nunca começou.
+        let ignorado = try self.agente([evento("ci-2")], triador: TriadorFixo(decisao: .ignorar), memoria: MemoriaFalsa())
+        try await ignorado.ciclo()
+        #expect(await ignorado.estado.historico.map(\.iniciado) == [nil])
+    }
+
     @Test func abreOEstadoDeVersoesSemSubagentes() throws {
         var antigo = Estado()
         antigo.historico = [Registro(quando: relogio.agora, evento: evento("a"), situacao: .publicado, detalhe: "")]
         let json = String(decoding: try JSONEncoder().encode(antigo), as: UTF8.self)
-        #expect(!json.contains("subagentes") && !json.contains("equipe"))
+        #expect(!json.contains("subagentes") && !json.contains("equipe") && !json.contains("iniciado"))
         #expect(try JSONDecoder().decode(Estado.self, from: Data(json.utf8)) == antigo)
     }
 

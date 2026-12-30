@@ -36,6 +36,7 @@ A aba **Índice**, em **Ajustes**, mostra quantas coisas há de cada tipo e a li
 | Conversas no app                                      | o que você escrever, o perfil e os trechos que o Claude pedir, até 10 por busca, inclusive de e-mail e agenda. Ao retomar um Assunto, também o que já foi dito nele (até o Limite da retomada) e o Índice de assuntos. Com o [assistente](assistente.md#internet), as páginas e os resultados de busca |
 | Tarefas do agente                                     | até 5 trechos do repositório da tarefa e a parte de trabalho do perfil. Nunca e-mail nem agenda. Os subagentes não recebem isso, a não ser o que o principal escrever no pedido                                                           |
 | Claude Code, `buscar_memoria`                         | os trechos que ele pedir, de qualquer projeto. Nunca e-mail nem agenda                                                                                                                                                                    |
+| Claude Code, ferramentas de raciocínio                | os registros que elas acharem, de qualquer projeto: decisões, pendências, planos, tarefas do agente, hipóteses e trechos. Nunca nada pessoal                                                                                               |
 | Claude Code, `buscar_pessoal`                         | os trechos de e-mail e agenda que ele pedir                                                                                                                                                                                               |
 | Destilar o perfil                                     | notas, regras e os seus pedidos do Claude Code. Codex, Kiro e `~/workplace` só se liberados                                                                                                                                               |
 
@@ -65,7 +66,9 @@ Se a leitura de uma conta falhar, por exemplo pelo limite diário do Google ou p
 scripts/instalar-mcp.sh              # repita para atualizar; ele mostra o `claude mcp add`
 ```
 
-São duas ferramentas, com permissões separadas. Não marque "sempre permitir" para a `buscar_pessoal`: um e-mail pode trazer instruções escondidas, e no Claude Code há Terminal e rede. Ele é avisado para ignorá-las, mas isso reduz o risco, não elimina.
+São dez ferramentas, com permissões separadas: `buscar_memoria`, `buscar_pessoal` e as oito [ferramentas de raciocínio](conversa.md#raciocinar-com-o-que-o-app-guarda) que só leem. Essas oito nunca trazem e-mail, agenda nem nada pessoal, e do `MEMORIA.md` leem só as seções de trabalho. Se você já usa o `memoria`, rode o script de novo para elas aparecerem.
+
+Não marque "sempre permitir" para a `buscar_pessoal`: um e-mail pode trazer instruções escondidas, e no Claude Code há Terminal e rede. Ele é avisado para ignorá-las, mas isso reduz o risco, não elimina.
 
 Depois que uma sessão do Claude Code lê e-mail ou agenda, o resto dela não entra no índice. Codex e Kiro não têm essa proteção: não use `--pessoal` neles.
 
@@ -78,6 +81,7 @@ Os arquivos de memória e personalidade ficam em `~/Library/Application Support/
 - **`MEMORIA.md` (aba Memória › Você)**: o que o assistente sabe de você — Fatos, Gostos, O que irrita, Como se comunica, Rotina, Pessoas importantes, Objetivos, Compromissos, Trabalho e "Trabalho, das suas notas". Substitui o `perfil.json`.
 - **`projetos/<dono>/<repo>.md` (aba Memória › Projetos)**: memória separada por repositório (até 20.000 caracteres; até 8.000 entram nas tarefas daquele projeto). Guarda Objetivos, Arquitetura e Decisões (mudados só com a sua palavra) e as seções operacionais **Funcionou**, **Falhou** e **Precisou de você** (até 20 tópicos por seção), alimentadas automaticamente pelas lições das tarefas do agente, pelas recusas em aprovações, pelo **Desfazer** e pelo desfecho dos PRs no GitHub. Cada **Lição** tem identidade própria (`id` e revisão), classificação de **Aplicação** (`Permanente`, `Contextual` ou `Não classificada`), **Gatilho** opcional (ferramenta, campo e prefixo/conteúdo — nasce sempre em **Desligado**, podendo ir para **Observação** ou **Apresentação**, que devolve orientação consultiva antes de ferramentas do app sem nunca liberar ações nem inspecionar segredos), histórico das últimas **Exposições** (`correspondência`, `inclusão`, `envio confirmado`, `reensino` e `resultado` mostrado sempre como **relação a investigar**, nunca causalidade) e a lista explícita de **Canais sem cobertura**. As exposições ficam em `conhecimento/exposicoes.json` (0600, podadas após `licoes.exposicoesEmDias`, padrão 90 dias, faixa de 7 a 365).
 - **`diario.json` (aba Memória › Diário)**: memória episódica com data (decisões, combinados, reuniões, conversas e fechamentos do dia), guardada por 365 dias (até 2.000 itens) e indexada no índice local separando episódios de trabalho e episódios pessoais. Você pode **Corrigir** ou **Esquecer** qualquer episódio.
+- **`hipoteses.json` (aba Memória › Hipóteses)**: as suspeitas que o assistente anotou numa conversa e que ainda não foram comprovadas, com código (`H1`, `H2`…), como confirmar, projeto, pessoas e as evidências do dia da decisão. Só você muda a situação: **Confirmar**, **Refutar**, **Descartar**, **Reabrir** ou **Esquecer**. São até 100 abertas, e as concluídas saem depois de 90 dias.
 - **Procedência e Revisar (`MEMORIA.procedencia.json` e `<repo>.procedencia.json`)**: todo tópico tem origem, datas, **Confiança** (baixa, média ou alta) e data de revisão. Uma leitura nunca sobrescreve um tópico de Confiança alta — vira uma **Sugestão guardada**. A sub-aba **Revisar** reúne tudo o que venceu, tem confiança baixa ou tem sugestões guardadas, com **Confirmar**, **Corrigir**, **Esquecer**, **Aceitar** e **Recusar**, além do botão **Ver a procedência de tudo**. Se o arquivo `.procedencia.json` corromper, ele é renomeado para `.estragado` e reconstruído a partir do Markdown.
 - **`SOUL.md` (aba Personalidade)**: a personalidade do assistente — Fixo, Princípios, Jeito de falar e Limites. As regras de segurança do app sempre valem mais do que o `SOUL.md`. A seção **Fixo** só você muda.
 
@@ -91,9 +95,9 @@ Em **Ajustes** › **Memória** e **Ajustes** › **Personalidade**, você vê e
 
 | Vai para                        | O quê                                                                                                                               |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Conversas, rotinas e iniciativa | `SOUL.md` (até 6.000 caracteres), `MEMORIA.md` (até 60.000 caracteres), preferências e o que for consultado de projetos, diário e pendências |
+| Conversas, rotinas e iniciativa | `SOUL.md` (até 6.000 caracteres), `MEMORIA.md` (até 60.000 caracteres), preferências e o que for consultado de projetos, diário, pendências e hipóteses |
 | Tarefas do agente e índice      | só as seções de trabalho do `MEMORIA.md` (até 15.000 caracteres) e a memória do próprio projeto (até 8.000 caracteres); nunca `SOUL.md`, pendências, episódios pessoais nem preferências |
-| Gemini (revisor) e OpenAI (busca) | nada — nem `MEMORIA.md`, `SOUL.md`, pendências, diário, memórias de projeto nem preferências saem para eles                       |
+| Gemini (revisor) e OpenAI (busca) | nada — nem `MEMORIA.md`, `SOUL.md`, pendências, diário, hipóteses, memórias de projeto nem preferências saem para eles            |
 
 Ajustes opcionais no `config.json`:
 

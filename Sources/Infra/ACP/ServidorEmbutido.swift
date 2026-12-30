@@ -26,6 +26,9 @@ extension ServidorEmbutido {
 
     /// Sem isto, o Claude Code esconde as ferramentas atrás de uma busca.
     static var sempreVisivel: JSON { ["anthropic/alwaysLoad": true] }
+    /// Se alguma desta sessão fica atrás da busca. O Claude Code só esconde quando a sessão também tem a ferramenta de busca:
+    /// sem ela, mostra todas desde o começo.
+    var temEscondidas: Bool { oferecidas.contains { $0["_meta"]["anthropic/alwaysLoad"].comoLogico != true } }
 
     /// O envelope que o ACP pede: `result` ou `error` do MCP, sempre numa resposta ACP bem-sucedida.
     func responder(_ metodo: String, _ parametros: JSON) async -> JSON {

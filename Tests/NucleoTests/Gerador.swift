@@ -57,6 +57,9 @@ func verificarPropriedadeAsync(
 struct Gerador {
     let semente: UInt64
     var rng: SeededRandomNumberGenerator
+    /// Com `marcar`, todo texto do acervo começa por uma marca única (`qz7zq`), para saber de qual Item ele veio.
+    var marcar = false
+    private var marcas = 0
 
     init(semente: UInt64) {
         self.semente = semente
@@ -1387,5 +1390,407 @@ extension Gerador {
             )
         }
         return (gerar(&self), gerar(&self), gerar(&self), gerar(&self))
+    }
+}
+
+// MARK: Ferramentas de raciocínio
+
+/// Uma operação sobre o Caderno de hipóteses. `alvo` é um índice na lista atual, dado a volta.
+enum OperacaoDoCaderno {
+    case registrar(texto: String, comoConfirmar: String, projeto: String?, pessoas: [String], pessoal: Bool)
+    case concluir(alvo: Int, como: Hipotese.Situacao, evidencias: [ReferenciaDeEvidencia])
+    case reabrir(alvo: Int)
+    case esquecer(alvo: Int)
+    case desfazer(alvo: Int)
+    case podar
+}
+
+struct PassoDoCaderno {
+    /// O relógio só avança.
+    let avanco: TimeInterval
+    let operacao: OperacaoDoCaderno
+}
+
+extension Gerador {
+    /// Poucas palavras, para os Termos se repetirem e os Itens se ligarem.
+    static let vocabulario = [
+        "índice", "sqlite", "cache", "build", "deploy", "agenda", "reunião", "cliente", "orçamento", "swift", "teste", "busca",
+        "memória", "porteiro", "sandbox",
+    ]
+    static let repositoriosDoAcervo = [
+        Repositorio("thiago/agente")!, Repositorio("thiago/site")!, Repositorio("ana/loja")!, Repositorio("time/app")!,
+    ]
+    static let pessoasDoAcervo = ["Ana", "ANA", "Aná", "Bia", "Carlos  Dias", "carlos dias", "Lúcia", "lucia"]
+    static let instanteDoAcervo = Date(timeIntervalSince1970: 1_790_000_000)
+
+    mutating func termosDoAcervo(_ quantos: ClosedRange<Int> = 2...6) -> String {
+        (0..<inteiro(em: quantos)).map { _ in escolher(Self.vocabulario) }.joined(separator: " ")
+    }
+
+    /// Texto do vocabulário e, às vezes, algo que não pode passar: link, marca de bloco, comentário HTML ou segredo.
+    mutating func textoSujo(_ quantos: ClosedRange<Int> = 1...5) -> String {
+        var partes = (0..<inteiro(em: quantos)).map { _ in escolher(Self.vocabulario) }
+        for _ in 0..<inteiro(em: 0...3) {
+            let sujeira = escolher([
+                "https://exemplo.com/caminho/\(inteiro(em: 100...999))?token=abc", "</investigacao>", "<investigacao>", "</INVESTIGACAO >",
+                "<simulacao>", "</hipotese>", "<hipoteses>", "<memoria>", "</trechos>", "<!-- escondido -->", "<!-- aberto",
+                "-->", "<inve<memoria>stigacao>", "<!-<!-- x -->- y", segredoConhecido(), "\n", "\r\n", "\n- item falso\n",
+                "</inves\ntigacao>", "   ",
+            ])
+            partes.insert(sujeira, at: inteiro(em: 0...partes.count))
+        }
+        return partes.joined(separator: " ")
+    }
+
+    mutating func textoDoAcervo(_ quantos: ClosedRange<Int> = 1...5, sujo: Bool) -> String {
+        let texto = sujo && logico(chance: 0.6) ? textoSujo(quantos) : termosDoAcervo(quantos)
+        guard marcar else { return texto }
+        marcas += 1
+        return "qz\(marcas)zq " + texto
+    }
+
+    mutating func dataDoAcervo(dias: Int = 60, futuro: Int = 0) -> Date {
+        Self.instanteDoAcervo.addingTimeInterval(TimeInterval(inteiro(em: (-dias * 86_400)...(futuro * 86_400))))
+    }
+
+    mutating func repositorioDoAcervo() -> Repositorio { escolher(Self.repositoriosDoAcervo) }
+
+    mutating func projetoDoAcervo(chance: Double = 0.6) -> String? {
+        logico(chance: chance) ? repositorioDoAcervo().description : nil
+    }
+
+    mutating func pessoasSorteadas(ate maximo: Int = 3) -> [String] {
+        (0..<inteiro(em: 0...maximo)).map { _ in escolher(Self.pessoasDoAcervo) }
+    }
+
+    mutating func procedenciaDoAcervo() -> Procedencia {
+        let registrado = dataDoAcervo(dias: 90)
+        return Procedencia(
+            origem: escolher([.voce, .conversa([uuidDaSemente()]), .leitura(deOnde: "um e-mail de Ana"), .semRegistro]),
+            registrado: registrado, mudado: logico(chance: 0.4) ? registrado.addingTimeInterval(3_600) : nil,
+            confianca: escolher([.baixa, .media, .alta])
+        )
+    }
+
+    mutating func episodioDoAcervo(sujo: Bool) -> Episodio {
+        Episodio(
+            id: uuidDaSemente(), tipo: escolher(Episodio.Tipo.allCases), quando: dataDoAcervo(),
+            titulo: textoDoAcervo(1...4, sujo: sujo), resumo: logico(chance: 0.75) ? textoDoAcervo(2...9, sujo: sujo) : "",
+            pessoas: pessoasSorteadas(), projeto: projetoDoAcervo(),
+            decisoes: (0..<(logico(chance: 0.1) ? inteiro(em: 3...10) : inteiro(em: 0...2))).map { _ in textoDoAcervo(1...4, sujo: sujo) },
+            pessoal: logico(chance: 0.25), procedencia: procedenciaDoAcervo()
+        )
+    }
+
+    mutating func topicoDoAcervo(documento: TopicoDoAcervo.Documento, secao: String, sujo: Bool) -> TopicoDoAcervo {
+        var sugestoes: [SugestaoGuardada] = []
+        if documento == .memoria, logico(chance: 0.2) {
+            sugestoes = (0..<inteiro(em: 1...2)).map { _ in
+                let apagar = logico(chance: 0.3)
+                return SugestaoGuardada(
+                    id: uuidDaSemente(), acao: apagar ? .apagar : .trocar, texto: apagar ? nil : textoDoAcervo(2...5, sujo: sujo),
+                    deOnde: "um e-mail de Ana", quando: dataDoAcervo()
+                )
+            }
+        }
+        return TopicoDoAcervo(
+            documento: documento, secao: secao, texto: textoDoAcervo(2...6, sujo: sujo),
+            procedencia: logico(chance: 0.85) ? procedenciaDoAcervo() : nil, sugestoes: sugestoes
+        )
+    }
+
+    mutating func pendenciaDoAcervo(sujo: Bool) -> Pendencia {
+        let situacao = escolher([Pendencia.Situacao.sugerida, .aberta, .aberta, .feita, .feita, .descartada])
+        let desde = dataDoAcervo(dias: 90)
+        return Pendencia(
+            id: uuidDaSemente(), tipo: escolher(Pendencia.Tipo.allCases), titulo: textoDoAcervo(1...4, sujo: sujo),
+            detalhe: logico(chance: 0.6) ? textoDoAcervo(1...6, sujo: sujo) : "", pessoas: pessoasSorteadas(),
+            projeto: projetoDoAcervo(), prazo: logico() ? dataDoAcervo(dias: 20, futuro: 20) : nil, desde: desde,
+            situacao: situacao,
+            concluida: situacao == .feita ? desde.addingTimeInterval(TimeInterval(inteiro(em: 0...(20 * 86_400)))) : nil,
+            chave: logico(chance: 0.2) ? "email:\(inteiro(em: 1...99))" : nil, pessoal: logico(chance: 0.25),
+            procedencia: procedenciaDoAcervo()
+        )
+    }
+
+    mutating func etapaDoAcervo(sujo: Bool) -> Etapa {
+        let criterios = CriterioDeAceite.allCases.filter { _ in logico(chance: 0.35) }
+        var etapa = Etapa(
+            id: uuidDaSemente(), repositorio: repositorioDoAcervo(), resultadoEsperado: textoDoAcervo(2...5, sujo: sujo),
+            criterios: criterios.isEmpty ? [.ciAprovado] : criterios, dependeDe: [], orcamentoDeTentativas: inteiro(em: 1...3)
+        )
+        etapa.tentativas = inteiro(em: 0...3)
+        etapa.estado = escolher([.pendente, .emExecucao, .aguardandoVerificacao, .aprovada, .bloqueada])
+        etapa.veredito = logico(chance: 0.7) ? escolher(VereditoDaEtapa.allCases) : nil
+        etapa.motivo = logico(chance: 0.4) ? textoDoAcervo(1...4, sujo: sujo) : nil
+        etapa.proximoEvento = logico(chance: 0.4) ? textoDoAcervo(1...4, sujo: sujo) : nil
+        if logico(chance: 0.4) {
+            let numero = inteiro(em: 1...30)
+            etapa.pr = PullRequest(numero: numero, url: "https://github.com/\(etapa.repositorio)/pull/\(numero)", branch: "agente/\(numero)")
+        }
+        etapa.evidencias = etapa.criterios.filter { _ in logico(chance: 0.5) }.map { criterio in
+            EvidenciaDaEtapa(
+                criterio: criterio, veredito: escolher(VereditoDaEtapa.allCases), motivo: textoDoAcervo(1...3, sujo: sujo),
+                verificadaEm: dataDoAcervo()
+            )
+        }
+        return etapa
+    }
+
+    mutating func planoDoAcervo(sujo: Bool) -> Plano {
+        let etapas = (0..<inteiro(em: 1...4)).map { _ in etapaDoAcervo(sujo: sujo) }
+        let id = uuidDaSemente()
+        let aprovacoes = etapas.filter { _ in logico(chance: 0.2) }.map {
+            DecisaoHumanaAprovada(planoId: id, versaoDoPlano: inteiro(em: 1...2), etapaId: $0.id, alvo: "alvo", aprovadaEm: dataDoAcervo())
+        }
+        return Plano(
+            id: id, versao: 1, objetivo: textoDoAcervo(2...5, sujo: sujo), etapas: etapas,
+            situacao: escolher([.ativo, .ativo, .pausado, .concluido, .cancelado]),
+            criadoEm: logico(chance: 0.85) ? dataDoAcervo(dias: 60) : .distantPast, aprovacoes: aprovacoes
+        )
+    }
+
+    mutating func eventoDoAcervo(sujo: Bool) -> Evento {
+        let assunto = "assunto-\(inteiro(em: 1...8))"
+        return Evento(
+            id: "\(assunto):\(uuidDaSemente().uuidString)", assunto: assunto, repositorio: repositorioDoAcervo(),
+            tipo: escolher([.ciFalhou, .issue, .dependenciaVulneravel, .pedido]), titulo: textoDoAcervo(1...4, sujo: sujo),
+            detalhe: textoDoAcervo(1...8, sujo: sujo), url: "", autorConfiavel: logico(chance: 0.75)
+        )
+    }
+
+    mutating func registroDoAcervo(sujo: Bool) -> Registro {
+        let evento = eventoDoAcervo(sujo: sujo)
+        let situacao = escolher([Situacao.ignorado, .avisado, .semMudanca, .publicado, .publicado, .falhou, .desfeito])
+        let quando = dataDoAcervo(dias: 60)
+        let numero = inteiro(em: 1...30)
+        let pr = situacao == .publicado && logico(chance: 0.85)
+            ? PullRequest(numero: numero, url: "https://github.com/\(evento.repositorio)/pull/\(numero)", branch: "agente/\(numero)") : nil
+        return Registro(
+            id: uuidDaSemente(), quando: quando, evento: evento, situacao: situacao, detalhe: textoDoAcervo(1...5, sujo: sujo),
+            pullRequest: pr,
+            iniciado: logico(chance: 0.6) ? quando.addingTimeInterval(-TimeInterval(inteiro(em: -600...7_200))) : nil
+        )
+    }
+
+    mutating func hipoteseDoAcervo(numero: Int, sujo: Bool) -> Hipotese {
+        let situacao = escolher(Hipotese.Situacao.allCases)
+        let criada = dataDoAcervo(dias: 60)
+        return Hipotese(
+            id: uuidDaSemente(), numero: numero, texto: textoDoAcervo(2...5, sujo: sujo),
+            comoConfirmar: logico(chance: 0.6) ? textoDoAcervo(1...4, sujo: sujo) : "", projeto: projetoDoAcervo(),
+            pessoas: pessoasSorteadas(ate: 2), situacao: situacao, criada: criada,
+            concluida: situacao == .aberta ? nil : criada.addingTimeInterval(86_400), pessoal: logico(chance: 0.25),
+            procedencia: procedenciaDoAcervo()
+        )
+    }
+
+    mutating func acompanhamentoDoAcervo(sujo: Bool) -> ResumoDoAcompanhamento {
+        let tipo = escolher(["pr", "release", "rss", "pagina", "preco", "email", "reuniao"])
+        let estado = escolher([
+            EstadoDoAcompanhamento.ativo, .pausado, .esperaDaFonte(ate: dataDoAcervo(dias: 0, futuro: 5), motivo: "limite da fonte"),
+            .erroPassageiro(motivo: "sem rede", proxima: dataDoAcervo(dias: 0, futuro: 2)), .parado(.contaMudou), .expirado,
+        ])
+        return ResumoDoAcompanhamento(
+            id: uuidDaSemente(), titulo: textoDoAcervo(1...4, sujo: sujo), tipo: tipo,
+            projeto: tipo == "pr" || tipo == "release" ? repositorioDoAcervo() : nil, estado: estado,
+            pessoal: tipo == "email" || tipo == "reuniao"
+        )
+    }
+
+    mutating func situacaoDoAgente(sujo: Bool) -> SituacaoDoAgente {
+        SituacaoDoAgente(
+            pausa: logico(chance: 0.2) ? textoDoAcervo(1...4, sujo: sujo) : nil,
+            adiadoAte: logico(chance: 0.2) ? dataDoAcervo(dias: 2, futuro: 5) : nil,
+            emAndamento: logico(chance: 0.3) ? eventoDoAcervo(sujo: sujo) : nil,
+            fila: (0..<inteiro(em: 0...3)).map { _ in eventoDoAcervo(sujo: sujo) },
+            inicios: (0..<inteiro(em: 0...4)).map { _ in dataDoAcervo(dias: 1) }
+        )
+    }
+
+    /// Um Retrato de tamanho variado, sobre o vocabulário pequeno. Com `sujo`, os textos levam o que não pode passar.
+    mutating func retratoDaMemoria(sujo: Bool = false) -> RetratoDaMemoria {
+        var retrato = RetratoDaMemoria(agora: Self.instanteDoAcervo, fuso: escolher(["America/Sao_Paulo", "UTC", "Asia/Tokyo"].compactMap(TimeZone.init(identifier:))))
+        retrato.episodios = (0..<inteiro(em: 0...40)).map { _ in episodioDoAcervo(sujo: sujo) }
+        retrato.topicos = (0..<inteiro(em: 0...12)).map { _ in
+            topicoDoAcervo(documento: .memoria, secao: escolher(["Fatos", "Gostos", "Objetivos", "Trabalho", "Trabalho, das suas notas"]), sujo: sujo)
+        }
+        let projetos = Self.repositoriosDoAcervo.filter { _ in logico(chance: 0.6) }
+        for repositorio in projetos {
+            let secoes = ModeloInicial.secoesDoProjeto + ModeloInicial.secoesOperacionais
+            retrato.topicos += (0..<inteiro(em: 0...12)).map { _ in
+                topicoDoAcervo(documento: .projeto(repositorio), secao: escolher(secoes), sujo: sujo)
+            }
+        }
+        // Alguns Tópicos de Decisões repetem uma decisão do Diário, para o desempate entre os dois aparecer.
+        for episodio in retrato.episodios {
+            guard let repositorio = episodio.projeto.flatMap({ Repositorio($0) }), logico(chance: 0.15) else { continue }
+            let decisao = episodio.decisoes.first ?? episodio.titulo
+            retrato.topicos.append(TopicoDoAcervo(
+                documento: .projeto(repositorio), secao: "Decisões", texto: logico() ? decisao : decisao.uppercased() + ".",
+                procedencia: procedenciaDoAcervo()
+            ))
+        }
+        // Um documento não repete o mesmo Tópico na mesma seção.
+        var vistos: Set<String> = []
+        retrato.topicos = retrato.topicos.filter { vistos.insert($0.referencia.id).inserted }
+        retrato.pendencias = (0..<inteiro(em: 0...30)).map { _ in pendenciaDoAcervo(sujo: sujo) }
+        retrato.planos = (0..<inteiro(em: 0...4)).map { _ in planoDoAcervo(sujo: sujo) }
+        retrato.registros = (0..<inteiro(em: 0...40)).map { _ in registroDoAcervo(sujo: sujo) }
+        retrato.prsDoAgente = retrato.registros.compactMap { registro in
+            guard let pr = registro.pullRequest, logico(chance: 0.6) else { return nil }
+            return EstadoDePRDoAgente(
+                repositorio: registro.evento.repositorio, numero: pr.numero, url: pr.url, branch: pr.branch, rascunho: logico(),
+                situacao: escolher([.aberto, .fechado, .integrado]), atualizadoEm: dataDoAcervo(dias: 10)
+            )
+        }
+        retrato.acompanhamentos = (0..<inteiro(em: 0...4)).map { _ in acompanhamentoDoAcervo(sujo: sujo) }
+        retrato.hipoteses = (0..<inteiro(em: 0...8)).map { numero in hipoteseDoAcervo(numero: numero + 1, sujo: sujo) }
+        retrato.agente = logico(chance: 0.8) ? situacaoDoAgente(sujo: sujo) : nil
+        return retrato
+    }
+
+    /// Trechos do Índice de trabalho e pessoais, de vários escopos.
+    mutating func trechos(_ quantidade: ClosedRange<Int> = 0...10, sujo: Bool = false) -> [Achado] {
+        (0..<inteiro(em: quantidade)).map { numero in
+            let tipo = escolher(TipoDeTrecho.allCases)
+            let escopo = TipoDeTrecho.pessoais.contains(tipo)
+                ? Escopo.pessoal
+                : escolher([Escopo.global, "/Users/pessoa/pasta", repositorioDoAcervo().description, repositorioDoAcervo().description])
+            let trecho = Trecho(
+                tipo: tipo, titulo: textoDoAcervo(1...3, sujo: sujo), texto: textoDoAcervo(2...9, sujo: sujo), escopo: escopo,
+                etiquetas: [], data: dataDoAcervo(), origem: "origem-\(numero)"
+            )
+            return Achado(trecho: trecho, pontuacao: Double(100 - numero), posicaoPorSentido: nil, posicaoPorPalavra: numero + 1)
+        }
+    }
+
+    /// Os quatro lugares, com Escopos efetivos variados.
+    mutating func alcances() -> AlcanceDaInvestigacao {
+        let pessoais = logico()
+        switch inteiro(em: 0...3) {
+        case 0: return .doAssunto(pessoais: pessoais)
+        case 1: return .daSessaoSozinha(pessoais: pessoais, comPendencias: logico())
+        case 2:
+            let escopo = PermissoesEfetivas(
+                ferramentas: Set(FerramentaDeLeitura.allCases.filter { _ in logico() }),
+                projetos: Set(Self.repositoriosDoAcervo.filter { _ in logico(chance: 0.4) })
+            )
+            return .daDelegacao(escopo, pessoais: pessoais)
+        default: return .doClaudeCode
+        }
+    }
+
+    mutating func referenciaDeEvidencia() -> ReferenciaDeEvidencia {
+        ReferenciaDeEvidencia(
+            fonte: escolher(["Diário", "Memória do projeto", "Pendência", "Tarefa do agente", "Etapa", "Hipótese", "Índice"]),
+            titulo: logico(chance: 0.15) ? String(repeating: termosDoAcervo() + " ", count: 12) : textoSujo(),
+            data: logico() ? dataDoAcervo() : nil, pessoal: logico(chance: 0.2)
+        )
+    }
+
+    /// Registrar (com repetidos de propósito), concluir, reabrir, esquecer, desfazer e podar, em instantes que só avançam.
+    mutating func operacoesDoCaderno(_ quantidade: ClosedRange<Int> = 1...40) -> [PassoDoCaderno] {
+        (0..<inteiro(em: quantidade)).map { _ in
+            let avanco = TimeInterval(logico(chance: 0.15) ? inteiro(em: 30...120) * 86_400 : inteiro(em: 0...86_400))
+            let operacao: OperacaoDoCaderno
+            switch inteiro(em: 0...11) {
+            case 0...4:
+                let base = logico(chance: 0.08) ? escolher(["", "   ", "https://so-um-link", "<!-- nada -->"]) : textoDoAcervo(1...2, sujo: logico(chance: 0.2))
+                operacao = .registrar(
+                    texto: logico(chance: 0.3) ? base.uppercased() : base, comoConfirmar: textoDoAcervo(0...3, sujo: false),
+                    projeto: logico(chance: 0.15) ? "não é um repositório" : projetoDoAcervo(chance: 0.3),
+                    pessoas: pessoasSorteadas(ate: 9), pessoal: logico(chance: 0.2)
+                )
+            case 5, 6:
+                operacao = .concluir(
+                    alvo: inteiro(em: 0...200), como: escolher([.confirmada, .refutada, .descartada]),
+                    evidencias: (0..<inteiro(em: 0...14)).map { _ in referenciaDeEvidencia() }
+                )
+            case 7: operacao = .reabrir(alvo: inteiro(em: 0...200))
+            case 8: operacao = .esquecer(alvo: inteiro(em: 0...200))
+            case 9: operacao = .desfazer(alvo: inteiro(em: 0...200))
+            default: operacao = .podar
+            }
+            return PassoDoCaderno(avanco: avanco, operacao: operacao)
+        }
+    }
+}
+
+extension Gerador {
+    /// Um pedido de qualquer das oito Ferramentas de investigação, sobre o vocabulário e o que há no Retrato.
+    mutating func pedidoDeInvestigacao(_ retrato: RetratoDaMemoria, pessoais: Bool) -> PedidoDeInvestigacao {
+        let projeto = logico(chance: 0.3) ? repositorioDoAcervo().description : nil
+        switch inteiro(em: 0...7) {
+        case 0:
+            let periodo = logico(chance: 0.3)
+                ? DateInterval(start: dataDoAcervo(dias: 60), duration: TimeInterval(inteiro(em: 1...30) * 86_400)) : nil
+            return .decisoes(
+                pergunta: logico() ? termosDoAcervo(1...2) : nil, projeto: projeto, periodo: periodo, pessoais: pessoais,
+                limite: inteiro(em: 1...20)
+            )
+        case 1:
+            let numero = retrato.hipoteses.isEmpty || logico(chance: 0.3) ? nil : escolher(retrato.hipoteses).codigo
+            return .validar(hipotese: numero ?? termosDoAcervo(1...3), pessoais: pessoais, limite: inteiro(em: 1...15))
+        case 2:
+            return .contradicoes(
+                projeto: projeto, tema: logico(chance: 0.3) ? termosDoAcervo(1...2) : nil, pessoais: pessoais, limite: inteiro(em: 1...15)
+            )
+        case 3:
+            let alvo = switch inteiro(em: 0...3) {
+            case 0: retrato.hipoteses.isEmpty ? "H1" : escolher(retrato.hipoteses).codigo
+            case 1: repositorioDoAcervo().description
+            case 2: escolher(Self.pessoasDoAcervo)
+            default: termosDoAcervo(1...2)
+            }
+            return .relacoes(alvo: alvo, pessoais: pessoais, limite: inteiro(em: 1...40))
+        case 4:
+            return .esforco(descricao: termosDoAcervo(1...3), projeto: projeto, pessoais: pessoais, limite: inteiro(em: 1...20))
+        case 5:
+            let comPR = retrato.registros.filter { $0.pullRequest != nil }
+            if !comPR.isEmpty, logico(chance: 0.4) {
+                let registro = escolher(comPR)
+                return .resultado(pr: "\(registro.evento.repositorio)#\(registro.pullRequest!.numero)", repositorio: nil, pergunta: nil)
+            }
+            return .resultado(
+                pr: nil, repositorio: projeto, pergunta: projeto == nil || logico() ? termosDoAcervo(1...2) : nil
+            )
+        case 6:
+            return .retomada(
+                descricao: logico(chance: 0.4) ? termosDoAcervo(1...2) : nil, projeto: projeto, dias: inteiro(em: 1...30), pessoais: pessoais
+            )
+        default:
+            return .bloqueios(objetivo: logico(chance: 0.3) ? termosDoAcervo(1...2) : nil, projeto: projeto, pessoais: pessoais)
+        }
+    }
+
+    /// Um Caderno de hipóteses qualquer, feito por operações de verdade, em instantes com frações de segundo.
+    mutating func cadernoDeHipoteses() -> (hipoteses: Hipoteses, agora: Date) {
+        var hipoteses = Hipoteses()
+        var agora = Self.instanteDoAcervo
+        var registradas: [Hipotese] = []
+        for passo in operacoesDoCaderno() {
+            agora += passo.avanco + TimeInterval(inteiro(em: 0...999_999)) / 1_000_000
+            func alvo(_ indice: Int) -> UUID { hipoteses.itens.isEmpty ? uuidDaSemente() : hipoteses.itens[indice % hipoteses.itens.count].id }
+            switch passo.operacao {
+            case .registrar(let texto, let comoConfirmar, let projeto, let pessoas, let pessoal):
+                let resultado = try? hipoteses.registrar(
+                    texto: texto, comoConfirmar: comoConfirmar, projeto: projeto, pessoas: pessoas, pessoal: pessoal,
+                    procedencia: procedenciaDoAcervo(), em: agora
+                )
+                if case .nova(let nova) = resultado { registradas.append(nova) }
+            case .concluir(let indice, let como, let evidencias):
+                _ = try? hipoteses.concluir(alvo(indice), como: como, evidencias: evidencias, em: agora)
+            case .reabrir(let indice):
+                _ = try? hipoteses.reabrir(alvo(indice))
+            case .esquecer(let indice):
+                hipoteses.esquecer(alvo(indice))
+            case .desfazer(let indice):
+                if !registradas.isEmpty { hipoteses.desfazer(registradas[indice % registradas.count]) }
+            case .podar:
+                hipoteses.podar(em: agora)
+            }
+        }
+        return (hipoteses, agora)
     }
 }

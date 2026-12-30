@@ -84,6 +84,8 @@ actor Preparo: FerramentasDoChat {
         var lerPendencias: (@Sendable () async throws -> Pendencias)?
         /// Padrões detectados na Revisão da semana para justificar cartões de rotina sugeridos (Req 22.1).
         var padroes: [Padrao] = []
+        /// As Ferramentas de investigação. Sem isto, elas ficam de fora. Anotar hipótese e simular nunca entram aqui.
+        var investigar: (@Sendable (PedidoDeInvestigacao, AlcanceDaInvestigacao) async throws -> ResultadoDaInvestigacao)?
         var agora: @Sendable () -> Date = { .now }
         var fuso: @Sendable () -> TimeZone = { .autoupdatingCurrent }
     }
@@ -116,6 +118,7 @@ actor Preparo: FerramentasDoChat {
                 + (navegador.map { $0.pesquisa ? [.paginas, .pesquisa] : [.paginas] } ?? [])
                 + (ajustes.montar == nil ? [] : [.rotinas])
                 + (ajustes.lerPendencias == nil ? [] : [.pendencias])
+                + (ajustes.investigar == nil ? [] : [.investigar])
         )
         vestigios = ajustes.vestigios
         chat = Chat(criado: .now)
@@ -187,6 +190,21 @@ actor Preparo: FerramentasDoChat {
             "[P\(indice + 1)] \(Materiais.apresentar(item, em: colecao, agora: agora, fuso: fuso))"
         }
         return linhas.joined(separator: "\n")
+    }
+
+    func investigar(_ pedido: PedidoDeInvestigacao) async throws -> String {
+        guard let investigar = ajustes.investigar else { throw FerramentaIndisponivel() }
+        try conferir()
+        let alcance = AlcanceDaInvestigacao.daSessaoSozinha(pessoais: pedido.pessoais, comPendencias: ajustes.lerPendencias != nil)
+        let resultado = try await investigar(pedido, alcance)
+        try conferir()
+        if resultado.temPessoal {
+            chat.marcarPessoal()
+            for texto in resultado.pessoais { vestigios.guardar(texto) }
+        }
+        let novas = chat.numerar(resultado.achados)
+        for fonte in novas { fontes[fonte.numero] = fonte }
+        return resultado.texto(aPartirDe: novas.first?.numero ?? 1)
     }
 
     // MARK: Na internet

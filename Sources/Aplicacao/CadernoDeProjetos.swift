@@ -77,6 +77,12 @@ public actor CadernoDeProjetos {
         return documento
     }
 
+    /// O documento e a Procedência sem gravar nada nem limpar exposições, para as Ferramentas de investigação.
+    public func lerSemGravar(_ repositorio: Repositorio) throws -> (documento: DocumentoMarkdown, fichas: [FichaDeTopico]) {
+        let (documento, fichario) = try editor(de: repositorio).lerSemGravar()
+        return (documento, fichario.fichas)
+    }
+
     public func atual(_ repositorio: Repositorio) throws -> DocumentoMarkdown {
         try arquivos.documento(repositorio).carregar()
     }

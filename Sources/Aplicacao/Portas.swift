@@ -291,6 +291,12 @@ public protocol FerramentasDoChat: Sendable {
     func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String
     /// Só com `.assuntos`.
     func verAssunto(_ codigo: String) async throws -> String
+    /// Só com `.investigar`.
+    func investigar(_ pedido: PedidoDeInvestigacao) async throws -> String
+    /// Só com `.hipoteses`.
+    func registrarHipotese(_ pedido: PedidoDeHipotese) async throws -> String
+    /// Só com `.simular`.
+    func simular(_ pedido: PedidoDeSimulacao) async throws -> String
     /// Quantos caracteres a ferramenta acabou de devolver ao Claude, para a Estimativa. Sem efeito por padrão.
     func entregou(_ caracteres: Int) async
 }
@@ -330,6 +336,62 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case feed
     /// Ler outro Assunto da Conversa central pelo código do Índice de assuntos. Só nas Sessões dos Assuntos.
     case assuntos
+    /// As oito Ferramentas de investigação.
+    case investigar
+    /// `registrar_hipotese` e o Cartão de hipótese. Só nas Sessões dos Assuntos.
+    case hipoteses
+    /// `simular_acao`. Só nas Sessões dos Assuntos.
+    case simular
+}
+
+/// O pedido de uma Ferramenta de investigação, já conferido por quem leu os argumentos.
+public enum PedidoDeInvestigacao: Hashable, Sendable {
+    case decisoes(pergunta: String?, projeto: String?, periodo: DateInterval?, pessoais: Bool, limite: Int)
+    case validar(hipotese: String, pessoais: Bool, limite: Int)
+    case contradicoes(projeto: String?, tema: String?, pessoais: Bool, limite: Int)
+    case relacoes(alvo: String, pessoais: Bool, limite: Int)
+    case esforco(descricao: String, projeto: String?, pessoais: Bool, limite: Int)
+    case resultado(pr: String?, repositorio: String?, pergunta: String?)
+    case retomada(descricao: String?, projeto: String?, dias: Int, pessoais: Bool)
+    case bloqueios(objetivo: String?, projeto: String?, pessoais: Bool)
+
+    public var pessoais: Bool {
+        switch self {
+        case .decisoes(_, _, _, let pessoais, _), .validar(_, let pessoais, _), .contradicoes(_, _, let pessoais, _),
+             .relacoes(_, let pessoais, _), .esforco(_, _, let pessoais, _), .retomada(_, _, _, let pessoais),
+             .bloqueios(_, _, let pessoais):
+            pessoais
+        case .resultado:
+            false
+        }
+    }
+}
+
+public struct PedidoDeHipotese: Hashable, Sendable {
+    public let texto: String
+    public let comoConfirmar: String
+    public let projeto: String?
+    public let pessoas: [String]
+
+    public init(texto: String, comoConfirmar: String = "", projeto: String? = nil, pessoas: [String] = []) {
+        self.texto = texto
+        self.comoConfirmar = comoConfirmar
+        self.projeto = projeto
+        self.pessoas = pessoas
+    }
+}
+
+/// A ação que `simular_acao` mostra sem fazer.
+public enum PedidoDeSimulacao: Hashable, Sendable {
+    case comando(String)
+    case editar([String])
+    case lixeira([String])
+    case pagina(String)
+    case navegar(String)
+    case evento(MudancaNaAgenda.Tipo, codigo: String?, daquiEmDiante: Bool)
+    case pendencia(PedidoDePendencia.Acao, codigo: String)
+    case rotina(PedidoDeRotina)
+    case tarefa(repositorio: String, titulo: String?)
 }
 
 public struct FerramentaIndisponivel: Error, CustomStringConvertible {
@@ -351,6 +413,9 @@ extension FerramentasDoChat {
     public func criarRotina(_ pedido: PedidoDeRotina) async throws -> String { throw FerramentaIndisponivel() }
     public func acompanhar(_ pedido: PedidoDeAcompanhamento) async throws -> String { throw FerramentaIndisponivel() }
     public func planejar(_ pedido: PedidoDePlano) async throws -> String { throw FerramentaIndisponivel() }
+    public func investigar(_ pedido: PedidoDeInvestigacao) async throws -> String { throw FerramentaIndisponivel() }
+    public func registrarHipotese(_ pedido: PedidoDeHipotese) async throws -> String { throw FerramentaIndisponivel() }
+    public func simular(_ pedido: PedidoDeSimulacao) async throws -> String { throw FerramentaIndisponivel() }
     public func delegar(_ pedido: PedidoDeDelegacao) async throws -> String { throw FerramentaIndisponivel() }
     public func verPendencias(pessoais: Bool) async throws -> String { throw FerramentaIndisponivel() }
     public func mudarPendencia(_ pedido: PedidoDePendencia) async throws -> String { throw FerramentaIndisponivel() }
