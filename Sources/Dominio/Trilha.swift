@@ -6,7 +6,7 @@ public enum NivelDaTrilha: String, Codable, CaseIterable, Sendable {
 
 public enum OrigemNaTrilha: String, Codable, CaseIterable, Sendable {
     case conversa, tarefa, subagente, rotina, acompanhamento, iniciativa, feed, delegacao, plano
-    case consolidador, lapidador, vigia, indice, tela, avulso, app
+    case consolidador, lapidador, vigia, indice, tela, espaco, avulso, app
 }
 
 public enum CategoriaDoPasso: String, Codable, CaseIterable, Sendable {

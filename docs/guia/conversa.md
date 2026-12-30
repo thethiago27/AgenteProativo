@@ -2,7 +2,7 @@
 
 # Conversar
 
-Na janela principal, a barra lateral mostra o **Feed**, a **Conversa** (com o contador de avisos não vistos) e o **Quadro**. Tudo o que chega vira mensagem numa **Conversa central** única, em ordem cronológica com separadores por dia (**Hoje**, **Ontem** ou a data): o que você escreve, os avisos da [iniciativa](iniciativa.md#iniciativa), das [rotinas e acompanhamentos](rotinas.md#rotinas), dos [planos e especialistas](rotinas.md#planos-e-especialistas) e os itens do [Feed](iniciativa.md#feed) sobre os quais você quis conversar. As conversas guardadas de versões anteriores entram automaticamente, sem migração.
+Na janela principal, a barra lateral mostra o **Feed**, o **[Espaço](espaco.md)**, a **Conversa** (com o contador de avisos não vistos) e o **Quadro**. Tudo o que chega vira mensagem numa **Conversa central** única, em ordem cronológica com separadores por dia (**Hoje**, **Ontem** ou a data): o que você escreve, os avisos da [iniciativa](iniciativa.md#iniciativa), das [rotinas e acompanhamentos](rotinas.md#rotinas), dos [planos e especialistas](rotinas.md#planos-e-especialistas) e os itens do [Feed](iniciativa.md#feed) sobre os quais você quis conversar. As conversas guardadas de versões anteriores entram automaticamente, sem migração.
 
 Por dentro, a Conversa central se divide em **Assuntos** — cada um com o próprio cabeçalho (origem, título e data/hora da primeira mensagem), as próprias marcas e a própria sessão do Claude. A lista mostra as 150 mensagens mais novas de cada vez, com **Mostrar anteriores** no começo para carregar mais 150 por vez.
 

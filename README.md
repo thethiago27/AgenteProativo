@@ -39,6 +39,7 @@ O **Agente Proativo** observa os seus repositórios no GitHub, decide o que mere
 | ✨ | **[Iniciativa](docs/guia/iniciativa.md#iniciativa)** | Resumo da manhã, preparação de reunião e fechamento do dia. Nasce desligada. |
 | 👁️ | **[Tela](docs/guia/iniciativa.md#tela)** | Aprende a sua rotina olhando a janela em uso, com a imagem lida e descartada no próprio Mac. Nasce desligada e pede o macOS 27. |
 | 📰 | **[Feed](docs/guia/iniciativa.md#feed)** | Notícias, achados e promoções com a sua cara. Aprende com as suas reações e nasce desligado. |
+| 🌍 | **[Espaço](docs/guia/espaco.md)** | Um mundo em 3D que é dele: ele imagina e constrói, e os seus projetos e pendências viram casas e lanternas. As visitas nascem desligadas. |
 | 🧠 | **[Memória](docs/guia/memoria.md)** | Um índice no seu Mac, com lições por projeto e uma personalidade que você pode editar. |
 
 ## Comece aqui

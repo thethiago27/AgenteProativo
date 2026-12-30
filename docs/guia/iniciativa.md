@@ -40,7 +40,7 @@ Para não gastar a sua cota nem a sua atenção:
 
 - são até `chamadasPorDia` chamadas livres por dia (3, ajustável pelas Preferências). Depois da última, ele não pensa mais até o dia seguinte;
 - com o plano do Claude acima de `usoMaximoDoPlano`, espera ele renovar;
-- as rotinas, a iniciativa (Momentos e Chamada livre) e o [feed](#feed) usam o Claude um de cada vez, nesta ordem, dormindo até o próximo horário devido.
+- as rotinas, a iniciativa (Momentos e Chamada livre), o [feed](#feed) e as visitas ao [Espaço](espaco.md) usam o Claude um de cada vez, nesta ordem, dormindo até o próximo horário devido.
 
 O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. Um cron errado nos Momentos aparece como erro na aba Iniciativa e deixa os Momentos parados. Tudo fica em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
 

@@ -86,6 +86,20 @@ public struct Preparador: Sendable {
         return colheita
     }
 
+    /// Uma Visita ao Espaço. O que ela fez vale mesmo que a sessão tenha caído depois. Só lança `CancellationError`, quando o app está
+    /// fechando: aí o Mundo fica como estava.
+    func visitar(
+        _ mundo: Mundo, sinais: [String: SinalDaCasa], _ pedido: String, agora: @escaping @Sendable () -> Date, anotador: (any Anotador)? = nil
+    ) async throws -> Visita.Colheita {
+        let visita = Visita(mundo, sinais: sinais, consultas: consultas, agora: agora, anotador: anotador)
+        let instrucoes = Instrucoes.daVisita(perfil: await caderno?.texto(para: .assistente), alma: await personalidade?.texto())
+        let falha = await conversar(pedido, instrucoes, visita)
+        var colheita = await visita.fechar()
+        if Task.isCancelled || falha is CancellationError { throw CancellationError() }
+        colheita.falha = falha.map(Self.legivel)
+        return colheita
+    }
+
     /// Sessão somente de leitura, sem ferramentas de escrita, devolvendo o texto gerado e o uso de contexto informado pelo Motor.
     /// `prazo` vale para a sessão inteira. Nulo usa o de sempre.
     public func analisar(

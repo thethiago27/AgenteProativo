@@ -71,6 +71,11 @@ public struct Configuracao: Sendable {
             public var itensPorVez: Int?
         }
 
+        public struct Espaco: Codable, Sendable {
+            /// Cron de 5 campos de quando o assistente visita o Espaço. Padrão: "0 18 * * *".
+            public var horario: String?
+        }
+
         public struct Tela: Codable, Sendable {
             /// De quanto em quanto tempo ele olha a janela da frente, de 1 a 30. Padrão: 1.
             public var intervaloEmMinutos: Int?
@@ -98,6 +103,7 @@ public struct Configuracao: Sendable {
         public var feed: Feed?
         public var acompanhamentos: Acompanhamentos?
         public var tela: Tela?
+        public var espaco: Espaco?
     }
 
     /// Sem este bloco no `config.json`, ou com `"ligado": false`, o agente trabalha sozinho.
@@ -614,6 +620,17 @@ public struct Configuracao: Sendable {
             return AjustesDoFeed(horario: try ExpressaoCron(horario), itensPorVez: itens)
         } catch {
             throw ConfiguracaoInvalida(motivo: "assistente.feed.horario: \(error)")
+        }
+    }
+
+    /// Nulo quando falta o `acessoAoMac`. Lança quando o cron das Visitas no `config.json` é inválido.
+    public func ajustesDoEspaco() throws -> AjustesDoEspaco? {
+        guard let assistente, sandbox else { return nil }
+        guard let horario = assistente.espaco?.horario else { return AjustesDoEspaco() }
+        do {
+            return AjustesDoEspaco(horario: try ExpressaoCron(horario))
+        } catch {
+            throw ConfiguracaoInvalida(motivo: "assistente.espaco.horario: \(error)")
         }
     }
 

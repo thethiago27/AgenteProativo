@@ -18,6 +18,7 @@ struct ServidorDoChat: ServidorEmbutido {
         // As do raciocínio ficam sem `visivel`: o Claude carrega o esquema pela busca de ferramentas, só quando vai usar.
         .investigar: ArgumentosDaInvestigacao.declaracoes(comPessoais: true, privado: false),
         .hipoteses: [registrarHipotese], .simular: [simularAcao],
+        .espaco: ArgumentosDoEspaco.doEspaco, .visita: [visivel(ArgumentosDoEspaco.terminarVisita)],
     ]
 
     let ferramentas: any FerramentasDoChat
@@ -29,7 +30,11 @@ struct ServidorDoChat: ServidorEmbutido {
     var turnoDeGuarda: @Sendable () -> UUID = { UUID() }
 
     var oferecidas: [JSON] {
-        Self.declaracoes + CapacidadeDoChat.allCases.filter(ferramentas.capacidades.contains).flatMap { Self.porCapacidade[$0] ?? [] }
+        Self.declaracoes + CapacidadeDoChat.allCases.filter(ferramentas.capacidades.contains).flatMap { capacidade in
+            let declaracoes = Self.porCapacidade[capacidade] ?? []
+            // Numa Visita, o Espaço é tudo o que há: não faz sentido o Claude ter que procurar por ele.
+            return capacidade == .espaco && ferramentas.capacidades.contains(.visita) ? declaracoes.map(Self.visivel) : declaracoes
+        }
     }
 
     func chamar(_ ferramenta: String, _ argumentos: JSON) async -> JSON {
@@ -303,6 +308,8 @@ struct ServidorDoChat: ServidorEmbutido {
                 let codigo = campo("codigo")
                 guard !codigo.isEmpty else { return Self.texto("Faltou o `codigo` (A1…) do assunto.", erro: true) }
                 return Self.texto(try await ferramentas.verAssunto(codigo))
+            case _ where ArgumentosDoEspaco.nomes.contains(ferramenta):
+                return Self.texto(try await ferramentas.usarEspaco(try ArgumentosDoEspaco.ler(ferramenta, argumentos)))
             case _ where Self.nomesDaAgenda.contains(ferramenta):
                 return try await chamarAgenda(ferramenta, argumentos)
             default:

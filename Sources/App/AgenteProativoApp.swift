@@ -26,12 +26,12 @@ struct AgenteProativoApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        // Quem abre a janela principal é o `Delegado`. O endereço de uma conversa ou do Feed também a abre, e os ajustes dizem que não o
+        // Quem abre a janela principal é o `Delegado`. O endereço de uma conversa, do Feed ou do Espaço também a abre, e os ajustes dizem que não o
         // atendem, senão poderiam recebê-lo.
         Window("Agente Proativo", id: Janela.principal) {
             ConversarView(painel: painel, conversas: painel.conversas).modifier(NoDock())
         }
-        .handlesExternalEvents(matching: [LinkDoApp.conversa, LinkDoApp.feed])
+        .handlesExternalEvents(matching: [LinkDoApp.conversa, LinkDoApp.feed, LinkDoApp.espaco])
         .defaultSize(width: 860, height: 640)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)

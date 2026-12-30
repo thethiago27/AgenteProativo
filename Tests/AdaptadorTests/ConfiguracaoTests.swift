@@ -216,6 +216,19 @@ import Testing
         #expect(try errado.ajustesDosMomentos() == AjustesDosMomentos())
     }
 
+    /// Espaço: `assistente.espaco.horario` no `config.json`.
+    @Test func oEspacoSegueOHorarioECronErradoLanca() throws {
+        #expect(try configuracao(Self.semAssistente).ajustesDoEspaco() == nil)
+        #expect(try configuracao().ajustesDoEspaco() == AjustesDoEspaco(horario: try ExpressaoCron("0 18 * * *")))
+        let custom = try configuracao(#","assistente":{"espaco":{"horario":"30 7 * * 1-5"}}"#).ajustesDoEspaco()
+        #expect(custom?.horario == (try ExpressaoCron("30 7 * * 1-5")))
+        let errado = try configuracao(#","assistente":{"espaco":{"horario":"todo dia"}}"#)
+        let erro = #expect(throws: ConfiguracaoInvalida.self) { try errado.ajustesDoEspaco() }
+        #expect(erro?.motivo.hasPrefix("assistente.espaco.horario: ") == true)
+        // Um erro no Espaço não para o Feed.
+        #expect(try errado.ajustesDoFeed() == AjustesDoFeed())
+    }
+
     /// Req 11.1–11.3: bloco `conversa` opcional no `config.json`, com limites aplicados e erro para tipo inválido.
     @Test func conversaLeELimitaOsAjustesERecusaTipoErrado() throws {
         #expect(try configuracao().ajustesDaConversa == .padrao)

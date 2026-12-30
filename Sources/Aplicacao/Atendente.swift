@@ -108,6 +108,8 @@ public actor Atendente {
     private let investigador: Investigador?
     private let hipoteses: CadernoDeHipoteses?
     private let simulador: Simulador?
+    /// Sem ele, o Espaço fica fora das conversas.
+    private let zelador: Zelador?
     /// Chamado ao descartar uma sugestão de rotina ligada a um Padrão (Req 22.5).
     private let aoDescartarPadrao: (@Sendable (String) async -> Void)?
     private let prazo: Duration
@@ -139,7 +141,7 @@ public actor Atendente {
         caderno: Caderno? = nil, personalidade: Personalidade? = nil, livro: Livro? = nil, aprendiz: (any Aprendiz)? = nil, mac: AcessoAoMac? = nil,
         navegador: Navegador? = nil, piloto: Piloto? = nil, agendador: Agendador? = nil, acompanhador: Acompanhador? = nil, agenda: AgendaDoAssistente? = nil,
         condutor: Condutor? = nil, delegador: Delegador? = nil, especialistas: Especialistas? = nil,
-        investigador: Investigador? = nil, hipoteses: CadernoDeHipoteses? = nil, simulador: Simulador? = nil,
+        investigador: Investigador? = nil, hipoteses: CadernoDeHipoteses? = nil, simulador: Simulador? = nil, zelador: Zelador? = nil,
         aoDescartarPadrao: (@Sendable (String) async -> Void)? = nil,
         prazo: Duration = .seconds(300),
         conversa: AjustesDaConversa = .padrao,
@@ -160,6 +162,7 @@ public actor Atendente {
         self.investigador = investigador
         self.hipoteses = hipoteses
         self.simulador = simulador
+        self.zelador = zelador
         self.aoDescartarPadrao = aoDescartarPadrao
         self.motor = motor
         self.consultas = consultas
@@ -795,14 +798,14 @@ public actor Atendente {
                     rotinas: agendador != nil, navegador: loginsNavegador, agenda: agenda != nil,
                     comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar),
                     comRaciocinio: caps.contains(.investigar), comHipoteses: caps.contains(.hipoteses),
-                    comSimular: caps.contains(.simular)
+                    comSimular: caps.contains(.simular), comEspaco: caps.contains(.espaco)
                 )
             } else {
                 Instrucoes.doChat(
                     repositorios: repositorios, perfil: perfil, alma: alma,
                     comPlanejar: caps.contains(.planejar), comDelegar: caps.contains(.delegar),
                     comRaciocinio: caps.contains(.investigar), comHipoteses: caps.contains(.hipoteses),
-                    comSimular: caps.contains(.simular)
+                    comSimular: caps.contains(.simular), comEspaco: caps.contains(.espaco)
                 )
             }
             let alcance = mac.map { mac in
@@ -882,6 +885,7 @@ public actor Atendente {
         if investigador != nil { capacidades.insert(.investigar) }
         if hipoteses != nil { capacidades.insert(.hipoteses) }
         if simulador != nil { capacidades.insert(.simular) }
+        if zelador != nil { capacidades.insert(.espaco) }
         guard mac != nil else { return capacidades }
         capacidades.insert(.mac)
         if let navegador { capacidades.formUnion(navegador.pesquisa ? [.paginas, .pesquisa] : [.paginas]) }
@@ -921,6 +925,7 @@ public actor Atendente {
             case "consultar_decisoes", "registrar_hipotese", "validar_hipotese", "detectar_contradicoes", "mapear_relacoes",
                  "estimar_esforco", "avaliar_resultado", "retomar_trabalho", "identificar_bloqueios": .investigando
             case "simular_acao": .simulando
+            case "ver_espaco", "criar_no_espaco", "mudar_no_espaco", "tirar_do_espaco", "mudar_ambiente": .noMac("No Espaço")
             case "ver_agenda": .lendoPessoal
             case "criar_evento", "mudar_evento", "apagar_evento": .noMac("Mexendo na agenda")
             case "mover_para_lixeira": .noMac("Movendo para a Lixeira")
@@ -1747,6 +1752,18 @@ public actor Atendente {
         func simular(_ pedido: PedidoDeSimulacao) async throws -> String {
             try await atendente.simular(pedido, em: chat)
         }
+        func usarEspaco(_ pedido: PedidoNoEspaco) async throws -> String { try await atendente.usarEspaco(pedido, em: chat) }
+    }
+
+    // MARK: Espaço
+
+    /// Não passa pelo porteiro: o Mundo é do Assistente, fica neste Mac, e o que sai dele ainda pode voltar.
+    private func usarEspaco(_ pedido: PedidoNoEspaco, em id: Chat.ID) async throws -> String {
+        let vez = vez
+        guard let zelador else { throw FerramentaIndisponivel() }
+        if case .terminar = pedido { throw FerramentaIndisponivel() }
+        try conferir(vez, id)
+        return try await zelador.atender(pedido)
     }
 
     // MARK: Raciocínio

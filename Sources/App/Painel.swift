@@ -160,6 +160,15 @@ final class Painel {
     private(set) var erroDoArquivoDoFeed: String?
     private(set) var erroDoHorarioDoFeed: String?
     private var curador: Curador?
+    /// O Espaço (`conhecimento/mundo.json`). Vale também com o assistente desligado: a pessoa continua podendo passear.
+    let zelador: Zelador
+    private(set) var mundo = Mundo()
+    private(set) var erroDoMundo: String?
+    private(set) var visitandoEspaco = false
+    /// Nulo com o assistente desligado, ou com o horário errado no config.json.
+    private(set) var ajustesDoEspaco: AjustesDoEspaco?
+    private(set) var erroDoHorarioDoEspaco: String?
+    private var visitante: Visitante?
     /// Quem olha a tela. Vale enquanto o app estiver aberto; o ciclo dele é da `companhia`.
     private let observador: Observador
     private(set) var tela = Observador.Retrato()
@@ -238,6 +247,8 @@ final class Painel {
         self.conversas = conversas
         let mural = Mural(arquivo: ConhecimentoLocal.feed, anotador: trilha)
         self.mural = mural
+        let zelador = Zelador(arquivo: ConhecimentoLocal.mundo, anotador: trilha)
+        self.zelador = zelador
         let capas = Capas(leitor: LeitorHTTP(anotador: trilha), arquivo: ConhecimentoLocal.capasDoFeed)
         self.capas = capas
         let observador = Observador(olho: OlhoNaTrilha(base: OlhoDoMac(), anotador: trilha), arquivo: ConhecimentoLocal.tela)
@@ -284,6 +295,7 @@ final class Painel {
                 await capas.acompanhar(novo)
             }
         }
+        Task { [zelador] in for await novo in zelador.mudancas { self.mundo = novo } }
         Task { [observador] in for await novo in observador.mudancas { self.tela = novo } }
         Task { [capas] in for await novas in capas.mudancas { self.capasDoFeed = novas } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
@@ -307,6 +319,7 @@ final class Painel {
         lerDiario()
         lerHipoteses()
         lerFeed()
+        lerMundo()
         lerTela()
         lerLogins()
         religar()
@@ -901,7 +914,8 @@ final class Painel {
                     }
                     let proximaDaIniciativa = await self.tomarIniciativa(atendente)
                     let proximaDoFeed = await self.montarFeed()
-                    return min(quando, proximaDaIniciativa ?? .distantFuture, proximaDoFeed ?? .distantFuture)
+                    let proximaVisita = await self.visitarEspaco()
+                    return min(quando, proximaDaIniciativa ?? .distantFuture, proximaDoFeed ?? .distantFuture, proximaVisita ?? .distantFuture)
                 }
             },
             // Ciclo 2: Verificações de Acompanhamento em código, separado de lembretes e do Claude (Req 7.1, 7.2).
@@ -1247,6 +1261,92 @@ final class Painel {
         }
     }
 
+    // MARK: Espaço
+
+    var podeVisitarEspaco: Bool { visitante != nil && mundo.ligado && !mundo.pedirAgora && !visitandoEspaco }
+
+    /// Como vai cada projeto, pelo que já está neste Mac.
+    var sinaisDasCasas: [String: SinalDaCasa] {
+        var bloqueios: [Repositorio: Int] = [:]
+        for monitor in acompanhamentosEmMemoria.values {
+            guard case .pr(let projeto, _) = monitor.alvo else { continue }
+            bloqueios[projeto, default: 0] += monitor.condicoesAbertas.count { $0.tipo == .bloqueio }
+        }
+        let agora = Date.now
+        return Dictionary(projetosConhecidos.map { projeto in
+            (projeto.description, .de(projeto, estado: estado, prs: pendencias.prsDoAgente ?? [], bloqueios: bloqueios[projeto] ?? 0, agora: agora))
+        }, uniquingKeysWith: { primeiro, _ in primeiro })
+    }
+
+    var lanternasDoEspaco: (lanternas: [Lanterna], sobra: Int) { Lanterna.acender(pendencias.itens, agora: .now) }
+
+    func lerMundo() { mexerNoMundo { try await $0.ler() } }
+
+    func ligarEspaco(_ sim: Bool) { mexerNoMundo(acordando: true) { try await $0.ligar(sim) } }
+
+    func avisarDoEspaco(_ sim: Bool) { mexerNoMundo { try await $0.avisarVisitas(sim) } }
+
+    func visitarEspacoAgora() { mexerNoMundo(acordando: true) { try await $0.pedirAgora() } }
+
+    func viu(_ criacoes: Set<Criacao.ID>) { mexerNoMundo { try await $0.ver(criacoes) } }
+
+    func tirar(_ criacao: Criacao) { mexerNoMundo { try await $0.tirar(criacao.id) } }
+
+    func devolver(_ criacao: Criacao.ID) { mexerNoMundo { _ = try await $0.devolver(criacao) } }
+
+    /// Sem projeto nenhum, o App ainda não os leu: as Casas ficam como estão.
+    func assentarProjetos() {
+        let sinais = sinaisDasCasas
+        guard !sinais.isEmpty else { return }
+        mexerNoMundo { try await $0.assentar(sinais) }
+    }
+
+    /// "Próxima visita: amanhã às 18h." Nulo quando nada vai rodar.
+    func proximaVisita(em agora: Date) -> String? {
+        guard mundo.ligado, let proxima = ajustesDoEspaco?.horario.proxima(depoisDe: agora) else { return nil }
+        // Com o plano no teto, o pedido também espera, e a falha já diz até quando.
+        if mundo.pedirAgora, mundo.falha == nil, !visitandoEspaco { return "Vai visitar assim que terminar o que está em andamento." }
+        return "Próxima visita: \(Rotina.quando(proxima, agora: agora))."
+    }
+
+    private func mexerNoMundo(acordando: Bool = false, _ operacao: @escaping @Sendable (Zelador) async throws -> Void) {
+        Task { [zelador] in
+            do {
+                try await operacao(zelador)
+                erroDoMundo = nil
+                if acordando { acordar() }
+            } catch {
+                erroDoMundo = "Não consegui ler ou guardar mundo.json: \(error)"
+            }
+        }
+    }
+
+    /// Por último no ciclo: é o que mais pode esperar.
+    private func visitarEspaco() async -> Date? {
+        guard let visitante else { return nil }
+        let sinais = sinaisDasCasas
+        if !sinais.isEmpty { try? await zelador.assentar(sinais) }
+        return await visitante.passar { [avisos] novas, relato in
+            let aviso = Mundo.aviso(de: novas, relato: relato)
+            _ = await avisos.avisarEspaco(titulo: aviso.titulo, texto: aviso.texto)
+        }
+    }
+
+    private func prepararEspaco(_ configuracao: Configuracao, _ preparador: Preparador) {
+        do {
+            guard let ajustes = try configuracao.ajustesDoEspaco() else { return }
+            let visitante = Visitante(zelador: zelador, preparador: preparador, ajustes: ajustes, anotador: trilha)
+            ajustesDoEspaco = ajustes
+            self.visitante = visitante
+            companhia.append(Task {
+                for await rodando in visitante.andamento { visitandoEspaco = rodando }
+                visitandoEspaco = false
+            })
+        } catch {
+            erroDoHorarioDoEspaco = "\(error)"
+        }
+    }
+
     // MARK: Pendências, Diário, Projetos e Revisão
 
     var temVigia: Bool { vigia != nil }
@@ -1382,6 +1482,7 @@ final class Painel {
             let conhecidos = await cadernoDeProjetos.conhecidos()
             projetosConhecidos = conhecidos
             for repo in conhecidos { await carregarProjeto(repo, de: cadernoDeProjetos) }
+            assentarProjetos()
             await atualizarRevisaoEProcedencias()
         }
     }
@@ -1893,6 +1994,7 @@ final class Painel {
         (cadernoDeProjetos, registroDeExposicoes, guardaDeLicoes, especialistas, condutor, delegador, memoriaOperacional, vigia) = (nil, nil, nil, nil, nil, nil, nil, nil)
         (porteiro, agendador, acompanhador, executorDeAnalise, iniciador, ajustesDaIniciativa, ajustesDosMomentos) = (nil, nil, nil, nil, nil, nil, nil)
         (curador, ajustesDoFeed, erroDoHorarioDoFeed, temPesquisa) = (nil, nil, nil, false)
+        (visitante, ajustesDoEspaco, erroDoHorarioDoEspaco) = (nil, nil, nil)
         (liberadas, rotinas, retratosDeAcompanhamento, previaDeTeste, pedidos, falhasDoVigia) = ([], [], [:], [:], [], [:])
         acompanhamentosEmMemoria = [:]
         (erroDasPermissoes, erroDasRotinas, erroDaIniciativa) = (nil, nil, nil)
@@ -2117,7 +2219,7 @@ final class Painel {
                 caderno: caderno, personalidade: personalidade, livro: livro, aprendiz: AprendizNaTrilha(base: AprendizApple(), anotador: trilha), mac: mac,
                 navegador: navegadorDoChat, piloto: piloto, agendador: agendador, acompanhador: acompanhador,
                 agenda: agenda, condutor: condutor, delegador: delegador, especialistas: especialistas,
-                investigador: investigador, hipoteses: cadernoDeHipoteses, simulador: simulador,
+                investigador: investigador, hipoteses: cadernoDeHipoteses, simulador: simulador, zelador: zelador,
                 aoDescartarPadrao: { [weak self] chave in
                     guard let iniciador = await MainActor.run(body: { self?.iniciador }) else { return }
                     try? await iniciador.recusarPadrao(chave)
@@ -2222,6 +2324,7 @@ final class Painel {
                 prepararIniciativa(configuracao, preparador, agendador, agente, atendente, cadernoDeProjetos)
                 temPesquisa = daBusca != nil
                 prepararFeed(configuracao, preparador)
+                prepararEspaco(configuracao, preparador)
                 let executorDeAnalise = ExecutorDeAnalise(preparador: preparador)
                 self.executorDeAnalise = executorDeAnalise
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente, acompanhador, executorDeAnalise)

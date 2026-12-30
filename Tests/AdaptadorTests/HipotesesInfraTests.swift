@@ -91,9 +91,9 @@ import Testing
     /// Sem a busca, o Claude Code mostra as escondidas desde o começo: só a sessão que tem alguma escondida a recebe.
     @Test func soASessaoComFerramentaEscondidaPedeABusca() {
         #expect(!ServidorDoChat(ferramentas: Ferramentas()).temEscondidas)
-        let visiveis = Set(CapacidadeDoChat.allCases).subtracting([.investigar, .hipoteses, .simular])
+        let visiveis = Set(CapacidadeDoChat.allCases).subtracting([.investigar, .hipoteses, .simular, .espaco])
         #expect(!ServidorDoChat(ferramentas: Ferramentas(capacidades: visiveis)).temEscondidas)
-        for capacidade in [CapacidadeDoChat.investigar, .hipoteses, .simular] {
+        for capacidade in [CapacidadeDoChat.investigar, .hipoteses, .simular, .espaco] {
             #expect(ServidorDoChat(ferramentas: Ferramentas(capacidades: [capacidade])).temEscondidas, "\(capacidade)")
         }
     }

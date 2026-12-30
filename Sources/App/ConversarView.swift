@@ -16,6 +16,7 @@ struct ConversarView: View {
         NavigationSplitView {
             List(selection: naTela) {
                 Label("Feed", systemImage: "newspaper").badge(painel.feed.novos).tag(NaTela.feed)
+                Label("Espaço", systemImage: "globe.americas").badge(painel.mundo.novidades.count).tag(NaTela.espaco)
                 Label("Conversa", systemImage: "bubble.left.and.bubble.right").badge(conversas.naoVistos).tag(NaTela.conversa)
                 Label("Quadro", systemImage: "rectangle.grid.2x2").tag(NaTela.quadro)
             }
@@ -34,6 +35,7 @@ struct ConversarView: View {
         } detail: {
             switch conversas.tela {
             case .feed: FeedView(painel: painel)
+            case .espaco: EspacoView(painel: painel, conversas: conversas)
             case .conversa: conversa
             case .quadro: QuadroView(painel: painel, conversas: conversas)
             }
@@ -59,18 +61,20 @@ struct ConversarView: View {
         }
     }
 
-    private enum NaTela: Hashable { case feed, conversa, quadro }
+    private enum NaTela: Hashable { case feed, espaco, conversa, quadro }
 
     private var naTela: Binding<NaTela?> {
         Binding {
             switch conversas.tela {
             case .feed: .feed
+            case .espaco: .espaco
             case .conversa: .conversa
             case .quadro: .quadro
             }
         } set: { escolha in
             switch escolha {
             case .feed: conversas.abrirFeed()
+            case .espaco: conversas.abrirEspaco()
             case .quadro: conversas.abrirQuadro()
             case .conversa, nil: conversas.abrirConversa()
             }

@@ -231,6 +231,7 @@ extension OrigemNaTrilha {
         case .acompanhamento: "Acompanhamento"
         case .iniciativa: "Iniciativa"
         case .feed: "Feed"
+        case .espaco: "Espaço"
         case .delegacao: "Delegação"
         case .plano: "Plano"
         case .consolidador: "Consolidador"

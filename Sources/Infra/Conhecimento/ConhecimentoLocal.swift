@@ -28,6 +28,8 @@ public struct ConhecimentoLocal: Sendable {
     public static var feed: FeedEmArquivo { FeedEmArquivo(arquivo: pasta.appendingPathComponent("feed.json")) }
     /// O que o Observador anotou da tela, sem imagens (`tela.json`). Fica fora do índice e das tarefas.
     public static var tela: TelaEmArquivo { TelaEmArquivo(arquivo: pasta.appendingPathComponent("tela.json")) }
+    /// O Espaço do assistente (`mundo.json`). Fica fora do índice e das tarefas.
+    public static var mundo: MundoEmArquivo { MundoEmArquivo(arquivo: pasta.appendingPathComponent("mundo.json")) }
     /// As imagens das matérias do Feed (`capas-do-feed/`).
     public static var capasDoFeed: CapasEmDisco { CapasEmDisco(pasta: pasta.appendingPathComponent("capas-do-feed")) }
     /// Memórias de projeto (`projetos/<dono>/<repo>.md`) com Procedência e Histórico próprios.

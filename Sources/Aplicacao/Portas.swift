@@ -289,6 +289,8 @@ public protocol FerramentasDoChat: Sendable {
     func nadaNovo(_ motivo: String) async throws -> String
     /// Só com `.feed`.
     func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String
+    /// Só com `.espaco`. `terminar` pede também `.visita`.
+    func usarEspaco(_ pedido: PedidoNoEspaco) async throws -> String
     /// Só com `.assuntos`.
     func verAssunto(_ codigo: String) async throws -> String
     /// Só com `.investigar`.
@@ -342,6 +344,10 @@ public enum CapacidadeDoChat: Hashable, Sendable, CaseIterable {
     case hipoteses
     /// `simular_acao`. Só nas Sessões dos Assuntos.
     case simular
+    /// Ver e construir no Espaço.
+    case espaco
+    /// Terminar uma Visita ao Espaço com um relato. Só numa sessão que roda sozinha.
+    case visita
 }
 
 /// O pedido de uma Ferramenta de investigação, já conferido por quem leu os argumentos.
@@ -424,6 +430,7 @@ extension FerramentasDoChat {
     public func avisar(_ titulo: String, _ mensagem: String, assunto: String?) async throws -> String { try await avisar(titulo, mensagem) }
     public func nadaNovo(_ motivo: String) async throws -> String { throw FerramentaIndisponivel() }
     public func publicarNoFeed(_ proposta: PropostaDeItem) async throws -> String { throw FerramentaIndisponivel() }
+    public func usarEspaco(_ pedido: PedidoNoEspaco) async throws -> String { throw FerramentaIndisponivel() }
     public func verAssunto(_ codigo: String) async throws -> String { throw FerramentaIndisponivel() }
     public func entregou(_ caracteres: Int) async {}
 }

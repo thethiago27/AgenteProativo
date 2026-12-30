@@ -321,7 +321,7 @@ public struct DocumentoMarkdown: Hashable, Sendable {
     // MARK: Para o prompt
 
     private static let nomesDosBlocos = "evento|memoria|conversas?|agente|perfil|alma|web|avisos?|panorama|trechos|leituras?|material"
-        + "|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed|assuntos?|investigacao|simulacao|hipoteses?"
+        + "|mensagens?|cartoes|pendencias|episodios|projetos?|preferencias|feed|assuntos?|investigacao|simulacao|hipoteses?|espaco|visitas?"
 
     private static let marcasDeBloco = "(?i)<\\s*/?\\s*(\(nomesDosBlocos))\\b[^>]*>"
 

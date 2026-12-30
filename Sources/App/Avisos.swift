@@ -19,6 +19,8 @@ struct Avisos {
     fileprivate nonisolated static let agoraNao = "agora-nao"
     /// Itens novos no Feed, com "Abrir", que leva a ele.
     fileprivate nonisolated static let feed = "feed"
+    /// Novidades no Espaço, com "Abrir", que leva a ele.
+    fileprivate nonisolated static let espaco = "espaco"
 
     /// As conversas a que você respondeu "Agora não". Quem lê é o `Painel`, e o que chegar antes dele espera.
     var dispensas: AsyncStream<Chat.ID> { entrega.dispensas }
@@ -37,7 +39,7 @@ struct Avisos {
             _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
             withCompletionHandler responder: @escaping (UNNotificationPresentationOptions) -> Void
         ) {
-            let agendada = [Avisos.lembrete, Avisos.conversa, Avisos.sugestao, Avisos.feed].contains(notification.request.content.categoryIdentifier)
+            let agendada = [Avisos.lembrete, Avisos.conversa, Avisos.sugestao, Avisos.feed, Avisos.espaco].contains(notification.request.content.categoryIdentifier)
             responder(agendada ? [.banner, .list, .sound] : [])
         }
 
@@ -47,6 +49,8 @@ struct Avisos {
         ) {
             if response.notification.request.content.categoryIdentifier == Avisos.feed {
                 Task { @MainActor in Avisos.mostrar(LinkDoApp.abrirFeed) }
+            } else if response.notification.request.content.categoryIdentifier == Avisos.espaco {
+                Task { @MainActor in Avisos.mostrar(LinkDoApp.abrirEspaco) }
             } else if let id = (response.notification.request.content.userInfo[Avisos.conversa] as? String).flatMap(UUID.init) {
                 if response.actionIdentifier == Avisos.agoraNao { dispensar.yield(id) } else { Task { @MainActor in Avisos.mostrar(LinkDoApp.abrir(id)) } }
             }
@@ -64,6 +68,7 @@ struct Avisos {
             UNNotificationCategory(identifier: Self.conversa, actions: [abrir], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.sugestao, actions: [abrir, agoraNao], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.feed, actions: [abrir], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.espaco, actions: [abrir], intentIdentifiers: []),
         ])
         // @Sendable porque o sistema responde fora da thread principal.
         central?.requestAuthorization(options: [.alert, .sound]) { @Sendable _, _ in }
@@ -105,6 +110,9 @@ struct Avisos {
 
     /// Chegaram Itens no Feed. Falso como em `lembrar`.
     func avisarFeed(titulo: String, texto: String) async -> Bool { await notificar(titulo, texto, categoria: Self.feed) }
+
+    /// O assistente deixou algo no Espaço. Falso como em `lembrar`.
+    func avisarEspaco(titulo: String, texto: String) async -> Bool { await notificar(titulo, texto, categoria: Self.espaco) }
 
     /// Só um endereço abre uma janela que ainda não existe. Vai para esta cópia do app, e não para outra que o macOS conheça.
     private static func mostrar(_ endereco: URL) {

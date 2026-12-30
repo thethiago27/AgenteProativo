@@ -37,7 +37,7 @@ A aba **Rotinas**, em **Ajustes**, mostra o horário, a próxima vez e a última
 
 ## Quadro
 
-O terceiro item da barra lateral (depois do **Feed** e da **Conversa**) é o **Quadro**. Abrir o Quadro lê **apenas os arquivos já guardados neste Mac**, sem consultar a internet nem gastar o plano do Claude. Ele reúne quatro seções independentes:
+O último item da barra lateral é o **Quadro**. Abrir o Quadro lê **apenas os arquivos já guardados neste Mac**, sem consultar a internet nem gastar o plano do Claude. Ele reúne quatro seções independentes:
 
 - **Projetos**: repositórios conhecidos e estado das tarefas do agente;
 - **PRs**: PRs abertos do agente (guardados pelo Vigia) e PRs acompanhados;

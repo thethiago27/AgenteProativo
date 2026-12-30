@@ -16,8 +16,8 @@ final class Conversas {
     private(set) var mostrar = LinhaDoTempo.porVez
     /// Quanto tempo sem mensagens no Assunto atual faz a próxima mensagem começar um Assunto novo.
     var tempoParaNovoAssunto = AjustesDaConversa.padrao.tempoParaNovoAssunto
-    /// Qual tela principal está aberta na janela (Feed, Conversa central ou Quadro — Req 23.1).
-    enum TelaPrincipal: Hashable { case feed, conversa, quadro }
+    /// Qual tela principal está aberta na janela (Feed, Espaço, Conversa central ou Quadro — Req 23.1).
+    enum TelaPrincipal: Hashable { case feed, espaco, conversa, quadro }
     private(set) var tela: TelaPrincipal = .conversa
     var noFeed: Bool { tela == .feed }
     var noQuadro: Bool { tela == .quadro }
@@ -153,6 +153,12 @@ final class Conversas {
         pedidosDeCampo += 1
     }
 
+    /// Já com o começo da mensagem. O que a pessoa estava escrevendo fica como está.
+    func novoAssunto(com comeco: String) {
+        novoAssunto()
+        if rascunho.isEmpty { rascunho = comeco }
+    }
+
     func limparDestino() { destino = .automatico }
 
     /// Escolhe o Assunto como Destino, estende a janela até a primeira mensagem dele, marca a âncora e foca o campo.
@@ -191,10 +197,12 @@ final class Conversas {
         Task { await atendente.marcarVistos(novas, em: id) }
     }
 
-    /// O "Abrir" de uma notificação. Um endereço que não é do Feed nem de conversa não muda nada.
+    /// O "Abrir" de uma notificação. Um endereço que não é do Feed, do Espaço nem de conversa não muda nada.
     func abrir(_ url: URL) {
         if LinkDoApp.feed(em: url) {
             abrirFeed()
+        } else if LinkDoApp.espaco(em: url) {
+            abrirEspaco()
         } else if let id = LinkDoApp.conversa(em: url) {
             tela = .conversa
             if chat(id) != nil {
@@ -206,6 +214,8 @@ final class Conversas {
     }
 
     func abrirFeed() { tela = .feed }
+
+    func abrirEspaco() { tela = .espaco }
 
     func abrirConversa() { tela = .conversa }
 

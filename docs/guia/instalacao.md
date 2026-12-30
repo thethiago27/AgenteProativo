@@ -43,8 +43,8 @@ O botão **Deixar o assistente usar o Mac e a internet** vem ligado. O que ele l
 
 ## As telas
 
-- **Agente Proativo** é a janela principal, onde você vê o [Feed](iniciativa.md#feed), [conversa](conversa.md#conversar) e acompanha o [Quadro](rotinas.md#quadro). Ela abre junto com o app e quando você clica nele no Dock.
-- **Ajustes** (⌘,) junta as [conexões](#conexões), os logins, as [pendências](rotinas.md#pendências-e-vigia), a [memória em camadas com lições e a personalidade](memoria.md#memória-e-personalidade), o que está no [índice](memoria.md#o-que-está-guardado), a [iniciativa e os momentos](iniciativa.md#iniciativa), o que ele aprende com a [tela](iniciativa.md#tela), o [feed](iniciativa.md#feed), as [rotinas e acompanhamentos](rotinas.md#rotinas), os [especialistas](rotinas.md#planos-e-especialistas) e as [permissões](assistente.md#permissões).
+- **Agente Proativo** é a janela principal, onde você vê o [Feed](iniciativa.md#feed), passeia pelo [Espaço](espaco.md), [conversa](conversa.md#conversar) e acompanha o [Quadro](rotinas.md#quadro). Ela abre junto com o app e quando você clica nele no Dock.
+- **Ajustes** (⌘,) junta as [conexões](#conexões), os logins, as [pendências](rotinas.md#pendências-e-vigia), a [memória em camadas com lições e a personalidade](memoria.md#memória-e-personalidade), o que está no [índice](memoria.md#o-que-está-guardado), a [iniciativa e os momentos](iniciativa.md#iniciativa), o que ele aprende com a [tela](iniciativa.md#tela), o [feed](iniciativa.md#feed), as visitas ao [Espaço](espaco.md), as [rotinas e acompanhamentos](rotinas.md#rotinas), os [especialistas](rotinas.md#planos-e-especialistas) e as [permissões](assistente.md#permissões).
 - O **ícone na barra de menu** mostra o que o agente faz agora, os pedidos de aprovação, os subagentes e o histórico. É lá que ficam **Pausar** e **Rodar agora**.
 
 Fechar as janelas não para o agente: ele sai do Dock e continua na barra de menu. No login, abre só ali. Para encerrar, use **Sair**, no ícone, ou ⌘Q.
