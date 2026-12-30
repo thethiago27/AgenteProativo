@@ -71,6 +71,11 @@ public struct Configuracao: Sendable {
             public var itensPorVez: Int?
         }
 
+        public struct Tela: Codable, Sendable {
+            /// De quanto em quanto tempo ele olha a janela da frente, de 1 a 30. Padrão: 1.
+            public var intervaloEmMinutos: Int?
+        }
+
         public struct Acompanhamentos: Codable, Hashable, Sendable {
             public var errosSeguidos: Int?
             public var analises: Int?
@@ -92,6 +97,7 @@ public struct Configuracao: Sendable {
         public var rotinas: Rotinas?
         public var feed: Feed?
         public var acompanhamentos: Acompanhamentos?
+        public var tela: Tela?
     }
 
     /// Sem este bloco no `config.json`, ou com `"ligado": false`, o agente trabalha sozinho.
@@ -553,6 +559,9 @@ public struct Configuracao: Sendable {
             throw ConfiguracaoInvalida(motivo: "assistente.feed.horario: \(error)")
         }
     }
+
+    /// Fora de 1 a 30, fica no limite mais próximo.
+    public var intervaloDaTelaEmMinutos: Int { min(30, max(1, assistente?.tela?.intervaloEmMinutos ?? 1)) }
 
     /// Sem a chave no Keychain, cada mudança de molde novo pergunta a você, dizendo que falta a chave.
     public var revisor: RevisorGemini {

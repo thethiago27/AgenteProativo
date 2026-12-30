@@ -628,8 +628,8 @@ public actor Iniciativa {
         }
         let pedido = Instrucoes.pedido(panorama, chamadas: antes.chamadas, em: agora, fuso: fuso())
         let textoPrefs = prefs.paraOPrompt
-        return try await preparador.rodar(ajustes, pedido) { [rotinas = agendador != nil] in
-            Instrucoes.daIniciativa(perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas, preferencias: textoPrefs)
+        return try await preparador.rodar(ajustes, pedido) { [rotinas = agendador != nil, tela = panorama.tela != nil] in
+            Instrucoes.daIniciativa(perfil: $0, alma: $1, pesquisa: $2, rotinas: rotinas, preferencias: textoPrefs, tela: tela)
         }
     }
 

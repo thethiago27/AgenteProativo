@@ -30,7 +30,8 @@ struct IniciativaView: View {
                     let limiteAtual = preferencias.limiteDoDia(base: ajustes.chamadasPorDia)
                     Text("""
                         A cada \(Int(ajustes.intervalo / 60)) minutos, \(ajustes.horario), ele olha o que mudou: a agenda das próximas 12 horas, os \
-                        e-mails novos, as pendências e seguimentos do Vigia, o que o agente fez e o nome dos arquivos novos em Downloads e na Mesa. \
+                        e-mails novos, as pendências e seguimentos do Vigia, o que o agente fez e o nome dos arquivos novos em Downloads e na Mesa\
+                        \(painel.tela.diario.ligado ? ", com os resumos do que você fez na tela hoje e a sua rotina" : ""). \
                         Se houver novidade, isso vai para o Claude, que usa o seu plano, não muda nada e só te chama com algo pronto, até \
                         \(limiteAtual) \(limiteAtual == 1 ? "vez" : "vezes") por dia.
                         """)

@@ -27,6 +27,7 @@ struct PainelView: View {
                 Button("Ajustes…") { abrir(Janela.ajustes) }
             }
             .controlSize(.small)
+            if painel.tela.diario.ligado { olhandoATela }
             Text(painel.conhecimento)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -35,6 +36,25 @@ struct PainelView: View {
         }
         .padding(14)
         .frame(width: 400)
+    }
+
+    /// Enquanto ele olha a tela, isto fica à vista, com a pausa a um clique.
+    private var olhandoATela: some View {
+        TimelineView(.everyMinute) { tempo in
+            let ate = painel.tela.diario.pausadoAte.flatMap { $0 > tempo.date ? $0 : nil }
+            HStack {
+                Label(
+                    ate.map { "Tela em pausa até \(Rotina.quando($0, agora: tempo.date))" }
+                        ?? (painel.tela.semPermissao ? "Falta a permissão de gravar a tela" : "Aprendendo com a tela"),
+                    systemImage: ate == nil && !painel.tela.semPermissao ? "eye" : "eye.slash"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button(ate == nil ? "Pausar 1 hora" : "Voltar a olhar") { painel.pausarTela(ate: ate == nil ? .now.addingTimeInterval(3_600) : nil) }
+                    .controlSize(.small)
+            }
+        }
     }
 
     private func abrir(_ janela: String) {

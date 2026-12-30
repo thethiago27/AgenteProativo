@@ -63,6 +63,28 @@ import Testing
         #expect(ConhecimentoLocal.feed.arquivo.path.hasSuffix("/conhecimento/feed.json"))
     }
 
+    /// O que ele viu na sua tela não é lido nem mudado pelo assistente e pelas tarefas, e só você abre o arquivo.
+    @Test func oDiarioDaTelaEstaProtegidoEVoltaIgual() throws {
+        let caminho = PastasProtegidas.doApp + "/conhecimento/tela.json"
+        #expect(PastasProtegidas.lista.contains(caminho) && PastasProtegidas.semEscrita.contains(caminho))
+        #expect(ConhecimentoLocal.tela.arquivo.path.hasSuffix("/conhecimento/tela.json"))
+
+        let pasta = FileManager.default.temporaryDirectory.appendingPathComponent("tela-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pasta) }
+        let arquivo = TelaEmArquivo(arquivo: pasta.appendingPathComponent("tela.json"))
+        #expect(try arquivo.carregar() == DiarioDaTela())
+        var diario = DiarioDaTela()
+        diario.ligar(true)
+        let janela = JanelaDaFrente(id: 1, app: "Xcode", pacote: "com.apple.dt.Xcode", titulo: "Título que não fica")
+        diario.anotar(LeituraDaTela(atividade: .programando, assunto: "App", resumo: "Escreve.", travada: true), em: janela, intervalo: 60, agora: Date(timeIntervalSince1970: 1_800_000_000))
+        try arquivo.salvar(diario)
+        #expect(try arquivo.carregar() == diario)
+        #expect(try FileManager.default.attributesOfItem(atPath: arquivo.arquivo.path)[.posixPermissions] as? Int == 0o600)
+        #expect(try !String(contentsOf: arquivo.arquivo, encoding: .utf8).contains("Título"))
+        try Data("{estragado".utf8).write(to: arquivo.arquivo)
+        #expect(throws: (any Error).self) { try arquivo.carregar() }
+    }
+
     /// Onde o app grava e o que as listas fecham são o mesmo lugar.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["AGENTE_PASTA"] == nil)) func aPastaDoAppEhADaLista() {
         #expect(Configuracao.pasta.path == NSHomeDirectory() + PastasProtegidas.doApp.dropFirst())

@@ -3,7 +3,7 @@ import AppKit
 import Infra
 import SwiftUI
 
-enum AbaDosAjustes: Hashable { case geral, conexoes, logins, pendencias, memoria, personalidade, indice, iniciativa, feed, rotinas, especialistas, permissoes }
+enum AbaDosAjustes: Hashable { case geral, conexoes, logins, pendencias, memoria, personalidade, indice, iniciativa, tela, feed, rotinas, especialistas, permissoes }
 
 /// O que o app sabe, de onde ele lê e o que pode fazer, num lugar só.
 struct AjustesView: View {
@@ -21,6 +21,7 @@ struct AjustesView: View {
             // O SwiftUI aceita até 10 de uma vez.
             Group {
                 Tab("Iniciativa", systemImage: "lightbulb", value: AbaDosAjustes.iniciativa) { IniciativaView(painel: painel) }
+                Tab("Tela", systemImage: "eye", value: AbaDosAjustes.tela) { TelaView(painel: painel) }
                 Tab("Feed", systemImage: "newspaper", value: AbaDosAjustes.feed) { FeedAjustesView(painel: painel) }
                 Tab("Rotinas", systemImage: "bell.badge", value: AbaDosAjustes.rotinas) { RotinasView(painel: painel) }
                 Tab("Especialistas", systemImage: "person.2.badge.gearshape", value: AbaDosAjustes.especialistas) { EspecialistasView(painel: painel) }

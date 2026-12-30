@@ -27,6 +27,8 @@ public struct FontesDoPanorama: Sendable {
     public var itensParaRevisar: @Sendable () async throws -> Int
     public var projetosConhecidos: @Sendable () async -> [Repositorio]
     public var guardarEpisodio: @Sendable (Episodio) async -> Void
+    /// O que ela fez na tela hoje, já resumido neste Mac. Nulo com o Observador desligado.
+    public var tela: @Sendable () async throws -> ResumoDaTela?
 
     public init(
         agenda: @escaping @Sendable (DateInterval) async throws -> [Compromisso],
@@ -40,7 +42,8 @@ public struct FontesDoPanorama: Sendable {
         pedidos: @escaping @Sendable () async throws -> [PedidoDaPessoa] = { [] },
         itensParaRevisar: @escaping @Sendable () async throws -> Int = { 0 },
         projetosConhecidos: @escaping @Sendable () async -> [Repositorio] = { [] },
-        guardarEpisodio: @escaping @Sendable (Episodio) async -> Void = { _ in }
+        guardarEpisodio: @escaping @Sendable (Episodio) async -> Void = { _ in },
+        tela: @escaping @Sendable () async throws -> ResumoDaTela? = { nil }
     ) {
         self.agenda = agenda
         self.emails = emails
@@ -54,6 +57,7 @@ public struct FontesDoPanorama: Sendable {
         self.itensParaRevisar = itensParaRevisar
         self.projetosConhecidos = projetosConhecidos
         self.guardarEpisodio = guardarEpisodio
+        self.tela = tela
     }
 }
 
@@ -67,7 +71,7 @@ struct Panorama: Sendable {
     static let maximoDoEmail = 800
     static let maximoDeArquivos = 30
 
-    private enum Parte: String { case agenda, email, agente, arquivo, pendencia, seguimento }
+    private enum Parte: String { case agenda, email, agente, arquivo, pendencia, seguimento, tela }
 
     var compromissos: [Compromisso] = []
     /// Só os que ele ainda não viu, como as listas seguintes.
@@ -78,6 +82,7 @@ struct Panorama: Sendable {
     var pendenciasNovas: [Pendencia] = []
     var seguimentos: [(pendencia: Pendencia, dias: Int)] = []
     var colecaoDePendencias = Pendencias()
+    var tela: ResumoDaTela?
     /// Os que não couberam.
     var emailsAMais = 0
     /// Tudo o que ele tem, para a próxima vez saber o que mudou.
@@ -86,7 +91,7 @@ struct Panorama: Sendable {
 
     /// Vai como dado pessoal: a conversa que sair daqui nasce marcada.
     var pessoal: Bool {
-        !compromissos.isEmpty || !emails.isEmpty
+        !compromissos.isEmpty || !emails.isEmpty || tela != nil
             || pendenciasNovas.contains(where: \.pessoal)
             || seguimentos.contains { $0.pendencia.pessoal }
     }
@@ -168,6 +173,16 @@ struct Panorama: Sendable {
             }
         }
 
+        do {
+            if let tela = try await fontes.tela() {
+                panorama.tela = tela
+                // O uso de sempre vai junto, mas não abre o Claude: só um problema que não sai da tela e um hábito novo contam.
+                if tela.travada(em: agora) != nil, let atual = tela.atual { _ = marcar(.tela, "travada \(atual.id.uuidString)") }
+                // Pelo app: um editor que oscila entre "programando" e misturado pareceria um hábito novo a cada troca.
+                for habito in tela.habitos { _ = marcar(.tela, "habito \(habito.noApp)") }
+            } else { manter(.tela) }
+        } catch { manter(.tela) }
+
         // Só para ele não propor o que já existe: quem mexe nas rotinas é você, e isso não é novidade.
         panorama.rotinas = ((try? await fontes.rotinas()) ?? []).filter(\.ativa)
         return panorama
@@ -204,7 +219,15 @@ struct Panorama: Sendable {
                 Materiais.apresentar(item.pendencia, em: colecaoDePendencias, agora: agora, fuso: fuso)
             }))
         }
+        if let tela { blocos.append(lista("Na tela dela hoje, em resumos feitos neste Mac", Self.linhas(tela, em: agora))) }
         return blocos.joined(separator: "\n\n")
+    }
+
+    private static func linhas(_ tela: ResumoDaTela, em agora: Date) -> [String] {
+        var linhas = tela.hoje.map { "\(ResumoDaTela.tempo($0.minutos)) \($0.descricao)" }
+        if let atual = tela.atual { linhas.append("Agora: \(atual.descricao). \(atual.resumo)") }
+        if let minutos = tela.travada(em: agora) { linhas.append("O mesmo problema parece estar na tela há \(ResumoDaTela.tempo(minutos))") }
+        return linhas + tela.habitos.map { "Hábito percebido em \($0.vezes) dias: \($0.texto)" }
     }
 
     private static func emUmaLinha(_ texto: String, _ maximo: Int) -> String {
@@ -222,6 +245,10 @@ struct Panorama: Sendable {
         for item in seguimentos where item.pendencia.pessoal {
             vestigios.guardar(item.pendencia.titulo)
             vestigios.guardar(item.pendencia.detalhe)
+        }
+        if let tela {
+            for uso in tela.hoje { vestigios.guardar(uso.descricao) }
+            if let atual = tela.atual { vestigios.guardar(atual.resumo) }
         }
     }
 }

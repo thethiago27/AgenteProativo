@@ -1,6 +1,6 @@
 [Início](../../README.md) · [Guia](README.md)
 
-# Iniciativa e Feed
+# Iniciativa, Tela e Feed
 
 ## Iniciativa
 
@@ -22,6 +22,7 @@ Se o Material de um Momento está vazio, o horário é gasto sem chamar o Claude
 - pendências novas abertas pelo Vigia e seguimentos que passaram de `seguimentoEmDias`;
 - o que o agente fez nos repositórios, sem o texto de quem é de fora;
 - o nome dos arquivos novos em Downloads e na Mesa. Nenhum é aberto;
+- com a [Tela](#tela) ligada, os resumos do que você fez hoje no Mac e a sua rotina;
 - as rotinas que já existem e o que ele já te disse.
 
 Se nada mudou, o Claude nem é chamado. Se mudou, abre uma sessão como a dos alertas, com as mesmas travas: pesquisa, lê, consulta pendências (somente leitura), usa as oito [ferramentas de raciocínio](conversa.md#raciocinar-com-o-que-o-app-guarda) que só leem, prepara e não muda nada. Quase sempre ela termina quieta. Quando tem algo pronto, cria um novo Assunto na Conversa central (sem abrir sessão do Claude até você responder) e notifica, com **Abrir** e **Agora não**. Se leu dado pessoal (e-mail, agenda ou pendência pessoal), só esse Assunto nasce marcado. Uma rotina que ele sugerir vem como cartão ali, e nada existe até você confirmar.
@@ -42,6 +43,30 @@ Para não gastar a sua cota nem a sua atenção:
 - as rotinas, a iniciativa (Momentos e Chamada livre) e o [feed](#feed) usam o Claude um de cada vez, nesta ordem, dormindo até o próximo horário devido.
 
 O intervalo mínimo é de 10 minutos. Com `de` maior que `ate`, como `"22:00"` e `"02:00"`, vale a noite. Um cron errado nos Momentos aparece como erro na aba Iniciativa e deixa os Momentos parados. Tudo fica em `iniciativa.json`, na pasta do app, que o assistente não lê nem altera.
+
+## Tela
+
+O assistente pode aprender a sua rotina olhando o que você faz no Mac. Nasce desligado. Ligue em **Ajustes** › **Tela** › **Aprender com a minha tela** e libere a **Gravação de Tela** quando o macOS pedir. Precisa do macOS 27, em que o modelo da Apple entende imagens, com a Apple Intelligence ligada, e de compilar com o Xcode 27.
+
+A cada minuto (`assistente.tela.intervaloEmMinutos`, de 1 a 30), o app:
+
+1. confere em código se pode olhar;
+2. captura só a janela da frente, e não a tela inteira. O que está ao lado ou atrás não entra;
+3. pede ao modelo da Apple, neste Mac, a atividade, o assunto em até 5 palavras, uma frase de resumo e se há um problema na tela;
+4. descarta a imagem. Ela nunca vai para o disco nem para a internet.
+
+Se a janela está igual à do minuto anterior, o modelo nem é chamado. Quando o filtro da Apple recusa uma janela, o que às vezes acontece com telas comuns, fica só o app e a atividade.
+
+**O que ele não olha.** O próprio Agente Proativo, gerenciadores de senha, as Chaves do Mac, a tela bloqueada, o Mac parado há 3 minutos e o Modo Pouca Energia ficam sempre de fora. Em **Não olhar um app…** você tira outros, e o que ele já tinha anotado deles sai junto. **Pausar 1 hora** está na aba e no menu da barra.
+
+> [!WARNING]
+> Janelas anônimas só ficam de fora quando o navegador as identifica no título, e nem todos fazem isso. Para ter certeza, pause ou tire o navegador.
+
+**O que ele aprende.** Um hábito é o mesmo app, na mesma hora, por 15 minutos ou mais, em 3 dias ou mais e em pelo menos 60% dos dias em que você usou o Mac naquela hora: "De segunda a sexta, das 9h às 11h: programando no Xcode". Se você alterna entre atividades e nenhuma toma 60% do tempo, ele vale pelo app: "no Kiro, entre escrever e programar". Quem acha é uma conta em código. Em cada um, **Guardar na memória** o põe na seção Rotina do `MEMORIA.md`, que vale em todas as conversas, e **Esquecer** faz ele não voltar, nem com outra atividade no lugar quando ela se misturar à que você esqueceu.
+
+**Quando ele sugere algo.** Só pela [Chamada livre](#iniciativa), com o mesmo limite por dia e os mesmos botões **Útil** e **Não ajudou**. O uso comum da tela vai junto quando há outra novidade, mas não abre o Claude sozinho. Contam como novidade um problema que está na tela há 10 minutos e um hábito novo.
+
+**O que fica guardado.** `conhecimento/tela.json`, que só você lê e o assistente não alcança. Os resumos somem depois de ontem. Sobra a conta de minutos por hora, app e atividade, por 60 dias. **Apagar tudo…** zera os dois. O modelo é instruído a não copiar mensagens, nomes, valores nem senhas, e o app ainda apaga e-mails, números longos e segredos conhecidos, mas um resumo pode acabar citando algo que estava na janela.
 
 ## Feed
 

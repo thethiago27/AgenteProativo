@@ -11,7 +11,7 @@ O manual do Agente Proativo, por assunto.
 | [Conversar](conversa.md) | a Conversa central, os Assuntos, as ferramentas do chat e o consumo de tokens |
 | [Assistente](assistente.md) | o que ele faz no Mac, na internet, no Chrome e na agenda, com o revisor, as permissões e como desligar cada parte |
 | [Rotinas, Quadro, planos e pendências](rotinas.md) | lembretes, alertas, acompanhamentos, planos por etapas, especialistas e o Vigia |
-| [Iniciativa e Feed](iniciativa.md) | os Momentos do dia, a Chamada livre e as notícias que ele procura para você |
+| [Iniciativa, Tela e Feed](iniciativa.md) | os Momentos do dia, a Chamada livre, o que ele aprende olhando a tela e as notícias que ele procura para você |
 | [Conhecimento local](memoria.md) | o índice, o Gmail e a agenda, a memória, as lições e a personalidade |
 | [O que vai para fora](privacidade.md) | o que cada serviço recebe, e quando |
 | [Desenvolvimento](desenvolvimento.md) | a estrutura do código, os testes e como trocar versões |

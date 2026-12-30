@@ -17,7 +17,7 @@ enum PastasProtegidas {
         doApp + "/conhecimento/consolidador.json",
     ]
 
-    /// Os arquivos das camadas novas da memória (pendências, diário, memórias de projeto, procedência e hipóteses) e o Feed.
+    /// Os arquivos das camadas novas da memória (pendências, diário, memórias de projeto, procedência e hipóteses), o Feed e o diário da tela.
     static let daMemoriaQueEvolui = [
         doApp + "/conhecimento/pendencias.json",
         doApp + "/conhecimento/diario.json",
@@ -25,6 +25,7 @@ enum PastasProtegidas {
         doApp + "/conhecimento/MEMORIA.procedencia.json",
         doApp + "/conhecimento/feed.json",
         doApp + "/conhecimento/hipoteses.json",
+        doApp + "/conhecimento/tela.json",
     ]
 
     /// O perfil do Chrome do assistente: cookies, sessões logadas e dados dos sites ficam fora do alcance do Terminal.

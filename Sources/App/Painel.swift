@@ -146,6 +146,11 @@ final class Painel {
     private(set) var erroDoArquivoDoFeed: String?
     private(set) var erroDoHorarioDoFeed: String?
     private var curador: Curador?
+    /// Quem olha a tela. Vale enquanto o app estiver aberto; o ciclo dele é da `companhia`.
+    private let observador = Observador(olho: OlhoDoMac(), arquivo: ConhecimentoLocal.tela)
+    private(set) var tela = Observador.Retrato()
+    private(set) var intervaloDaTela = 1
+    private(set) var erroDaTela: String?
     /// Os Itens que apareceram na tela e ainda não foram gravados como vistos.
     private var vistosNoFeed: [ItemDoFeed.ID] = []
 
@@ -238,6 +243,7 @@ final class Painel {
                 await capas.acompanhar(novo)
             }
         }
+        Task { [observador] in for await novo in observador.mudancas { self.tela = novo } }
         Task { [capas] in for await novas in capas.mudancas { self.capasDoFeed = novas } }
         // Fora do `ligar`: uma sequência só pode ser lida até o fim uma vez, e estas valem enquanto o app estiver aberto.
         Task { [avisos] in for await conversa in avisos.dispensas { self.dispensar(conversa) } }
@@ -254,6 +260,7 @@ final class Painel {
         lerDiario()
         lerHipoteses()
         lerFeed()
+        lerTela()
         lerLogins()
         religar()
     }
@@ -958,7 +965,8 @@ final class Painel {
                         return total
                     },
                     projetosConhecidos: { await cadernoDeProjetos.conhecidos() },
-                    guardarEpisodio: { episodio in _ = try? await diario.registrar([episodio]) }
+                    guardarEpisodio: { episodio in _ = try? await diario.registrar([episodio]) },
+                    tela: { [observador] in try await observador.resumo() }
                 ),
                 preparador: preparador, agendador: agendador
             )
@@ -972,6 +980,73 @@ final class Painel {
         } catch {
             erroDaIniciativa = "\(error)"
         }
+    }
+
+    // MARK: Tela
+
+    func lerTela() {
+        Task { [observador] in
+            do {
+                try await observador.ler()
+                erroDaTela = nil
+            } catch {
+                erroDaTela = "Não consegui abrir tela.json, então ele não olha a tela: \(error)"
+            }
+        }
+    }
+
+    /// Ligado, ele já olha.
+    func ligarTela(_ sim: Bool) {
+        mexerNaTela {
+            try await $0.ligar(sim)
+            if sim { await $0.passar() }
+        }
+    }
+
+    func pausarTela(ate: Date?) { mexerNaTela { try await $0.pausar(ate: ate) } }
+    func naoOlhar(_ pacote: String, app: String) { mexerNaTela { try await $0.naoOlhar(pacote, app: app) } }
+    func voltarAOlhar(_ pacote: String) { mexerNaTela { try await $0.voltarAOlhar(pacote) } }
+    func esquecer(_ habito: Habito) { mexerNaTela { try await $0.esquecer(habito) } }
+    func apagarTela() { mexerNaTela { try await $0.apagarTudo() } }
+
+    /// Só com o seu clique um hábito chega ao MEMORIA.md, e dali a todas as conversas.
+    func guardarNaMemoria(_ habito: Habito) {
+        Task { [caderno] in
+            do { _ = try await caderno.acrescentar(habito.paraAMemoria, em: .rotina) } catch { erroDaTela = "Não consegui guardar na memória: \(error)" }
+        }
+    }
+
+    func jaSabe(_ habito: Habito) -> Bool {
+        documentoMemoria.topicos(da: Perfil.Categoria.rotina.titulo).contains { $0.texto.hasPrefix(habito.texto) }
+    }
+
+    func abrirPermissaoDaTela() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func mexerNaTela(_ operacao: @escaping @Sendable (Observador) async throws -> Void) {
+        Task { [observador] in
+            do {
+                try await operacao(observador)
+                erroDaTela = nil
+            } catch {
+                erroDaTela = "Não consegui guardar isto em tela.json: \(error)"
+            }
+        }
+    }
+
+    /// Ciclo próprio: não usa o Claude, então não espera as rotinas nem as segura.
+    private func olharATela(_ configuracao: Configuracao) {
+        intervaloDaTela = configuracao.intervaloDaTelaEmMinutos
+        companhia.append(Task { [observador, intervaloDaTela] in
+            await observador.ajustar(intervaloEmMinutos: intervaloDaTela)
+            while !Task.isCancelled {
+                let proxima = await observador.passar()
+                try? await Task.sleep(for: .seconds(max(1, proxima.timeIntervalSinceNow)))
+            }
+            await observador.guardar()
+        })
     }
 
     // MARK: Feed
@@ -1664,6 +1739,7 @@ final class Painel {
             for ciclo in ciclos { ciclo.cancel() }
             acordar()
             for ciclo in ciclos { await ciclo.value }
+            await observador.guardar()
             await conversas.encerrar()
             await piloto?.encerrar()
             await motor?.encerrar()
@@ -2038,6 +2114,7 @@ final class Painel {
                 self.executorDeAnalise = executorDeAnalise
                 rodarRotinas(agendador, ExecutorDeRotina(preparador: preparador), atendente, acompanhador, executorDeAnalise)
             }
+            olharATela(configuracao)
             // Sem isto o macOS adormece apps sem janela (App Nap). O Mac continua podendo dormir.
             atividade = atividade ?? ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Agente em segundo plano")
             companhia.append(Task {

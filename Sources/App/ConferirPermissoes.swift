@@ -1,4 +1,5 @@
 #if os(macOS)
+import CoreGraphics
 import Foundation
 import Infra
 import UserNotifications
@@ -22,6 +23,8 @@ let argumentoDasPermissoes = "--conferir-permissoes"
     case .negado: "negada. Libere em Ajustes do Sistema › Privacidade e Segurança › Calendários"
     }
     dizer("Agenda", agenda)
+    // Só confere: não faz o macOS perguntar.
+    dizer("Tela", CGPreflightScreenCaptureAccess() ? nil : "não dada. Só faz falta para aprender com a tela. Libere ao ligar em Ajustes › Tela")
     // Sem o assistente, o app não abre essas pastas, e olhar já faria o macOS perguntar.
     guard let configuracao = try? Configuracao.carregar(), configuracao.assistente != nil, configuracao.sandbox else {
         return print("      Pastas: o assistente está desligado e não as abre")

@@ -37,6 +37,7 @@ O **Agente Proativo** observa os seus repositórios no GitHub, decide o que mere
 | 🗺️ | **[Planos e especialistas](docs/guia/rotinas.md#planos-e-especialistas)** | Metas em etapas, aprovadas por provas do GitHub, e pesquisas que uma segunda sessão confere. |
 | 📋 | **[Quadro e pendências](docs/guia/rotinas.md#quadro)** | Projetos, PRs, objetivos e o que você ficou de fazer, num lugar só. |
 | ✨ | **[Iniciativa](docs/guia/iniciativa.md#iniciativa)** | Resumo da manhã, preparação de reunião e fechamento do dia. Nasce desligada. |
+| 👁️ | **[Tela](docs/guia/iniciativa.md#tela)** | Aprende a sua rotina olhando a janela em uso, com a imagem lida e descartada no próprio Mac. Nasce desligada e pede o macOS 27. |
 | 📰 | **[Feed](docs/guia/iniciativa.md#feed)** | Notícias, achados e promoções com a sua cara. Aprende com as suas reações e nasce desligado. |
 | 🧠 | **[Memória](docs/guia/memoria.md)** | Um índice no seu Mac, com lições por projeto e uma personalidade que você pode editar. |
 
